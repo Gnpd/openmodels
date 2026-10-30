@@ -932,7 +932,7 @@ class SklearnSerializer(
             "center_dtype": str(center.dtype),
             "indices": self.convert_to_serializable(indices),
             "indices_dtype": str(indices.dtype),
-            "score": tree.score,
+            "score": self.convert_to_serializable(tree.score),
             "label": getattr(tree, "label", None),
             "left": self._serialize_bisecting_tree(tree.left) if tree.left else None,
             "right": self._serialize_bisecting_tree(tree.right) if tree.right else None,
