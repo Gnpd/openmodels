@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   those files never stored. A `KernelDensity` fitted with `sample_weight` loaded with no warning
   and silently returned unweighted densities; a `ColumnTransformer` failed later with a raw
   `AttributeError`. Saving such a model again doesn't restore the state: fit it again
+- `BisectingKMeans` couldn't be saved with `format_name="yaml"`
 
 ## [0.2.3] - 2026-10-07
 

@@ -1,7 +1,10 @@
 import sys
 
+import numpy as np
 import pytest
+from sklearn.cluster import BisectingKMeans
 
+from openmodels import SerializationManager, SklearnSerializer
 from openmodels.converters.msgpack_converter import MsgpackConverter
 from openmodels.converters.yaml_converter import YAMLConverter
 
@@ -60,6 +63,16 @@ def yaml_constructor_error():
     import yaml
 
     return yaml.constructor.ConstructorError
+
+
+def test_yaml_saves_bisecting_kmeans_tree_scores():
+    # Each tree node's score is an np.float64, which yaml.safe_dump refuses; JSON and msgpack
+    # accept it only because np.float64 subclasses float.
+    X = np.random.RandomState(0).rand(30, 2)
+    model = BisectingKMeans(n_clusters=3, random_state=0).fit(X)
+    manager = SerializationManager(SklearnSerializer())
+    loaded = manager.deserialize(manager.serialize(model, "yaml"), "yaml")
+    np.testing.assert_array_equal(loaded.predict(X), model.predict(X))
 
 
 def test_yaml_missing_dependency(monkeypatch):

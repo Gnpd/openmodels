@@ -24,6 +24,7 @@ from sklearn.base import is_regressor
 from sklearn.linear_model import LogisticRegression
 
 from openmodels.core import SerializationManager
+from openmodels.format_registry import FormatRegistry
 from openmodels.serializers.sklearn.sklearn_serializer import (
     ALL_ESTIMATORS,
     NOT_SUPPORTED_ESTIMATORS,
@@ -33,7 +34,8 @@ from test._estimator_construction import construct
 
 pytestmark = pytest.mark.filterwarnings("ignore")
 
-FORMATS = ["json", "pickle"]
+# Sorted so test ids don't depend on registration order; a format registered later is covered too.
+FORMATS = sorted(FormatRegistry._converters)
 
 ESTIMATOR_NAMES = sorted(
     name
