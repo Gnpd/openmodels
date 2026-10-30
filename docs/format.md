@@ -167,5 +167,14 @@ openmodels reads every earlier version.
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
 | 1 | 0.1.0 and its alphas | As 2, plus: no `metadata`, its fields are top-level keys of every node. No `openmodels_format_version` (alphas) means version 1. |
 
+Some files from versions 1-3 load with less than the original model, because the state was never
+stored. Saving such a model again doesn't restore it; fit it again.
+
+| Model | Result of loading a version 1-3 file |
+|---|---|
+| `KernelDensity` fitted with `sample_weight` | Warns. Densities are computed as if unweighted. |
+| `ColumnTransformer` | Warns. `transform` on arrays works; `transform` on DataFrames, `get_feature_names_out` and `set_output(transform="pandas")` fail. |
+| A NumPy function from a submodule (e.g. `np.linalg.norm`) as a param | Raises `DeserializationError`: the file holds the name without its module. |
+
 openmodels 0.2.2 reads version 4 files with a warning, but loads typed dict values as plain JSON
 and non-string keys as strings, and can't read per-element dtype lists.

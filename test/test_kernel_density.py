@@ -4,10 +4,12 @@ weights; the weights are stored only inside the tree.
 """
 
 import json
+import warnings
 
 import numpy as np
 import pytest
 from sklearn.neighbors import BallTree, KDTree, KernelDensity
+from sklearn.pipeline import Pipeline
 
 from openmodels import SerializationManager, SklearnSerializer
 
@@ -76,7 +78,27 @@ def test_file_written_by_earlier_versions_loads_unweighted_model():
     serializer = SklearnSerializer()
     serialized = json.loads(json.dumps(serializer.serialize(model)))
     del serialized["attributes"]["tree_"]["sample_weight"]
-    _assert_same(serializer.deserialize(serialized), model)
+    with pytest.warns(UserWarning, match="sample weights"):
+        loaded = serializer.deserialize(serialized)
+    _assert_same(loaded, model)
+
+
+def test_file_without_weights_warns_when_nested():
+    # The format version is only on the root node, so the warning must not depend on it.
+    pipeline = Pipeline([("kde", _fit("default"))])
+    serializer = SklearnSerializer()
+    serialized = json.loads(json.dumps(serializer.serialize(pipeline)))
+    step = serialized["params"]["steps"][0][1]
+    del step["attributes"]["tree_"]["sample_weight"]
+    with pytest.warns(UserWarning, match="sample weights"):
+        serializer.deserialize(serialized)
+
+
+@pytest.mark.parametrize("case", CASES)
+def test_current_file_does_not_warn_about_weights(case):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _roundtrip(_fit(case))
 
 
 def test_neighbors_tree_payload_unchanged_for_old_readers():

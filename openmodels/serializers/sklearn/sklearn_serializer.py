@@ -31,7 +31,7 @@ from ._custom_estimator import iter_custom_estimators, load_custom_estimators
 
 import sklearn
 from sklearn.calibration import _CalibratedClassifier, _SigmoidCalibration
-from sklearn.compose import make_column_selector
+from sklearn.compose import ColumnTransformer, make_column_selector
 from sklearn.cluster._birch import _CFNode, _CFSubcluster
 from sklearn.cluster._bisect_k_means import _BisectingTree
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
@@ -1442,6 +1442,41 @@ class SklearnSerializer(
                 scorers._scorers if isinstance(scorers, _MultimetricScorer) else scorers
             )
 
+    def _warn_unrecoverable_state(
+        self, model: BaseEstimator, attributes: Dict[str, Any]
+    ) -> None:
+        """
+        Warn about fitted state that files written before 0.2.3 never stored and that can't be
+        derived on load. Checked per node on what the node holds, because the format version is
+        only recorded on the root and these estimators are usually nested (e.g. in a Pipeline).
+        Saving the loaded model again doesn't help: the state is gone, so it has to be refitted.
+        """
+        tree = attributes.get("tree_")
+        if (
+            isinstance(model, KernelDensity)
+            and isinstance(tree, dict)
+            and "sample_weight" not in tree
+        ):
+            warnings.warn(
+                "This KernelDensity was saved before openmodels 0.2.3, which didn't store "
+                "sample weights. If it was fitted with sample_weight, its densities are now "
+                "wrong: they're computed as if unweighted. Fit it again and save it with this "
+                "version.",
+                UserWarning,
+            )
+        if (
+            isinstance(model, ColumnTransformer)
+            and "transformers_" in attributes
+            and "_transformer_to_input_indices" not in attributes
+        ):
+            warnings.warn(
+                "This ColumnTransformer was saved before openmodels 0.2.3, which didn't store "
+                "its column index map, so transform on DataFrames, get_feature_names_out and "
+                'set_output(transform="pandas") will fail. Fit it again and save it with this '
+                "version.",
+                UserWarning,
+            )
+
     def _serialize_estimators_collection(
         self, value: Union[np.ndarray, List[BaseEstimator]]
     ) -> List[Any]:
@@ -1921,5 +1956,6 @@ class SklearnSerializer(
         self._rebuild_neighbors_tree(model)
         self._rebuild_kernel_density_tree(model)
         self._rebuild_derived_attributes(model)
+        self._warn_unrecoverable_state(model, data["attributes"])
 
         return model

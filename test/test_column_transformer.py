@@ -5,6 +5,7 @@ fed a DataFrame (the common real-world setup).
 """
 
 import json
+import warnings
 
 import numpy as np
 import pytest
@@ -96,8 +97,37 @@ def test_file_written_by_earlier_versions_still_transforms_numpy():
     serializer = SklearnSerializer()
     serialized = json.loads(json.dumps(serializer.serialize(model)))
     del serialized["attributes"]["_transformer_to_input_indices"]
-    loaded = serializer.deserialize(serialized)
+    with pytest.warns(UserWarning, match="column index map"):
+        loaded = serializer.deserialize(serialized)
     np.testing.assert_allclose(loaded.transform(data), model.transform(data))
+
+
+def test_file_without_index_map_warns_when_nested():
+    # The format version is only on the root node, so the warning must not depend on it.
+    make, data = NUMPY_CASES["two_transformers_drop"]
+    y = (data[:, 0] > 0.5).astype(int)
+    pipeline = Pipeline([("c", make()), ("lr", LogisticRegression())]).fit(data, y)
+    serializer = SklearnSerializer()
+    serialized = json.loads(json.dumps(serializer.serialize(pipeline)))
+    step = serialized["params"]["steps"][0][1]
+    del step["attributes"]["_transformer_to_input_indices"]
+    with pytest.warns(UserWarning, match="column index map"):
+        serializer.deserialize(serialized)
+
+
+def test_unfitted_column_transformer_does_not_warn():
+    make, _ = NUMPY_CASES["two_transformers_drop"]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _roundtrip(make())
+
+
+@pytest.mark.parametrize("case", NUMPY_CASES)
+def test_current_file_does_not_warn_about_index_map(case):
+    make, data = NUMPY_CASES[case]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _roundtrip(make().fit(data))
 
 
 # ==== slices anywhere ====

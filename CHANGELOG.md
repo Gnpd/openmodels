@@ -5,6 +5,15 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+
+- Loading a `KernelDensity` or `ColumnTransformer` saved before 0.2.3 now warns about the state
+  those files never stored. A `KernelDensity` fitted with `sample_weight` loaded with no warning
+  and silently returned unweighted densities; a `ColumnTransformer` failed later with a raw
+  `AttributeError`. Saving such a model again doesn't restore the state: fit it again
+
 ## [0.2.3] - 2026-10-07
 
 ### Security
