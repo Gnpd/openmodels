@@ -1,7 +1,7 @@
 # Supported Models
 
 OpenModels supports **every** scikit-learn estimator, out of the box. The library has been
-tested against scikit-learn versions **1.6.1**, **1.7.2**, **1.8.0**, and **1.9.0**.
+tested against scikit-learn versions **1.6.1**, **1.7.2**, **1.8.0**, and **1.9.1**.
 
 ## scikit-learn
 
