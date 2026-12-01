@@ -209,8 +209,10 @@ TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 
 # Version of openmodels's own wire format (the shape of the serialized dict), independent of
 # scikit-learn's version (domain_version) and of the writing tool's release version
-# (producer_version, informational only). Bump this only when the structure or the meaning of
-# its fields changes.
+# (producer_version, informational only). It's a number readers compare, never a string:
+# - major (4 -> 5) when the structure or the meaning of existing fields changes;
+# - minor (4 -> 4.1) when new type tags or keys appear that older readers would misread.
+# Readers warn on a newer version either way. Minor stops at 9: as numbers, 4.10 == 4.1.
 # v2: producer_version/producer_name/domain/openmodels_format_version/openmodels_version moved
 # from flat top-level keys into a single nested "metadata" dict, present once at the true root
 # (not duplicated on every nested/composite sub-estimator as in v1).
@@ -232,7 +234,13 @@ TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 # which is still read. Dicts of plain JSON values with string keys keep the "dict" tag. v3
 # readers still load v4 files but don't know these types: values load as their saved JSON,
 # and non-string keys as strings.
-OPENMODELS_FORMAT_VERSION = 4
+# v4.1 (openmodels 0.3.0): same layout as v4, plus new type tags and keys. Tags "partial"
+# ({"partial": {func, args, keywords}, "types", "dtypes"}), "cv_splitter" ({"cv_splitter":
+# {class, params}, "types", "dtypes"}), "set"/"frozenset" (a sorted list, or {"set": [types]}
+# when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
+# BSR, "blocksize", and holds any 2-D SciPy sparse matrix or array. v4 readers warn, load the
+# new tags' values as their saved JSON, and sparse values as csr_matrix.
+OPENMODELS_FORMAT_VERSION = 4.1
 
 # Type tags whose saved values every format gives back unchanged: a dict whose values all have
 # one of these (or are lists of them) needs no per-key types and keeps the "dict" tag.
@@ -682,15 +690,15 @@ class SklearnSerializer(
                     UserWarning,
                 )
 
-    def _check_format_version(self, stored_version: Optional[int]) -> None:
+    def _check_format_version(self, stored_version: Any) -> None:
         """
         Check compatibility between the stored openmodels wire-format version and the version
         this installed openmodels understands.
 
         Parameters
         ----------
-        stored_version : int
-            The openmodels wire-format version recorded during serialization.
+        stored_version : int or float
+            The openmodels wire-format version recorded during serialization (4, 4.1, ...).
 
         Notes
         -----
@@ -701,6 +709,18 @@ class SklearnSerializer(
         """
         if stored_version is None:
             return  # No format version info available - pre-versioning file.
+
+        if isinstance(stored_version, bool) or not isinstance(
+            stored_version, (int, float)
+        ):
+            warnings.warn(
+                f"This file records an unrecognised openmodels wire-format version "
+                f"{stored_version!r}; this installed openmodels writes version "
+                f"{OPENMODELS_FORMAT_VERSION}. Deserialization may fail or produce incorrect "
+                f"results.",
+                UserWarning,
+            )
+            return
 
         if stored_version > OPENMODELS_FORMAT_VERSION:
             warnings.warn(
@@ -2187,7 +2207,9 @@ class SklearnSerializer(
         format_version = metadata.get("openmodels_format_version")
         if "domain_version" in metadata:
             sklearn_version = metadata["domain_version"]
-        elif format_version is None or format_version <= 2:
+        elif format_version is None or (
+            isinstance(format_version, (int, float)) and format_version <= 2
+        ):
             # v1/v2 files have no domain_version; their producer_version always held the
             # scikit-learn version. From v3 on it's the writing tool's version, so it must
             # never be compared against scikit-learn.

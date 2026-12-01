@@ -1,7 +1,7 @@
 # Serialized Model Format
 
 `serialize()` turns a scikit-learn model into a plain `dict`, the same for every encoding
-(`"json"`, `"pickle"`, `"msgpack"`, `"yaml"`). Format version: **4**. For what each encoding
+(`"json"`, `"pickle"`, `"msgpack"`, `"yaml"`). Format version: **4.1**. For what each encoding
 requires you to trust, see [Security](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md).
 
 ## Example
@@ -41,11 +41,11 @@ A fitted `LogisticRegression`, as JSON:
   },
   "metadata": {
     "producer_name": "openmodels",
-    "producer_version": "0.2.4",
+    "producer_version": "0.3.0",
     "domain": "sklearn",
     "domain_version": "1.9.1",
     "packages": {"sklearn": "1.9.1"},
-    "openmodels_format_version": 4,
+    "openmodels_format_version": 4.1,
     "created_at": "2026-10-08T06:19:40.587109+00:00",
     "dependency_versions": {"python": "3.11.9", "numpy": "2.4.6", "scipy": "1.17.1"}
   }
@@ -143,7 +143,7 @@ Typed dict, and a dict with non-string keys:
 | `domain` | `str` | Framework the file targets: `"sklearn"`. |
 | `domain_version` | `str` | scikit-learn version of the file; a different installed version warns. |
 | `packages` | `dict` | `{package: version}` of every package with classes in the file; differences warn. |
-| `openmodels_format_version` | `int` | `4`; a newer version than supported warns. |
+| `openmodels_format_version` | number | `4.1`; a newer version than supported warns. |
 | `created_at` | `str` | ISO 8601 UTC time of `serialize()`. |
 | `dependency_versions` | `dict` | Writer's runtime (`python`, `numpy`, `scipy`). Not checked. |
 | `title`, `description`, `license` | `str` | Optional, user-supplied. |
@@ -162,12 +162,15 @@ Optional fields are passed as `serialize(..., metadata={...})` or `save(..., met
 
 ## Format versions
 
-openmodels reads every earlier version.
+openmodels reads every earlier version. The version is a number: the major part changes
+when the layout or the meaning of fields changes, the minor part when new type tags or keys
+appear. A reader warns on any version newer than its own.
 
-| Version | Written by openmodels | Differences from 4 |
+| Version | Written by openmodels | Differences |
 |---|---|---|
-| 4 | 0.2.3, 0.2.4 | Current. |
-| 3 | 0.2.2 | No `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
+| 4.1 | 0.3.0 | Current. |
+| 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. |
+| 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
 | 1 | 0.1.0 and its alphas | As 2, plus: no `metadata`, its fields are top-level keys of every node. No `openmodels_format_version` (alphas) means version 1. |
 
@@ -179,6 +182,11 @@ stored. Saving such a model again doesn't restore it; fit it again.
 | `KernelDensity` fitted with `sample_weight` | Warns. Densities are computed as if unweighted. |
 | `ColumnTransformer` | Warns. `transform` on arrays works; `transform` on DataFrames, `get_feature_names_out` and `set_output(transform="pandas")` fail. |
 | A NumPy function from a submodule (e.g. `np.linalg.norm`) as a param | Raises `DeserializationError`: the file holds the name without its module. |
+
+openmodels 0.2.3 and 0.2.4 read version 4.1 files with a warning, but load the new tags' values as
+their saved JSON (a set as a list, a splitter as a dict) and every sparse value as a
+`csr_matrix`. A model holding a `partial` (categorical `HistGradientBoosting*`) doesn't load;
+they couldn't save one either.
 
 openmodels 0.2.2 reads version 4 files with a warning, but loads typed dict values as plain JSON
 and non-string keys as strings, and can't read per-element dtype lists.

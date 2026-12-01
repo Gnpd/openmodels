@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   comparison as the inference parity test. Slow, so it's deselected by default and runs in the
   scikit-learn compatibility workflow
 
+### Changed
+
+- **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter` and
+  `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
+  `openmodels_format_version` is now `4.1` (a number: the minor part marks new tags or keys,
+  the major part layout changes). openmodels 0.2.3 and 0.2.4 load v4.1 files with a warning,
+  but read the new values as plain JSON and sparse values as `csr_matrix`. A file whose format
+  version isn't a number now warns instead of failing with a `TypeError`. See `docs/format.md`
+
 ### Fixed
 
 - Params holding a `set` or `frozenset` (e.g. `CountVectorizer(vocabulary={...})`) couldn't be
