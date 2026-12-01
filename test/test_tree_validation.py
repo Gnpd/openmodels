@@ -1,0 +1,312 @@
+"""
+Crafted tree state must be rejected at load (see `openmodels/serializers/sklearn/_tree_validation.py`).
+
+scikit-learn walks tree node arrays without bounds checks, so without these checks each case
+below loads fine and then crashes, hangs or silently reads out-of-bounds memory at `predict`.
+The tests never call `predict` on a crafted model: if a check regresses, the load succeeds and
+`pytest.raises` fails cleanly instead of taking the pytest process down.
+"""
+
+import re
+from typing import Any, Dict, Iterator, List
+
+import numpy as np
+import pytest
+from sklearn.datasets import load_iris
+from sklearn.ensemble import (
+    BaggingClassifier,
+    GradientBoostingClassifier,
+    HistGradientBoostingClassifier,
+    IsolationForest,
+    RandomForestClassifier,
+)
+from sklearn.tree import DecisionTreeClassifier
+
+from openmodels import SerializationManager, SklearnSerializer
+from openmodels.exceptions import DeserializationError
+from openmodels.format_registry import FormatRegistry
+
+pytestmark = pytest.mark.filterwarnings("ignore")
+
+# The formats documented as safe for untrusted files (pickle isn't, regardless of this check).
+SAFE_FORMATS = [
+    f for f in ("json", "msgpack", "yaml") if f in FormatRegistry._converters
+]
+
+X, y = load_iris(return_X_y=True)
+
+# TreePredictor node fields, in the order the serializer writes them.
+HGB_FIELDS = [
+    "value",
+    "count",
+    "feature_idx",
+    "num_threshold",
+    "missing_go_to_left",
+    "left",
+    "right",
+    "gain",
+    "depth",
+    "is_leaf",
+    "bin_threshold",
+    "is_categorical",
+    "bitset_idx",
+]
+H = {name: i for i, name in enumerate(HGB_FIELDS)}
+
+_FITTED: Dict[str, Any] = {}
+
+
+def _fitted(name: str) -> Any:
+    if name not in _FITTED:
+        _FITTED[name] = {
+            "dt": lambda: DecisionTreeClassifier(random_state=0).fit(X, y),
+            "hgb": lambda: HistGradientBoostingClassifier(
+                max_iter=3, random_state=0
+            ).fit(X, y),
+            "rf": lambda: RandomForestClassifier(n_estimators=3, random_state=0).fit(
+                X, y
+            ),
+            "gb": lambda: GradientBoostingClassifier(
+                n_estimators=2, random_state=0
+            ).fit(X, y),
+            "iforest": lambda: IsolationForest(
+                n_estimators=3, max_features=2, random_state=0
+            ).fit(X),
+            "bagging": lambda: BaggingClassifier(
+                DecisionTreeClassifier(), n_estimators=3, max_features=2, random_state=0
+            ).fit(X, y),
+        }[name]()
+    return _FITTED[name]
+
+
+def _dicts_with(obj: Any, key: str) -> Iterator[dict]:
+    """Every dict nested in `obj` that has `key`, depth first."""
+    if isinstance(obj, dict):
+        if key in obj:
+            yield obj
+        for value in obj.values():
+            yield from _dicts_with(value, key)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _dicts_with(value, key)
+
+
+def _tree(d: dict) -> dict:
+    return next(_dicts_with(d, "nodes_dtype"))
+
+
+def _tree_nodes(d: dict) -> List[list]:
+    return _tree(d)["state"]["nodes"]
+
+
+def _tree_field(d: dict, name: str) -> int:
+    return [f[0] for f in _tree(d)["nodes_dtype"]].index(name)
+
+
+def _set_tree(d: dict, node: int, **fields: int) -> None:
+    nodes = _tree_nodes(d)
+    nodes[node] = list(nodes[node])  # serialized as tuples
+    for name, value in fields.items():
+        nodes[node][_tree_field(d, name)] = value
+
+
+def _first_leaf(d: dict) -> int:
+    left = _tree_field(d, "left_child")
+    return next(i for i, n in enumerate(_tree_nodes(d)) if n[left] == -1)
+
+
+def _predictor(d: dict) -> dict:
+    return next(_dicts_with(d, "binned_left_cat_bitsets"))
+
+
+def _set_hgb(d: dict, node: int, **fields: int) -> None:
+    for name, value in fields.items():
+        _predictor(d)["nodes"][node][H[name]] = value
+
+
+def _hgb_categorical_root(d: dict) -> None:
+    """Make the first predictor's root a categorical split using bitset row 0."""
+    p = _predictor(d)
+    p["binned_left_cat_bitsets"] = [[0] * 8]
+    p["raw_left_cat_bitsets"] = [[0] * 8]
+    _set_hgb(d, 0, is_categorical=1, bitset_idx=0)
+
+
+def _drop_tree_n_features_in(d: dict) -> None:
+    # The sub-estimator holding the tree, not some ancestor.
+    owner = next(a for a in _dicts_with(d, "attributes") if "tree_" in a["attributes"])
+    owner["attributes"].pop("n_features_in_")
+
+
+# (estimator, mutation, expected message fragment)
+CASES: Dict[str, tuple] = {
+    # --- Tree node structure ---
+    "dt_left_child_out_of_range": (
+        "dt",
+        lambda d: _set_tree(d, 0, left_child=10**6),
+        "children must come after their parent",
+    ),
+    "dt_right_child_negative": (
+        "dt",
+        lambda d: _set_tree(d, 0, right_child=-5),
+        "children must come after their parent",
+    ),
+    "dt_cycle_back_to_root": (
+        "dt",
+        lambda d: _set_tree(
+            d, _tree_nodes(d)[0][_tree_field(d, "left_child")], left_child=0
+        ),
+        "children must come after their parent",
+    ),
+    "dt_self_loop": (
+        "dt",
+        lambda d: _set_tree(d, 0, left_child=0),
+        "children must come after their parent",
+    ),
+    "dt_leaf_with_one_child": (
+        "dt",
+        lambda d: _set_tree(d, _first_leaf(d), right_child=len(_tree_nodes(d)) - 1),
+        "left child but no right child",
+    ),
+    "dt_feature_out_of_range": (
+        "dt",
+        lambda d: _set_tree(d, 0, feature=10**6),
+        "outside the tree's 4 features",
+    ),
+    "dt_feature_negative": (
+        "dt",
+        lambda d: _set_tree(d, 0, feature=-2),
+        "outside the tree's 4 features",
+    ),
+    "dt_node_count_mismatch": (
+        "dt",
+        lambda d: _tree(d)["state"].__setitem__("node_count", 10**6),
+        "node_count is 1000000",
+    ),
+    "dt_no_nodes": (
+        "dt",
+        lambda d: _tree(d)["state"].__setitem__("nodes", []),
+        "non-empty",
+    ),
+    "dt_n_classes_too_short": (
+        "dt",
+        lambda d: _tree(d).__setitem__("n_outputs", 3),
+        "n_classes must be 3",
+    ),
+    # --- Tree width vs the estimator's input ---
+    "dt_tree_wider_than_estimator": (
+        "dt",
+        lambda d: (
+            _tree(d).__setitem__("n_features", 10**7),
+            _set_tree(d, 0, feature=10**7 - 1),
+        ),
+        "has 4 input features, but its tree has 10000000",
+    ),
+    "dt_no_n_features_in": (
+        "dt",
+        _drop_tree_n_features_in,
+        "no n_features_in_",
+    ),
+    # --- HistGradientBoosting TreePredictor ---
+    "hgb_left_out_of_range": (
+        "hgb",
+        lambda d: _set_hgb(d, 0, left=4_000_000_000),
+        "children must come after their parent",
+    ),
+    "hgb_cycle_back_to_root": (
+        "hgb",
+        lambda d: _set_hgb(
+            d, _predictor(d)["nodes"][0][H["left"]], left=0, right=0, is_leaf=0
+        ),
+        "children must come after their parent",
+    ),
+    "hgb_feature_out_of_range": (
+        "hgb",
+        lambda d: _set_hgb(d, 0, feature_idx=10**12),
+        "but the input has 4 features",
+    ),
+    "hgb_feature_negative": (
+        "hgb",
+        lambda d: _set_hgb(d, 0, feature_idx=-1),
+        "negative feature",
+    ),
+    "hgb_categorical_bitset_out_of_range": (
+        "hgb",
+        lambda d: _set_hgb(d, 0, is_categorical=1, bitset_idx=5),
+        "categorical bitset 5",
+    ),
+    "hgb_categorical_split_on_numeric_feature": (
+        "hgb",
+        _hgb_categorical_root,
+        "doesn't mark as categorical",
+    ),
+    "hgb_no_n_features_in": (
+        "hgb",
+        lambda d: d["attributes"].pop("n_features_in_"),
+        "no n_features_in_",
+    ),
+    # --- Ensembles that call their trees without checking X ---
+    "rf_trees_wider_than_forest": (
+        "rf",
+        lambda d: d["attributes"].__setitem__("n_features_in_", 2),
+        "has 2 input features, but one of its trees has 4",
+    ),
+    "rf_no_n_features_in": (
+        "rf",
+        lambda d: d["attributes"].pop("n_features_in_"),
+        "no n_features_in_",
+    ),
+    "gb_trees_wider_than_ensemble": (
+        "gb",
+        lambda d: d["attributes"].__setitem__("n_features_in_", 2),
+        "has 2 input features, but one of its trees has 4",
+    ),
+    "iforest_max_features_says_full_width": (
+        "iforest",
+        lambda d: d["attributes"].__setitem__("_max_features", 4),
+        "but _max_features is 4",
+    ),
+    "iforest_max_features_above_width": (
+        "iforest",
+        lambda d: d["attributes"].__setitem__("_max_features", 10),
+        "must be in [1, 4]",
+    ),
+    "iforest_feature_index_out_of_range": (
+        "iforest",
+        lambda d: d["attributes"]["estimators_features_"][0].__setitem__(0, 10**6),
+        "indexes features outside [0, 4)",
+    ),
+    "bagging_features_dont_match_estimator": (
+        "bagging",
+        lambda d: d["attributes"]["estimators_features_"][0].append(3),
+        "trained on 3 selected features",
+    ),
+}
+
+
+def _load(d: dict, format_name: str) -> Any:
+    manager = SerializationManager(SklearnSerializer())
+    converter = FormatRegistry.get_converter(format_name)
+    return manager.deserialize(converter.serialize_to_format(d), format_name)
+
+
+@pytest.mark.parametrize("format_name", SAFE_FORMATS)
+@pytest.mark.parametrize("case", sorted(CASES))
+def test_crafted_tree_state_is_rejected_at_load(case: str, format_name: str):
+    name, mutate, message = CASES[case]
+    d = SklearnSerializer().serialize(_fitted(name))
+    mutate(d)
+    with pytest.raises(DeserializationError, match=re.escape(message)):
+        _load(d, format_name)
+
+
+@pytest.mark.parametrize("format_name", SAFE_FORMATS)
+@pytest.mark.parametrize("name", ["dt", "hgb", "rf", "gb", "iforest", "bagging"])
+def test_unmodified_tree_models_load_and_predict(name: str, format_name: str):
+    """Control for the cases above: the same files, unmodified, load and predict the same."""
+    original = _fitted(name)
+    loaded = _load(SklearnSerializer().serialize(original), format_name)
+    method = "score_samples" if name == "iforest" else "predict"
+    np.testing.assert_array_equal(
+        getattr(loaded, method)(X), getattr(original, method)(X)
+    )
