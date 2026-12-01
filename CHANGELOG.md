@@ -13,6 +13,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   those files never stored. A `KernelDensity` fitted with `sample_weight` loaded with no warning
   and silently returned unweighted densities; a `ColumnTransformer` failed later with a raw
   `AttributeError`. Saving such a model again doesn't restore the state: fit it again
+- `TweedieRegressor` with `power` other than 0 returned a different `score()` after loading:
+  `power` was saved as 0.0. Files saved earlier are corrected on load
+- `GradientBoostingRegressor(loss="huber")` and `GradientBoostingClassifier(loss="exponential")`
+  couldn't be loaded; since 0.2.4 the error wrongly called the file corrupt or crafted
+- `GradientBoostingRegressor(loss="quantile")` and `HistGradientBoostingRegressor(loss="quantile")`
+  couldn't be loaded: the quantile was saved as null. Files saved earlier now load too
+- Gradient boosting and GLM losses are rebuilt from the estimator's params on load, as `fit`
+  builds them, and their scikit-learn 1.9 array API arguments are no longer saved, so files
+  saved with scikit-learn 1.9 load on older versions
 
 ## [0.2.4] - 2026-12-01
 

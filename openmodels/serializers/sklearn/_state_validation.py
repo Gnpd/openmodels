@@ -25,11 +25,7 @@ from sklearn.neighbors._base import NeighborsBase
 from sklearn.svm._base import BaseLibSVM, BaseSVC
 
 from openmodels.exceptions import DeserializationError
-from openmodels.serializers.sklearn._tree_validation import (
-    _CORRUPT,
-    _fail,
-    _n_features_in,
-)
+from openmodels.serializers.sklearn._tree_validation import _fail, _n_features_in
 
 
 def _name(model: Any) -> str:
@@ -177,8 +173,11 @@ def _validate_gradient_boosting(model: BaseGradientBoosting) -> None:
     except DeserializationError:
         raise
     except Exception as e:
+        # Not evidence of tampering: an unsupported configuration fails here too (e.g. a loss
+        # openmodels couldn't restore). Either way the model couldn't predict.
         raise DeserializationError(
-            f"{name}'s init step fails on a valid input ({type(e).__name__}: {e}); {_CORRUPT}."
+            f"{name} can't be loaded: its init step fails ({type(e).__name__}: {e}), so its "
+            f"prediction widths can't be checked."
         ) from e
     if init_width != estimators.shape[1]:
         _fail(

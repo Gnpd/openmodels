@@ -36,11 +36,14 @@ from sklearn.cluster._birch import _CFNode, _CFSubcluster
 from sklearn.cluster._bisect_k_means import _BisectingTree
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
 from sklearn.ensemble._hist_gradient_boosting.binning import _BinMapper
+from sklearn.ensemble._gb import BaseGradientBoosting
+from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
 from sklearn.gaussian_process import kernels as _gp_kernels
 from sklearn.gaussian_process.kernels import Kernel
 from sklearn.gaussian_process._gpc import _BinaryGaussianProcessClassifierLaplace
 from sklearn._loss.loss import (
     AbsoluteError,
+    ExponentialLoss,
     HalfBinomialLoss,
     HalfGammaLoss,
     HalfMultinomialLoss,
@@ -48,6 +51,7 @@ from sklearn._loss.loss import (
     HalfSquaredError,
     HalfTweedieLoss,
     HalfTweedieLossIdentity,
+    HuberLoss,
     PinballLoss,
     BaseLoss,
 )
@@ -103,6 +107,7 @@ _NEIGHBORS_TREE_INPUTS = (
 
 LOSS_CLASS_REGISTRY = {
     "AbsoluteError": AbsoluteError,
+    "ExponentialLoss": ExponentialLoss,
     "HalfBinomialLoss": HalfBinomialLoss,
     "HalfGammaLoss": HalfGammaLoss,
     "HalfMultinomialLoss": HalfMultinomialLoss,
@@ -110,8 +115,13 @@ LOSS_CLASS_REGISTRY = {
     "HalfSquaredError": HalfSquaredError,
     "HalfTweedieLoss": HalfTweedieLoss,
     "HalfTweedieLossIdentity": HalfTweedieLossIdentity,
+    "HuberLoss": HuberLoss,
     "PinballLoss": PinballLoss,
 }
+
+# Loss constructor args that aren't fitted state: the array API namespace and device
+# (scikit-learn >= 1.9). Never saved; older scikit-learn constructors reject them.
+_LOSS_RUNTIME_ARGS = {"xp", "device"}
 
 ALL_ESTIMATORS = {
     name: cls for name, cls in all_estimators() if issubclass(cls, BaseEstimator)
@@ -1312,28 +1322,41 @@ class SklearnSerializer(
 
     def _serialize_loss(self, value: BaseLoss) -> Dict[str, Any]:
         """
-        Serialize a scikit-learn loss object using its constructor parameters.
+        Serialize a scikit-learn loss object as its constructor parameters.
 
-        Parameters:
-            obj: The loss object instance.
-
-        Returns:
-            dict: Serialized representation.
+        Some parameters (`PinballLoss`'s `quantile`, `HuberLoss`'s `delta`, `HalfTweedieLoss`'s
+        `power`) are kept only on the loss's compiled `closs` object, not as Python attributes,
+        so they're read from there when the attribute is missing. The array API runtime args
+        aren't saved (see `_LOSS_RUNTIME_ARGS`).
         """
-        cls = type(value)
-        params = {
-            k: getattr(value, k, None)
-            for k in inspect.signature(cls.__init__).parameters
-            if k != "self"
-        }
-        # Fix for TweedieRegressor: ensure 'power' is not None
-        if "power" in params and params["power"] is None:
-            params["power"] = getattr(value, "power", 0.0)
+        closs = getattr(value, "closs", None)
+        params = {}
+        for k in inspect.signature(type(value).__init__).parameters:
+            if k == "self" or k in _LOSS_RUNTIME_ARGS:
+                continue
+            v = getattr(value, k, None)
+            if v is None and closs is not None:
+                v = getattr(closs, k, None)
+            params[k] = v
         return {"params": params}
 
     def _deserialize_loss(self, value: Dict[str, Any], loss_name: str) -> BaseLoss:
+        """
+        Rebuild a loss from its saved constructor parameters, keeping only those the running
+        scikit-learn accepts (a file may come from another version). A parameter saved as
+        null whose constructor default isn't None (`quantile` in files written before 0.3.0)
+        falls back to the default; estimators that own a loss rebuild it from their own params
+        afterwards anyway (`_rebuild_derived_attributes`).
+        """
         loss_cls = LOSS_CLASS_REGISTRY[loss_name]
-        params = value.get("params", {})
+        accepted = inspect.signature(loss_cls.__init__).parameters
+        params = {
+            k: v
+            for k, v in (value.get("params") or {}).items()
+            if k in accepted
+            and k not in _LOSS_RUNTIME_ARGS
+            and not (v is None and accepted[k].default is not None)
+        }
         return loss_cls(**params)
 
     def _serialize_search_tree(self, value: Union[KDTree, BallTree]) -> Dict[str, Any]:
@@ -1427,8 +1450,13 @@ class SklearnSerializer(
         exactly as `fit` computes them, so files without them (every file written by 0.2.x)
         load complete:
 
-        - `HistGradientBoosting*._loss`, needed by `predict_proba` (the regressor's is also
-          saved). `sample_weight` only changes the loss during training, never its link.
+        - The loss of gradient boosting (`GradientBoosting*`, `HistGradientBoosting*`: `_loss`)
+          and of GLMs (`PoissonRegressor`, `GammaRegressor`, `TweedieRegressor`: `_base_loss`),
+          always, from the estimator's own params via `_get_loss`, as `fit` builds it. The
+          saved loss is only for older readers: files written before 0.3.0 saved `PinballLoss`'s
+          `quantile` as null and `HalfTweedieLoss`'s `power` as 0.0 (silently changing
+          `TweedieRegressor.score`). `sample_weight` only changes the loss during training,
+          never its link.
         - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
         - `LinearDiscriminantAnalysis._max_components`, needed by `transform`.
         - A search's (`GridSearchCV`, ...) `scorer_`, needed by `score`: built from its `scoring`
@@ -1438,10 +1466,13 @@ class SklearnSerializer(
         if isinstance(
             model, (HistGradientBoostingClassifier, HistGradientBoostingRegressor)
         ) and hasattr(model, "n_trees_per_iteration_"):
-            if not hasattr(model, "_loss"):
-                model._loss = model._get_loss(sample_weight=None)
+            model._loss = model._get_loss(sample_weight=None)
             if not hasattr(model, "_n_features"):
                 model._n_features = model.n_features_in_
+        if isinstance(model, BaseGradientBoosting) and hasattr(model, "estimators_"):
+            model._loss = model._get_loss(sample_weight=None)
+        if isinstance(model, _GeneralizedLinearRegressor) and hasattr(model, "coef_"):
+            model._base_loss = model._get_loss()
         if (
             isinstance(model, LinearDiscriminantAnalysis)
             and hasattr(model, "classes_")
