@@ -94,6 +94,7 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `type` | `{"type_name": "float32"}` | a builtin or NumPy scalar type |
 | `dtype` | the dtype's text | `np.dtype` |
 | `function`, `ufunc`, `builtin_function_or_method`, `method` | `{"module", "name"}` | the function, if allowed (see below) |
+| `partial` | `{"partial": {"func", "args", "keywords"}, "types", "dtypes"}`: a typed dict | `functools.partial`; its `func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules |
 | `_ArrayFunctionDispatcher` | `{"numpy_function", "module"}` | the NumPy function |
 | `rv_continuous_frozen`, `rv_discrete_frozen` | `{"dist_name", "args", "kwargs"}` | frozen `scipy.stats` distribution |
 | `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` | `csr_matrix` (any SciPy sparse input) |

@@ -20,6 +20,7 @@ from typing import (
 from collections import UserList
 from importlib.metadata import version as _package_version, PackageNotFoundError
 from datetime import datetime, timezone
+import functools
 import platform
 import sys
 import numpy as np
@@ -81,7 +82,11 @@ from sklearn.neighbors._base import NeighborsBase
 # TESTED_VERSIONS; see _rebuild_derived_attributes.
 from sklearn.model_selection._search import BaseSearchCV
 
-from openmodels.exceptions import DeserializationError, UnsupportedEstimatorError
+from openmodels.exceptions import (
+    DeserializationError,
+    SerializationError,
+    UnsupportedEstimatorError,
+)
 from openmodels.serializers.sklearn._state_validation import validate_fitted_state
 from openmodels.serializers.sklearn._tree_validation import (
     validate_feature_widths,
@@ -125,6 +130,16 @@ LOSS_CLASS_REGISTRY = {
 # Loss constructor args that aren't fitted state: the array API namespace and device
 # (scikit-learn >= 1.9). Never saved; older scikit-learn constructors reject them.
 _LOSS_RUNTIME_ARGS = {"xp", "device"}
+
+# Type tags a functools.partial's function may have: the function kinds the function allowlist
+# loads (see SerializerMixin._deserialize_function and _deserialize_numpy_function).
+_PARTIAL_FUNC_TYPES = {
+    "function",
+    "ufunc",
+    "builtin_function_or_method",
+    "method",
+    "_ArrayFunctionDispatcher",
+}
 
 ALL_ESTIMATORS = {
     name: cls for name, cls in all_estimators() if issubclass(cls, BaseEstimator)
@@ -931,8 +946,9 @@ class SklearnSerializer(
             (_BisectingTree, self._serialize_bisecting_tree),
             (_CurveScorer, self._serialize_curve_scorer),
             (_CFNode, self._serialize_cfnode),
-            # Callable, so it must come before the generic function handler in super().
+            # Callable, so these must come before the generic function handler in super().
             (make_column_selector, self._serialize_column_selector),
+            (functools.partial, self._serialize_partial),
         ] + super()._get_serializer_handlers()
 
     def _get_deserializer_handlers(self):
@@ -954,6 +970,7 @@ class SklearnSerializer(
                 ("_CurveScorer", self._deserialize_curve_scorer),
                 ("_CFNode", self._deserialize_cfnode),
                 ("make_column_selector", self._deserialize_column_selector),
+                ("partial", self._deserialize_partial),
                 ("MaskedArray", self._deserialize_masked_array),
             ]
             + loss_handlers
@@ -1689,6 +1706,66 @@ class SklearnSerializer(
         if isinstance(value, list):
             return [self._deserialize_kernel_value(v) for v in value]
         return value
+
+    def _serialize_partial(self, value: functools.partial) -> Dict[str, Any]:
+        """
+        Serialize a `functools.partial` (e.g. HistGradientBoosting's categorical
+        `_preprocessor` holds `FunctionTransformer(partial(check_array, ...))`) as a typed dict
+        of its function, positional args and keywords, so each part is saved and restored like
+        any other value. The function must be one `_deserialize_function` can load: a partial
+        is a way of calling a function, not of storing other callable objects.
+        """
+        parts = {
+            "func": value.func,
+            "args": list(value.args),
+            "keywords": dict(value.keywords),
+        }
+        types = self._get_nested_types(parts)
+        func_type = types["dict"]["func"] if isinstance(types, dict) else None
+        if func_type not in _PARTIAL_FUNC_TYPES:
+            raise SerializationError(
+                f"Can't serialize {value!r}: a partial's function must be a function, not "
+                f"{type(value.func).__name__}"
+            )
+        return {
+            "partial": self.convert_to_serializable(parts),
+            "types": types,
+            "dtypes": self._get_nested_dtypes(parts),
+        }
+
+    def _deserialize_partial(self, value: Any) -> functools.partial:
+        """
+        Inverse of `_serialize_partial`. The function goes through the same allowlist as any
+        function reference (`_deserialize_function`); its tag is checked first, so the file
+        can't make it some other callable. The args and keywords are the file's, as for a
+        `FunctionTransformer`'s `kw_args`.
+        """
+        types = value.get("types") if isinstance(value, dict) else None
+        func_type = (
+            types.get("dict", {}).get("func") if isinstance(types, dict) else None
+        )
+        if func_type not in _PARTIAL_FUNC_TYPES or not isinstance(
+            value.get("partial"), dict
+        ):
+            raise DeserializationError(
+                f"Invalid functools.partial in the model file (function type {func_type!r})"
+            )
+        parts = self.convert_from_serializable(
+            value["partial"], types, value.get("dtypes")
+        )
+        func, args, keywords = (
+            parts.get("func"),
+            parts.get("args", []),
+            parts.get("keywords", {}),
+        )
+        if (
+            not callable(func)
+            or not isinstance(args, (list, tuple))
+            or not isinstance(keywords, dict)
+            or not all(isinstance(k, str) for k in keywords)
+        ):
+            raise DeserializationError("Invalid functools.partial in the model file")
+        return functools.partial(func, *args, **keywords)
 
     def _serialize_column_selector(
         self, selector: make_column_selector

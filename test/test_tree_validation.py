@@ -46,6 +46,9 @@ Y2 = np.column_stack([y, y % 2])
 # Column 0 as small non-negative integer categories, for HistGradientBoosting categorical splits.
 X_CAT = X.copy()
 X_CAT[:, 0] = np.round(X[:, 0] * 2) - 8
+# A target that depends only on the categorical column, so the trees split on it (with iris'
+# own target the petal features win and there's no categorical split to test).
+Y_CAT = (X_CAT[:, 0] % 3 == 0).astype(int)
 
 # TreePredictor node fields, in the order the serializer writes them.
 HGB_FIELDS = [
@@ -94,7 +97,7 @@ MODELS: Dict[str, tuple] = {
             max_iter=3, categorical_features=[0], random_state=0
         ),
         X_CAT,
-        y,
+        Y_CAT,
     ),
     "rf": (lambda: RandomForestClassifier(n_estimators=3, random_state=0), X, y),
     "gb": (lambda: GradientBoostingClassifier(n_estimators=2, random_state=0), X, y),
@@ -112,12 +115,9 @@ MODELS: Dict[str, tuple] = {
     ),
 }
 
-# Models that can't be saved yet. Their tests are strict xfails, so they start failing (as a
-# reminder to drop the mark) once the serializer supports them.
-UNSAVEABLE = {
-    "hgb_categorical": "backlog 0.3.2: HistGradientBoosting(categorical_features=...) "
-    "can't be saved (_preprocessor holds a functools.partial)",
-}
+# Models that can't be saved yet, name -> reason. Their tests are strict xfails, so they start
+# failing (as a reminder to drop the entry) once the serializer supports them.
+UNSAVEABLE: Dict[str, str] = {}
 
 
 def _params(names: List[str], model_of: Any = lambda n: n) -> List[Any]:
@@ -218,6 +218,21 @@ def _hgb_categorical_root(d: dict) -> None:
     p["binned_left_cat_bitsets"] = [[0] * 8]
     p["raw_left_cat_bitsets"] = [[0] * 8]
     _set_hgb(d, 0, is_categorical=1, bitset_idx=0)
+
+
+def _preprocessor_entry(d: dict, name: str) -> list:
+    """The (name, transformer, columns) entry `name` of a categorical HGB's
+    _preprocessor.transformers_, as serialized."""
+    entries = d["attributes"]["_preprocessor"]["attributes"]["transformers_"]
+    return next(e for e in entries if e[0] == name)
+
+
+def _preprocessor_transformer(d: dict, name: str) -> dict:
+    return _preprocessor_entry(d, name)[1]
+
+
+def _preprocessor_mask(d: dict, name: str) -> list:
+    return _preprocessor_entry(d, name)[2]
 
 
 def _drop_tree_n_features_in(d: dict) -> None:
@@ -349,6 +364,25 @@ CASES: Dict[str, tuple] = {
         lambda d: _set_hgb(d, _hgb_categorical_node(d), bitset_idx=10**6),
         "categorical bitset 1000000",
     ),
+    # The predictors read the preprocessor's output, so its width bounds split features.
+    "hgb_categorical_preprocessor_narrowed": (
+        # A split on column 3 (valid for the 4-column output), then column 3 dropped from the
+        # numerical branch: the split would read past the 3 columns left.
+        "hgb_categorical",
+        lambda d: (
+            _set_hgb(d, 0, feature_idx=3, is_categorical=0),
+            _preprocessor_mask(d, "numerical").__setitem__(3, False),
+        ),
+        "but the input has 3 features",
+    ),
+    "hgb_categorical_preprocessor_other_function": (
+        # A function other than check_array could change the width.
+        "hgb_categorical",
+        lambda d: _preprocessor_transformer(d, "numerical")["params"]["func"][
+            "partial"
+        ]["func"].update(module="sklearn.utils.validation", name="as_float_array"),
+        "isn't the ColumnTransformer HistGradientBoosting builds",
+    ),
     "hgb_cycle_back_to_root": (
         "hgb",
         lambda d: _set_hgb(
@@ -436,11 +470,6 @@ def test_crafted_tree_state_is_rejected_at_load(case: str, format_name: str):
         _load(d, format_name)
 
 
-@pytest.mark.xfail(
-    reason=UNSAVEABLE["hgb_categorical"],
-    raises=SerializationError,
-    strict=True,
-)
 def test_hgb_categorical_control_has_categorical_splits():
     """Otherwise the categorical control and crafted case below test nothing."""
     d = SklearnSerializer().serialize(_fitted("hgb_categorical"))

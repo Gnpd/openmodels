@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CalibratedClassifierCV(method="temperature")` (scikit-learn >= 1.8) couldn't be loaded
 - `SVC`, `NuSVC`, `SVR`, `NuSVR` and `OneClassSVM` with `kernel="precomputed"` couldn't predict
   after loading. Files saved earlier work too
+- `HistGradientBoostingClassifier`/`Regressor` with categorical features couldn't be saved.
+  Functions wrapped in `functools.partial` (e.g. a `FunctionTransformer`'s `func`) can now be
+  saved; the function is loaded under the same allowlist as any other
 - Loading a model that uses a scikit-learn class the installed scikit-learn doesn't have (e.g.
   temperature calibration on scikit-learn < 1.8) now says so, instead of suggesting
   `custom_estimators`

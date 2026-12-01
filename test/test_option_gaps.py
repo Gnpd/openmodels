@@ -9,9 +9,11 @@ from typing import Any, Callable, Dict
 import numpy as np
 import pytest
 from sklearn.datasets import load_iris, make_regression
+import pandas as pd
 from sklearn.ensemble import (
     GradientBoostingClassifier,
     GradientBoostingRegressor,
+    HistGradientBoostingClassifier,
     HistGradientBoostingRegressor,
 )
 from sklearn.linear_model import GammaRegressor, PoissonRegressor, TweedieRegressor
@@ -52,6 +54,15 @@ y_SEMI = np.where(np.arange(len(y_IRIS)) % 3 == 0, -1, y_IRIS)
 
 # Linear kernel between all iris samples, for kernel="precomputed".
 K_IRIS = X_IRIS @ X_IRIS.T
+
+# Iris with column 0 turned into small integer categories (1-8), for categorical_features.
+X_CAT = X_IRIS.copy()
+X_CAT[:, 0] = np.round(X_IRIS[:, 0] * 2) - 8
+# The same as a DataFrame with a pandas category column, for categorical_features="from_dtype".
+DF_CAT = pd.DataFrame(X_IRIS[:, 1:], columns=["b", "c", "d"])
+DF_CAT.insert(
+    0, "a", pd.Categorical(np.array(["s", "m", "l"])[X_CAT[:, 0].astype(int) % 3])
+)
 
 
 def _load(d: dict, format_name: str) -> Any:
@@ -235,6 +246,32 @@ CASES: Dict[str, tuple] = {
         K_IRIS,
         None,
         ("predict", "decision_function"),
+    ),
+    # --- HistGradientBoosting with categorical features: its _preprocessor holds
+    # FunctionTransformer(functools.partial(check_array, ...)), which couldn't be saved ---
+    "hgbc_categorical_by_index": (
+        lambda: HistGradientBoostingClassifier(
+            max_iter=5, categorical_features=[0], random_state=0
+        ),
+        X_CAT,
+        y_IRIS,
+        ("predict", "predict_proba"),
+    ),
+    "hgbr_categorical_by_mask": (
+        lambda: HistGradientBoostingRegressor(
+            max_iter=5, categorical_features=[True, False, False, False], random_state=0
+        ),
+        X_CAT,
+        X_IRIS[:, 3],
+        ("predict", "score"),
+    ),
+    "hgbc_categorical_from_pandas_dtype": (
+        lambda: HistGradientBoostingClassifier(
+            max_iter=5, categorical_features="from_dtype", random_state=0
+        ),
+        DF_CAT,
+        y_IRIS,
+        ("predict", "predict_proba"),
     ),
 }
 
