@@ -20,7 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
   `openmodels_format_version` is now `4.1` (a number: the minor part marks new tags or keys,
   the major part layout changes). openmodels 0.2.3 and 0.2.4 load v4.1 files with a warning,
-  but read the new values as plain JSON and sparse values as `csr_matrix`. A file whose format
+  but read the new values as plain JSON and sparse values as `csr_matrix`, and can't load a
+  categorical `HistGradientBoosting*` (they couldn't save one either). A file whose format
   version isn't a number now warns instead of failing with a `TypeError`. See `docs/format.md`
 
 ### Fixed
