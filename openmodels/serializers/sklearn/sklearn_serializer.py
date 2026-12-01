@@ -32,6 +32,7 @@ from ._custom_estimator import iter_custom_estimators, load_custom_estimators
 import sklearn
 from sklearn.calibration import _CalibratedClassifier, _SigmoidCalibration
 from sklearn.compose import ColumnTransformer, make_column_selector
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.cluster._birch import _CFNode, _CFSubcluster
 from sklearn.cluster._bisect_k_means import _BisectingTree
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
@@ -292,10 +293,17 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     "ColumnTransformer": ["_columns", "_remainder", "_transformer_to_input_indices"],
     "OneHotEncoder": [
         "_infrequent_enabled",
+        "_infrequent_indices",
+        "_default_to_infrequent_mappings",
         "_drop_idx_after_grouping",
         "_n_features_outs",
     ],
-    "OrdinalEncoder": ["_missing_indices", "_infrequent_enabled"],
+    "OrdinalEncoder": [
+        "_missing_indices",
+        "_infrequent_enabled",
+        "_infrequent_indices",
+        "_default_to_infrequent_mappings",
+    ],
     "KBinsDiscretizer": ["_encoder"],
     "KernelPCA": ["_centerer"],
     "KNNImputer": ["_fit_X", "_mask_fit_X", "_valid_mask"],
@@ -1496,11 +1504,23 @@ class SklearnSerializer(
         self, model: BaseEstimator, attributes: Dict[str, Any]
     ) -> None:
         """
-        Warn about fitted state that files written before 0.2.3 never stored and that can't be
-        derived on load. Checked per node on what the node holds, because the format version is
-        only recorded on the root and these estimators are usually nested (e.g. in a Pipeline).
+        Warn about fitted state that older files never stored and that can't be derived on
+        load. Checked per node on what the node holds, because the format version is only
+        recorded on the root and these estimators are usually nested (e.g. in a Pipeline).
         Saving the loaded model again doesn't help: the state is gone, so it has to be refitted.
         """
+        if (
+            isinstance(model, (OneHotEncoder, OrdinalEncoder))
+            and attributes.get("_infrequent_enabled")
+            and "_infrequent_indices" not in attributes
+        ):
+            warnings.warn(
+                f"This {type(model).__name__} uses infrequent categories (min_frequency or "
+                "max_categories) and was saved before openmodels 0.3.0, which didn't store "
+                "which categories are infrequent, so transform and inverse_transform will "
+                "fail. Fit it again and save it with this version.",
+                UserWarning,
+            )
         tree = attributes.get("tree_")
         if (
             isinstance(model, KernelDensity)

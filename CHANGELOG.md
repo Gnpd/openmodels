@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gradient boosting and GLM losses are rebuilt from the estimator's params on load, as `fit`
   builds them, and their scikit-learn 1.9 array API arguments are no longer saved, so files
   saved with scikit-learn 1.9 load on older versions
+- `OneHotEncoder` and `OrdinalEncoder` with `min_frequency` or `max_categories` couldn't
+  `transform` after loading: which categories are infrequent wasn't saved. Files saved earlier
+  can't be repaired (that depends on the training data) and now warn on load: fit them again
 
 ## [0.2.4] - 2026-12-01
 

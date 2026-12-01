@@ -4,7 +4,7 @@ case round-trips through every format and must give the same outputs as the orig
 """
 
 import warnings
-from typing import Any, Dict
+from typing import Any, Callable, Dict
 
 import numpy as np
 import pytest
@@ -15,6 +15,7 @@ from sklearn.ensemble import (
     HistGradientBoostingRegressor,
 )
 from sklearn.linear_model import GammaRegressor, PoissonRegressor, TweedieRegressor
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError
@@ -27,6 +28,20 @@ X_BIN, y_BIN = X_IRIS[y_IRIS < 2], y_IRIS[y_IRIS < 2]
 X_REG, y_REG = make_regression(120, 4, noise=5.0, random_state=0)
 X_POS, y_POS = np.abs(X_REG), np.abs(y_REG) + 1.0  # GLMs with a log link need y > 0
 
+# Two categorical columns with frequent and infrequent categories: with min_frequency=4, "c"
+# and "d" (column 0) and "z" (column 1) are infrequent.
+X_ENC = np.array(
+    [["a", "x"]] * 25
+    + [["a", "y"]] * 5
+    + [["b", "y"]] * 5
+    + [["c", "y"]] * 2
+    + [["c", "z"]]
+    + [["d", "z"]] * 2,
+    dtype=object,
+)
+# Adds a category never seen in fit ("e"), for handle_unknown="infrequent_if_exist".
+X_ENC_UNKNOWN = np.vstack([X_ENC, [["e", "x"], ["d", "y"]]])
+
 
 def _load(d: dict, format_name: str) -> Any:
     manager = SerializationManager(SklearnSerializer())
@@ -38,7 +53,24 @@ def _roundtrip(est: Any, format_name: str) -> Any:
     return _load(SklearnSerializer().serialize(est), format_name)
 
 
-# name -> (fitted estimator factory, X, y, methods compared after loading)
+def _encoder_checks(X_pred: np.ndarray) -> tuple:
+    """transform on X_pred, inverse_transform of the original's transform, feature names."""
+
+    def inverse(name: str) -> Callable[[Any], Any]:
+        return lambda model: model.inverse_transform(_fitted(name).transform(X_ENC))
+
+    return (
+        ("transform", lambda name: lambda model: model.transform(X_pred)),
+        ("inverse_transform", inverse),
+        (
+            "get_feature_names_out",
+            lambda name: lambda model: model.get_feature_names_out(),
+        ),
+    )
+
+
+# name -> (fitted estimator factory, X, y, checks compared after loading). A check is a
+# method name, called with X (and y for score), or (label, name -> (model -> output)).
 CASES: Dict[str, tuple] = {
     "gbr_huber": (
         lambda: GradientBoostingRegressor(
@@ -88,6 +120,60 @@ CASES: Dict[str, tuple] = {
     ),
     "poisson": (lambda: PoissonRegressor(), X_POS, y_POS, ("predict", "score")),
     "gamma": (lambda: GammaRegressor(), X_POS, y_POS, ("predict", "score")),
+    # --- Infrequent categories ---
+    "onehot_min_frequency": (
+        lambda: OneHotEncoder(min_frequency=4, sparse_output=False),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC),
+    ),
+    "onehot_max_categories": (
+        lambda: OneHotEncoder(max_categories=2, sparse_output=False),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC),
+    ),
+    "onehot_min_frequency_drop_first": (
+        lambda: OneHotEncoder(min_frequency=4, drop="first", sparse_output=False),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC),
+    ),
+    "onehot_min_frequency_unknown_to_infrequent": (
+        lambda: OneHotEncoder(
+            min_frequency=4, handle_unknown="infrequent_if_exist", sparse_output=False
+        ),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC_UNKNOWN),
+    ),
+    "onehot_min_frequency_nothing_infrequent": (
+        # Infrequent handling on, but every category is frequent: the state is all None.
+        lambda: OneHotEncoder(min_frequency=1, sparse_output=False),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC),
+    ),
+    "ordinal_min_frequency": (
+        lambda: OrdinalEncoder(min_frequency=4),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC),
+    ),
+    "ordinal_max_categories": (
+        lambda: OrdinalEncoder(max_categories=2),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC),
+    ),
+    "ordinal_min_frequency_unknown_value": (
+        lambda: OrdinalEncoder(
+            min_frequency=4, handle_unknown="use_encoded_value", unknown_value=-1
+        ),
+        X_ENC,
+        None,
+        _encoder_checks(X_ENC_UNKNOWN),
+    ),
 }
 
 _FITTED: Dict[str, Any] = {}
@@ -101,14 +187,22 @@ def _fitted(name: str) -> Any:
 
 
 def _assert_same_outputs(original: Any, loaded: Any, name: str) -> None:
-    _, X, y, methods = CASES[name]
-    for method in methods:
-        args = (X, y) if method == "score" else (X,)
-        np.testing.assert_allclose(
-            getattr(loaded, method)(*args),
-            getattr(original, method)(*args),
-            err_msg=f"{name}.{method}",
-        )
+    _, X, y, checks = CASES[name]
+    for check in checks:
+        if isinstance(check, str):
+            label = check
+            args = (X, y) if check == "score" else (X,)
+            expected = getattr(original, check)(*args)
+            actual = getattr(loaded, check)(*args)
+        else:
+            label, make = check
+            call = make(name)
+            expected, actual = call(original), call(loaded)
+        expected, actual = np.asarray(expected), np.asarray(actual)
+        if expected.dtype.kind in "fc":
+            np.testing.assert_allclose(actual, expected, err_msg=f"{name}.{label}")
+        else:
+            np.testing.assert_array_equal(actual, expected, err_msg=f"{name}.{label}")
 
 
 @pytest.mark.parametrize("format_name", FORMATS)
@@ -183,3 +277,28 @@ def test_unknown_loss_params_are_ignored():
     d = SklearnSerializer().serialize(original)
     _loss_params(d)["some_future_param"] = 1
     _assert_same_outputs(original, _load(d, "json"), "gbr_quantile")
+
+
+# --- Infrequent categories --------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["onehot_min_frequency", "ordinal_min_frequency"])
+def test_files_without_infrequent_state_warn(name: str):
+    """Files written before 0.3.0 lack the infrequent-category state, which can't be derived
+    (it depends on the training counts): loading warns instead of transform failing later
+    with a bare AttributeError."""
+    d = SklearnSerializer().serialize(_fitted(name))
+    for attr in ("_infrequent_indices", "_default_to_infrequent_mappings"):
+        d["attributes"].pop(attr, None)
+        d["attribute_types"].pop(attr, None)
+        d.get("attribute_dtypes", {}).pop(attr, None)
+    with pytest.warns(UserWarning, match="infrequent categor"):
+        _load(d, "json")
+
+
+def test_files_without_infrequent_handling_do_not_warn():
+    """An encoder fitted without min_frequency/max_categories has no such state to miss."""
+    est = OneHotEncoder().fit(X_ENC)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        _roundtrip(est, "json")
