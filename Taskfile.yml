@@ -34,6 +34,11 @@ tasks:
     cmds:
       - "poetry run pytest test"
 
+  test:sweep:
+    desc: Run the slow options sweep (every estimator option through save/load)
+    cmds:
+      - "poetry run pytest -m sweep test/test_options_sweep.py"
+
   test:cov:
     desc: Run tests with coverage report
     cmds:

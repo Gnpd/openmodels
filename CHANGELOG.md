@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Options sweep (`task test:sweep`, or `pytest -m sweep`): every estimator's string options and
+  flipped booleans, one at a time, through save and load on every format, with the same output
+  comparison as the inference parity test. Slow, so it's deselected by default and runs in the
+  scikit-learn compatibility workflow
+
 ### Fixed
 
 - Loading a `KernelDensity` or `ColumnTransformer` saved before 0.2.3 now warns about the state

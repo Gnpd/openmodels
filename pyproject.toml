@@ -76,3 +76,10 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["msgpack", "yaml"]
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+markers = [
+    "sweep: slow options sweep, deselected by default; run with `pytest -m sweep` (task test:sweep)",
+]
+# A later -m on the command line replaces this one.
+addopts = "-m 'not sweep'"
