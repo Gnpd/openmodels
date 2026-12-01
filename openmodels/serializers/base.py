@@ -21,7 +21,7 @@ from scipy.interpolate import interp1d, BSpline  # type: ignore
 from scipy.stats._distn_infrastructure import rv_frozen  # type: ignore
 import scipy.stats  # type: ignore
 
-from typing import Any, Optional, Callable, Dict, Set
+from typing import Any, Optional, Callable, Dict, List, Set, Union
 
 from openmodels.exceptions import DeserializationError, SerializationError
 
@@ -97,6 +97,16 @@ def _key_to_text(key: Any) -> str:
         f"Can't serialize dict key {key!r} of type {type(key).__name__}: only str, int, "
         f"float, bool and None keys are supported"
     )
+
+
+def _set_items(value: Union[set, frozenset]) -> List[Any]:
+    """A set's elements in the order they're written: sorted, so the same set always gives
+    the same file, or sorted by repr when the elements can't be compared (e.g. 1 and "x").
+    The element types (SklearnSerializer._get_nested_types) use this same order."""
+    try:
+        return sorted(value)
+    except TypeError:
+        return sorted(value, key=repr)
 
 
 class SerializerMixin:
@@ -183,6 +193,18 @@ class SerializerMixin:
                         value, value_type["tuple"], value_dtype
                     )
                 )
+            # A set whose elements need restoring (NumPy scalars, tuples, ...): {"set": [types]}
+            # or {"frozenset": [types]}, in the order `_set_items` wrote the elements.
+            set_kind = next(iter(value_type)) if len(value_type) == 1 else None
+            if (
+                set_kind in ("set", "frozenset")
+                and isinstance(value_type[set_kind], list)
+                and isinstance(value, list)
+            ):
+                items = self.convert_from_serializable(
+                    value, value_type[set_kind], value_dtype
+                )
+                return set(items) if set_kind == "set" else frozenset(items)
 
         if isinstance(value_type, str):
             for typ_name, handler in self._get_deserializer_handlers():
@@ -200,6 +222,18 @@ class SerializerMixin:
     def _deserialize_slice(self, value):
         # slice() takes positional arguments only.
         return slice(value.get("start"), value.get("stop"), value.get("step"))
+
+    def _serialize_set(self, value: Union[set, frozenset]) -> List[Any]:
+        """A set or frozenset as a list (JSON and MessagePack have no set type), in
+        `_set_items` order. Its type entry says which it was."""
+        return [self.convert_to_serializable(v) for v in _set_items(value)]
+
+    def _deserialize_set(self, value: Any) -> set:
+        # A list, or a native set in YAML files written before sets were saved as lists.
+        return set(value)
+
+    def _deserialize_frozenset(self, value: Any) -> frozenset:
+        return frozenset(value)
 
     def _serialize_type(self, value: type):
         return {"type_name": value.__name__}
@@ -410,6 +444,7 @@ class SerializerMixin:
         """Each mixin extends this list."""
         return [
             (slice, self._serialize_slice),
+            ((set, frozenset), self._serialize_set),
             (type, self._serialize_type),
             (Callable, self._serialize_function),
         ]
@@ -420,6 +455,8 @@ class SerializerMixin:
             ("float", float),
             ("int", int),
             ("slice", self._deserialize_slice),
+            ("set", self._deserialize_set),
+            ("frozenset", self._deserialize_frozenset),
             ("str", str),
             ("type", self._deserialize_type),
             ("tuple", tuple),

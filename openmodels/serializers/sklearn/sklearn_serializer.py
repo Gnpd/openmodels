@@ -100,6 +100,7 @@ from openmodels.serializers.base import (
     NumpySerializerMixin,
     ScipySerializerMixin,
     _key_to_text,
+    _set_items,
 )
 import warnings
 
@@ -737,6 +738,15 @@ class SklearnSerializer(
             and isinstance(item[0], BaseEstimator)
         ):
             return "estimators_collection"
+
+        # A set is saved as a list in `_set_items` order: "set"/"frozenset" when its elements
+        # are plain JSON values, else {"set": [element types]} so they're restored too.
+        if isinstance(item, (set, frozenset)):
+            kind = "frozenset" if isinstance(item, frozenset) else "set"
+            element_types = [self._get_nested_types(e, True) for e in _set_items(item)]
+            if all(_is_plain_type(t) for t in element_types):
+                return kind
+            return {kind: element_types}
 
         # Handle tuples explicitly
         if isinstance(item, tuple):

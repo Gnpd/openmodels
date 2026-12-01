@@ -83,6 +83,8 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `int8`...`uint64`, `float16`...`float64`, `bool_` | the number or boolean | that NumPy scalar |
 | `[tags]` | a list | a list; tuple-only params (e.g. `feature_range`) as tuples |
 | `{"tuple": [tags]}` | a list | a tuple (inside typed dicts) |
+| `set`, `frozenset` | a sorted list (by `repr` if the elements can't be compared) of plain JSON values | `set`, `frozenset` |
+| `{"set": [tags]}`, `{"frozenset": [tags]}` | the same list, its elements typed in order | `set`, `frozenset` of restored elements (e.g. NumPy scalars, tuples) |
 | `"dict"` | an object with string keys and plain JSON values | `dict` |
 | `{"dict": {key: tag}}` | an object; dtypes map mirrors it | `dict`, each value by its tag |
 | `{"dict": ..., "key_types": {key: tag}}` | non-string keys as text | `dict` with typed keys |
