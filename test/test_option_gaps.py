@@ -20,6 +20,7 @@ from sklearn.semi_supervised import LabelPropagation, LabelSpreading
 import sklearn.calibration
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression
+from sklearn.svm import SVC, SVR, NuSVC, NuSVR, OneClassSVM
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError, UnsupportedEstimatorError
@@ -48,6 +49,9 @@ X_ENC_UNKNOWN = np.vstack([X_ENC, [["e", "x"], ["d", "y"]]])
 
 # Semi-supervised labels: every third sample unlabeled (-1).
 y_SEMI = np.where(np.arange(len(y_IRIS)) % 3 == 0, -1, y_IRIS)
+
+# Linear kernel between all iris samples, for kernel="precomputed".
+K_IRIS = X_IRIS @ X_IRIS.T
 
 
 def _load(d: dict, format_name: str) -> Any:
@@ -199,6 +203,38 @@ CASES: Dict[str, tuple] = {
         X_IRIS,
         y_SEMI,
         ("predict", "predict_proba", "score"),
+    ),
+    # --- libsvm with a precomputed kernel: support_vectors_ is an empty (0, 0) array, which
+    # came back 1-D. X is the train-by-train kernel matrix. ---
+    "svc_precomputed": (
+        lambda: SVC(kernel="precomputed"),
+        K_IRIS,
+        y_IRIS,
+        ("predict", "decision_function"),
+    ),
+    "nusvc_precomputed": (
+        lambda: NuSVC(kernel="precomputed"),
+        K_IRIS,
+        y_IRIS,
+        ("predict", "decision_function"),
+    ),
+    "svr_precomputed": (
+        lambda: SVR(kernel="precomputed"),
+        K_IRIS,
+        X_IRIS[:, 3],
+        ("predict", "score"),
+    ),
+    "nusvr_precomputed": (
+        lambda: NuSVR(kernel="precomputed"),
+        K_IRIS,
+        X_IRIS[:, 3],
+        ("predict", "score"),
+    ),
+    "oneclass_svm_precomputed": (
+        lambda: OneClassSVM(kernel="precomputed"),
+        K_IRIS,
+        None,
+        ("predict", "decision_function"),
     ),
 }
 

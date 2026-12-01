@@ -40,6 +40,7 @@ from sklearn.ensemble._hist_gradient_boosting.binning import _BinMapper
 from sklearn.ensemble._gb import BaseGradientBoosting
 from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
 from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
+from sklearn.svm._base import BaseLibSVM
 from sklearn.gaussian_process import kernels as _gp_kernels
 from sklearn.gaussian_process.kernels import Kernel
 from sklearn.gaussian_process._gpc import _BinaryGaussianProcessClassifierLaplace
@@ -1483,6 +1484,8 @@ class SklearnSerializer(
         - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
         - `LabelPropagation`/`LabelSpreading` with `kernel="knn"`: `nn_fit`, set to None, which
           makes scikit-learn rebuild it from `X_` on first use, exactly as `fit` built it.
+        - libsvm estimators with `kernel="precomputed"`: `support_vectors_` is an empty
+          `(0, 0)` array, which a file stores as `[]` and loads back 1-D. libsvm needs it 2-D.
         - `LinearDiscriminantAnalysis._max_components`, needed by `transform`.
         - A search's (`GridSearchCV`, ...) `scorer_`, needed by `score`: built from its `scoring`
           param by `_get_scorers`, as `fit` does. It's never saved (see
@@ -1505,6 +1508,12 @@ class SklearnSerializer(
             and not hasattr(model, "nn_fit")
         ):
             model.nn_fit = None
+        if (
+            isinstance(model, BaseLibSVM)
+            and model.kernel == "precomputed"
+            and np.asarray(getattr(model, "support_vectors_", [[]])).size == 0
+        ):
+            model.support_vectors_ = np.empty((0, 0), dtype=np.float64)
         if (
             isinstance(model, LinearDiscriminantAnalysis)
             and hasattr(model, "classes_")

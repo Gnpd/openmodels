@@ -36,6 +36,7 @@ pytestmark = pytest.mark.filterwarnings("ignore")
 
 X, y = load_iris(return_X_y=True)
 X_SPARSE = csr_matrix(X)
+K = X @ X.T  # train-by-train kernel matrix, for kernel="precomputed"
 A = "attributes"
 
 
@@ -54,6 +55,11 @@ MODELS: Dict[str, tuple] = {
         "predict_proba",
     ),
     "svc_sparse": (lambda: SVC().fit(X_SPARSE, y), X_SPARSE, "predict"),
+    "svc_precomputed": (
+        lambda: SVC(kernel="precomputed").fit(K, y),
+        K,
+        "predict",
+    ),
     "nusvc": (lambda: NuSVC().fit(X, y), X, "predict"),
     "svr": (lambda: SVR().fit(X, X[:, 3]), X, "predict"),
     "ocsvm": (lambda: OneClassSVM().fit(X), X, "predict"),
@@ -226,6 +232,12 @@ CASES: Dict[str, tuple] = {
         "svc",
         _drop_sv_rows,
         "has 10 support vectors",
+    ),
+    "svc_precomputed_support_out_of_range": (
+        # With a precomputed kernel, libsvm reads column support_[i] of X unchecked.
+        "svc_precomputed",
+        _set("support_", lambda v: [10**7] * len(v)),
+        "support_ indexes training samples outside [0, 150)",
     ),
     "nusvc_dual_coef_short": (
         "nusvc",
