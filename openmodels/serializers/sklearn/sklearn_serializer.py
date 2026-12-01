@@ -719,6 +719,12 @@ class SklearnSerializer(
         if isinstance(item, np.ma.MaskedArray):
             return "MaskedArray"
 
+        # Before the dict check: dok_matrix is a dict subclass. Every SciPy sparse container
+        # gets the one tag ScipySerializerMixin registers; _serialize_csr_matrix records its
+        # actual format and container.
+        if issparse(item):
+            return "csr_matrix"
+
         if isinstance(item, dict):
             return self._get_dict_types(item)
 
@@ -739,14 +745,8 @@ class SklearnSerializer(
         ):
             return "estimators_collection"
 
-        # A set is saved as a list in `_set_items` order: "set"/"frozenset" when its elements
-        # are plain JSON values, else {"set": [element types]} so they're restored too.
         if isinstance(item, (set, frozenset)):
-            kind = "frozenset" if isinstance(item, frozenset) else "set"
-            element_types = [self._get_nested_types(e, True) for e in _set_items(item)]
-            if all(_is_plain_type(t) for t in element_types):
-                return kind
-            return {kind: element_types}
+            return self._get_set_types(item)
 
         # Handle tuples explicitly
         if isinstance(item, tuple):
@@ -782,6 +782,16 @@ class SklearnSerializer(
             # Return the type name if it's not a list or it's an empty list
             return type(item).__name__
 
+    def _get_set_types(self, item: Union[set, frozenset]) -> Any:
+        """Type of a set, saved as a list in `_set_items` order: "set"/"frozenset" when its
+        elements are plain JSON values, else {"set": [element types]} so they're restored.
+        """
+        kind = "frozenset" if isinstance(item, frozenset) else "set"
+        element_types = [self._get_nested_types(e, True) for e in _set_items(item)]
+        if all(_is_plain_type(t) for t in element_types):
+            return kind
+        return {kind: element_types}
+
     def _get_dict_types(self, item: dict) -> Any:
         """
         Type of a dict: {"dict": {key: type}} when a value needs restoring on load, plus
@@ -809,8 +819,9 @@ class SklearnSerializer(
     def _get_nested_dtypes(self, item: Any) -> Any:
         """dtypes for the values of a typed dict, mirroring it: an array's dtype, a dict of
         them for a nested dict, a list of them for a list. None when nothing inside needs one
-        (a masked array records its own)."""
-        if isinstance(item, np.ma.MaskedArray):
+        (a masked array or sparse matrix records its own; dok_matrix is a dict subclass).
+        """
+        if isinstance(item, np.ma.MaskedArray) or issparse(item):
             return None
         if isinstance(item, np.ndarray):
             return str(item.dtype)

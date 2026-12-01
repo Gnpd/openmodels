@@ -99,7 +99,7 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `partial` | `{"partial": {"func", "args", "keywords"}, "types", "dtypes"}`: a typed dict | `functools.partial`; its `func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules |
 | `_ArrayFunctionDispatcher` | `{"numpy_function", "module"}` | the NumPy function |
 | `rv_continuous_frozen`, `rv_discrete_frozen` | `{"dist_name", "args", "kwargs"}` | frozen `scipy.stats` distribution |
-| `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` | `csr_matrix` (any SciPy sparse input) |
+| `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` as CSR, plus `"format"` (`"csr"`, `"csc"`, `"coo"`, `"lil"`, `"bsr"`, `"dia"`, `"dok"`), `"container"` (`"matrix"` or `"array"`) and, for BSR, `"blocksize"` | any 2-D SciPy sparse matrix or array, as the same class; `csr_matrix` when `"format"`/`"container"` are absent (files before 4.1) |
 | `RandomState` | `get_state()` as a list | `np.random.RandomState` |
 | `make_column_selector` | `{"pattern", "dtype_include", "dtype_exclude"}` | `make_column_selector` |
 | a kernel name, e.g. `"RBF"` | `{"kernel_type", "params"}` | Gaussian-process kernel |

@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Params holding a `set` or `frozenset` (e.g. `CountVectorizer(vocabulary={...})`) couldn't be
   saved to JSON or MessagePack, and a `frozenset` not even to YAML. They're saved as sorted
   lists and load back as the same type
+- Sparse params and attributes in COO, LIL, BSR, DIA or DOK format couldn't be saved, and CSC
+  matrices and every `*_array` came back as a `csr_matrix`. Every SciPy sparse matrix and array
+  now loads back as its own class (and a BSR with its block size)
 - Loading a `KernelDensity` or `ColumnTransformer` saved before 0.2.3 now warns about the state
   those files never stored. A `KernelDensity` fitted with `sample_weight` loaded with no warning
   and silently returned unweighted densities; a `ColumnTransformer` failed later with a raw

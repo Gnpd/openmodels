@@ -16,7 +16,8 @@ from collections import UserList
 from types import ModuleType
 
 import numpy as np
-from scipy.sparse import csr_matrix, csc_matrix, csr_array, csc_array  # type: ignore
+import scipy.sparse as sp  # type: ignore
+from scipy.sparse import csr_matrix, csr_array  # type: ignore
 from scipy.interpolate import interp1d, BSpline  # type: ignore
 from scipy.stats._distn_infrastructure import rv_frozen  # type: ignore
 import scipy.stats  # type: ignore
@@ -24,6 +25,12 @@ import scipy.stats  # type: ignore
 from typing import Any, Optional, Callable, Dict, List, Set, Union
 
 from openmodels.exceptions import DeserializationError, SerializationError
+
+# SciPy sparse formats, each with a *_matrix and a *_array class.
+_SPARSE_FORMATS = ("csr", "csc", "coo", "lil", "bsr", "dia", "dok")
+_SPARSE_MATRIX_TYPES = tuple(getattr(sp, f"{f}_matrix") for f in _SPARSE_FORMATS)
+_SPARSE_ARRAY_TYPES = tuple(getattr(sp, f"{f}_array") for f in _SPARSE_FORMATS)
+_SPARSE_TYPES = _SPARSE_MATRIX_TYPES + _SPARSE_ARRAY_TYPES
 
 # Top-level packages whose (already-imported) functions a model file may reference, e.g. a
 # SelectKBest score_func such as sklearn.feature_selection.chi2.
@@ -609,15 +616,32 @@ class NumpySerializerMixin(SerializerMixin):
 
 class ScipySerializerMixin(SerializerMixin):
     # --- SciPy specific serializers/deserializers  ---
-    def _serialize_csr_matrix(self, value: csr_matrix):
+    def _serialize_csr_matrix(self, value: Any) -> Dict[str, Any]:
+        """
+        Any SciPy sparse matrix or array, as CSR data (the one encoding on the wire) plus the
+        original `format` ("csr", "coo", ...) and `container` ("matrix" for the *_matrix
+        classes, "array" for *_array), and a BSR's `blocksize`, so it loads back as the same
+        class. Readers older than format 4.1 ignore the extra keys and load a csr_matrix.
+        """
+        if value.ndim != 2:
+            raise SerializationError(
+                f"Can't serialize a {value.ndim}-D sparse array: only 2-D is supported"
+            )
         csr_value = csr_matrix(value)
-        return {
+        serialized = {
             "data": self.convert_to_serializable(csr_value.data),
             "indptr": self.convert_to_serializable(csr_value.indptr.astype(np.int32)),
             "indices": self.convert_to_serializable(csr_value.indices.astype(np.int32)),
             "shape": self.convert_to_serializable(csr_value.shape),
             "dtype": str(csr_value.data.dtype),
+            "format": value.format,
+            "container": (
+                "array" if isinstance(value, _SPARSE_ARRAY_TYPES) else "matrix"
+            ),
         }
+        if value.format == "bsr":
+            serialized["blocksize"] = [int(b) for b in value.blocksize]
+        return serialized
 
     def _deserialize_csr_matrix(self, value, value_dtype=None):
         dtype = value.get("dtype", None) or value_dtype or np.float64
@@ -633,7 +657,23 @@ class ScipySerializerMixin(SerializerMixin):
         # matrix-vector product at predict) then read x[indices[j]] unchecked. The full check
         # also range-checks every column index and that indptr is non-decreasing.
         matrix.check_format(full_check=True)
-        return matrix
+        # Files written before format 4.1 have neither key: they always meant csr_matrix.
+        sparse_format = value.get("format", "csr")
+        container = value.get("container", "matrix")
+        if sparse_format not in _SPARSE_FORMATS or container not in ("matrix", "array"):
+            raise DeserializationError(
+                f"Unknown sparse format {sparse_format!r} or container {container!r} in "
+                f"the model file"
+            )
+        result: Any = csr_array(matrix) if container == "array" else matrix
+        # Restoring the format the user chose: SciPy's efficiency warnings (e.g. a DIA matrix
+        # with many diagonals) were already shown when they built it.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", sp.SparseEfficiencyWarning)
+            if sparse_format == "bsr" and value.get("blocksize") is not None:
+                # tobsr checks that the block size divides the shape.
+                return result.tobsr(blocksize=tuple(int(b) for b in value["blocksize"]))
+            return result.asformat(sparse_format)
 
     def _serialize_interp1d(self, value: interp1d):
         fill_value = getattr(value, "fill_value", np.nan)
@@ -724,14 +764,10 @@ class ScipySerializerMixin(SerializerMixin):
     def _get_serializer_handlers(self):
         return [
             (BSpline, self._serialize_bspline),
-            # csr_matrix is the only sparse container openmodels round-trips on the wire, but
-            # any scipy sparse container (the older *_matrix family or the newer array-API
-            # *_array family) is accepted here - _serialize_csr_matrix normalizes it to csr via
-            # the csr_matrix(value) constructor, which accepts any sparse-like input.
-            (
-                (csr_matrix, csc_matrix, csr_array, csc_array),
-                self._serialize_csr_matrix,
-            ),
+            # Every SciPy sparse class, *_matrix and *_array: written as CSR data plus its format
+            # and container (see _serialize_csr_matrix). Before the dict handling in super():
+            # dok_matrix is a dict subclass.
+            (_SPARSE_TYPES, self._serialize_csr_matrix),
             (interp1d, self._serialize_interp1d),
             (rv_frozen, self._serialize_scipy_dist),
         ] + super()._get_serializer_handlers()
