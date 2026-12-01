@@ -3,11 +3,19 @@ Crafted tree state must be rejected at load (see `openmodels/serializers/sklearn
 
 scikit-learn walks tree node arrays without bounds checks, so without these checks each case
 below loads fine and then crashes, hangs or silently reads out-of-bounds memory at `predict`.
-The tests never call `predict` on a crafted model: if a check regresses, the load succeeds and
-`pytest.raises` fails cleanly instead of taking the pytest process down.
+
+The in-process tests never call `predict` on a crafted model: if a check regresses, the load
+succeeds and `pytest.raises` fails with a precise per-case message. On top of that,
+`test_crafted_cases_do_not_crash_the_interpreter` loads every case and calls `predict` in a
+child process, so a regression that crashes or hangs (at load or at `predict`) fails that test
+instead of taking the pytest process down.
 """
 
+import json
 import re
+import subprocess
+import sys
+from pathlib import Path
 from typing import Any, Dict, Iterator, List
 
 import numpy as np
@@ -448,7 +456,113 @@ def test_unmodified_tree_models_load_and_predict(name: str, format_name: str):
     original = _fitted(name)
     X_pred = MODELS[name][1]
     loaded = _load(SklearnSerializer().serialize(original), format_name)
-    method = "score_samples" if name == "iforest" else "predict"
+    method = _predict_method(name)
     np.testing.assert_array_equal(
         getattr(loaded, method)(X_pred), getattr(original, method)(X_pred)
     )
+
+
+def _predict_method(name: str) -> str:
+    return "score_samples" if name == "iforest" else "predict"
+
+
+# Generous: the child loads ~100 small files. A regression that makes `predict` loop forever
+# hits this instead of hanging the test run.
+SUBPROCESS_TIMEOUT = 120
+
+# Runs in the child. Prints BEGIN before each case and the outcome after, flushing each line,
+# so if the process dies the last BEGIN names the case that killed it.
+_CHILD = """
+import json, sys, warnings
+from pathlib import Path
+warnings.filterwarnings("ignore")
+import numpy as np
+from openmodels import SerializationManager, SklearnSerializer
+from openmodels.exceptions import DeserializationError
+
+manifest = json.loads(Path(sys.argv[1]).read_text())
+for entry in manifest:
+    key = entry["key"]
+    print("BEGIN", key, flush=True)
+    raw = Path(entry["file"]).read_bytes()
+    data = raw if entry["binary"] else raw.decode("utf-8")
+    try:
+        model = SerializationManager(SklearnSerializer()).deserialize(data, entry["format"])
+    except DeserializationError:
+        print("REJECTED", key, flush=True)
+        continue
+    # A regression: exercise what the check exists to protect.
+    getattr(model, entry["method"])(np.load(entry["x"]))
+    print("LOADED", key, flush=True)
+"""
+
+
+def _write_crafted_files(tmp_path: Path) -> List[dict]:
+    """Every crafted case on every safe format as a file, plus the X each model predicts on."""
+    manifest = []
+    for name in {CASES[c][0] for c in CASES} - set(UNSAVEABLE):
+        np.save(tmp_path / f"X_{name}.npy", MODELS[name][1])
+    for case in sorted(CASES):
+        name, mutate, _ = CASES[case]
+        if name in UNSAVEABLE:
+            continue
+        for format_name in SAFE_FORMATS:
+            d = SklearnSerializer().serialize(_fitted(name))
+            mutate(d)
+            data = FormatRegistry.get_converter(format_name).serialize_to_format(d)
+            binary = isinstance(data, bytes)
+            path = tmp_path / f"{case}.{format_name}"
+            path.write_bytes(data if binary else data.encode("utf-8"))
+            manifest.append(
+                {
+                    "key": f"{case}[{format_name}]",
+                    "file": str(path),
+                    "binary": binary,
+                    "format": format_name,
+                    "method": _predict_method(name),
+                    "x": str(tmp_path / f"X_{name}.npy"),
+                }
+            )
+    return manifest
+
+
+def test_crafted_cases_do_not_crash_the_interpreter(tmp_path: Path):
+    manifest = _write_crafted_files(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    manifest_path.write_text(json.dumps(manifest))
+    keys = [entry["key"] for entry in manifest]
+
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", _CHILD, str(manifest_path)],
+            capture_output=True,
+            text=True,
+            timeout=SUBPROCESS_TIMEOUT,
+            cwd=Path(__file__).resolve().parent.parent,
+        )
+        stdout, stderr, returncode = result.stdout, result.stderr, result.returncode
+    except subprocess.TimeoutExpired as e:
+        stdout = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
+        stderr, returncode = "", None
+
+    outcomes: Dict[str, str] = {}
+    last_begun = None
+    for line in stdout.splitlines():
+        status, _, key = line.partition(" ")
+        if status == "BEGIN":
+            last_begun = key
+        elif status in ("REJECTED", "LOADED"):
+            outcomes[key] = status
+
+    if returncode is None:
+        pytest.fail(
+            f"Child process hung (> {SUBPROCESS_TIMEOUT}s), last case started: {last_begun}"
+        )
+    assert returncode == 0, (
+        f"Child process died with exit code {returncode} while running {last_begun}.\n"
+        f"stderr:\n{stderr[-2000:]}"
+    )
+    not_rejected = [k for k in keys if outcomes.get(k) != "REJECTED"]
+    assert (
+        not not_rejected
+    ), f"Crafted files loaded instead of being rejected: {not_rejected}"
