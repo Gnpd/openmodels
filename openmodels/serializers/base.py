@@ -584,7 +584,7 @@ class ScipySerializerMixin(SerializerMixin):
 
     def _deserialize_csr_matrix(self, value, value_dtype=None):
         dtype = value.get("dtype", None) or value_dtype or np.float64
-        return csr_matrix(
+        matrix = csr_matrix(
             (
                 np.array(value["data"], dtype=dtype),
                 np.array(value["indices"], dtype=np.int32),
@@ -592,6 +592,11 @@ class ScipySerializerMixin(SerializerMixin):
             ),
             shape=tuple(value["shape"]),
         )
+        # The constructor only checks the index arrays' lengths; scipy's C++ kernels (e.g. a
+        # matrix-vector product at predict) then read x[indices[j]] unchecked. The full check
+        # also range-checks every column index and that indptr is non-decreasing.
+        matrix.check_format(full_check=True)
+        return matrix
 
     def _serialize_interp1d(self, value: interp1d):
         fill_value = getattr(value, "fill_value", np.nan)
