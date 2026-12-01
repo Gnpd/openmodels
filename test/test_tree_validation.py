@@ -17,13 +17,14 @@ from sklearn.ensemble import (
     BaggingClassifier,
     GradientBoostingClassifier,
     HistGradientBoostingClassifier,
+    HistGradientBoostingRegressor,
     IsolationForest,
     RandomForestClassifier,
 )
-from sklearn.tree import DecisionTreeClassifier
+from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 
 from openmodels import SerializationManager, SklearnSerializer
-from openmodels.exceptions import DeserializationError
+from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.format_registry import FormatRegistry
 
 pytestmark = pytest.mark.filterwarnings("ignore")
@@ -34,6 +35,11 @@ SAFE_FORMATS = [
 ]
 
 X, y = load_iris(return_X_y=True)
+# Two outputs, for the multi-output tree.
+Y2 = np.column_stack([y, y % 2])
+# Column 0 as small non-negative integer categories, for HistGradientBoosting categorical splits.
+X_CAT = X.copy()
+X_CAT[:, 0] = np.round(X[:, 0] * 2) - 8
 
 # TreePredictor node fields, in the order the serializer writes them.
 HGB_FIELDS = [
@@ -53,29 +59,88 @@ HGB_FIELDS = [
 ]
 H = {name: i for i, name in enumerate(HGB_FIELDS)}
 
+# name -> (factory, X it's fitted and predicted on, y or None). Covers both tree builders
+# (depth-first, best-first via max_leaf_nodes), classifiers and regressors, multi-output, and
+# HistGradientBoosting with real categorical splits: the controls must hold for every shape
+# scikit-learn produces, or the checks reject valid files.
+MODELS: Dict[str, tuple] = {
+    "dt": (lambda: DecisionTreeClassifier(random_state=0), X, y),
+    "dt_best_first": (
+        lambda: DecisionTreeClassifier(max_leaf_nodes=8, random_state=0),
+        X,
+        y,
+    ),
+    "dt_regressor": (lambda: DecisionTreeRegressor(random_state=0), X, X[:, 3]),
+    "dt_regressor_best_first": (
+        lambda: DecisionTreeRegressor(max_leaf_nodes=8, random_state=0),
+        X,
+        X[:, 3],
+    ),
+    "dt_multi_output": (lambda: DecisionTreeClassifier(random_state=0), X, Y2),
+    "hgb": (lambda: HistGradientBoostingClassifier(max_iter=3, random_state=0), X, y),
+    "hgb_regressor": (
+        lambda: HistGradientBoostingRegressor(max_iter=3, random_state=0),
+        X,
+        X[:, 3],
+    ),
+    "hgb_categorical": (
+        lambda: HistGradientBoostingClassifier(
+            max_iter=3, categorical_features=[0], random_state=0
+        ),
+        X_CAT,
+        y,
+    ),
+    "rf": (lambda: RandomForestClassifier(n_estimators=3, random_state=0), X, y),
+    "gb": (lambda: GradientBoostingClassifier(n_estimators=2, random_state=0), X, y),
+    "iforest": (
+        lambda: IsolationForest(n_estimators=3, max_features=2, random_state=0),
+        X,
+        None,
+    ),
+    "bagging": (
+        lambda: BaggingClassifier(
+            DecisionTreeClassifier(), n_estimators=3, max_features=2, random_state=0
+        ),
+        X,
+        y,
+    ),
+}
+
+# Models that can't be saved yet. Their tests are strict xfails, so they start failing (as a
+# reminder to drop the mark) once the serializer supports them.
+UNSAVEABLE = {
+    "hgb_categorical": "backlog 0.3.2: HistGradientBoosting(categorical_features=...) "
+    "can't be saved (_preprocessor holds a functools.partial)",
+}
+
+
+def _params(names: List[str], model_of: Any = lambda n: n) -> List[Any]:
+    """`names` as pytest params, with a strict xfail on those whose model can't be saved yet."""
+    return [
+        (
+            pytest.param(
+                n,
+                marks=pytest.mark.xfail(
+                    reason=UNSAVEABLE[model_of(n)],
+                    raises=SerializationError,
+                    strict=True,
+                ),
+            )
+            if model_of(n) in UNSAVEABLE
+            else n
+        )
+        for n in names
+    ]
+
+
 _FITTED: Dict[str, Any] = {}
 
 
 def _fitted(name: str) -> Any:
     if name not in _FITTED:
-        _FITTED[name] = {
-            "dt": lambda: DecisionTreeClassifier(random_state=0).fit(X, y),
-            "hgb": lambda: HistGradientBoostingClassifier(
-                max_iter=3, random_state=0
-            ).fit(X, y),
-            "rf": lambda: RandomForestClassifier(n_estimators=3, random_state=0).fit(
-                X, y
-            ),
-            "gb": lambda: GradientBoostingClassifier(
-                n_estimators=2, random_state=0
-            ).fit(X, y),
-            "iforest": lambda: IsolationForest(
-                n_estimators=3, max_features=2, random_state=0
-            ).fit(X),
-            "bagging": lambda: BaggingClassifier(
-                DecisionTreeClassifier(), n_estimators=3, max_features=2, random_state=0
-            ).fit(X, y),
-        }[name]()
+        factory, X_fit, y_fit = MODELS[name]
+        est = factory()
+        _FITTED[name] = est.fit(X_fit) if y_fit is None else est.fit(X_fit, y_fit)
     return _FITTED[name]
 
 
@@ -115,6 +180,11 @@ def _first_leaf(d: dict) -> int:
     return next(i for i, n in enumerate(_tree_nodes(d)) if n[left] == -1)
 
 
+def _truncate_tree_values(d: dict) -> None:
+    state = _tree(d)["state"]
+    state["values"] = state["values"][:2]
+
+
 def _predictor(d: dict) -> dict:
     return next(_dicts_with(d, "binned_left_cat_bitsets"))
 
@@ -122,6 +192,18 @@ def _predictor(d: dict) -> dict:
 def _set_hgb(d: dict, node: int, **fields: int) -> None:
     for name, value in fields.items():
         _predictor(d)["nodes"][node][H[name]] = value
+
+
+def _hgb_first_leaf(d: dict) -> int:
+    return next(i for i, n in enumerate(_predictor(d)["nodes"]) if n[H["is_leaf"]])
+
+
+def _hgb_categorical_node(d: dict) -> int:
+    return next(
+        i
+        for i, n in enumerate(_predictor(d)["nodes"])
+        if n[H["is_categorical"]] and not n[H["is_leaf"]]
+    )
 
 
 def _hgb_categorical_root(d: dict) -> None:
@@ -193,6 +275,33 @@ CASES: Dict[str, tuple] = {
         lambda d: _tree(d).__setitem__("n_outputs", 3),
         "n_classes must be 3",
     ),
+    "dt_n_features_zero": (
+        "dt",
+        lambda d: _tree(d).__setitem__("n_features", 0),
+        "both must be >= 1",
+    ),
+    "dt_values_truncated": (
+        "dt",
+        _truncate_tree_values,
+        "Tree values has shape (2,",
+    ),
+    "dt_best_first_cycle_back_to_root": (
+        "dt_best_first",
+        lambda d: _set_tree(
+            d, _tree_nodes(d)[0][_tree_field(d, "right_child")], right_child=0
+        ),
+        "children must come after their parent",
+    ),
+    "dt_regressor_feature_out_of_range": (
+        "dt_regressor",
+        lambda d: _set_tree(d, 0, feature=4),
+        "outside the tree's 4 features",
+    ),
+    "dt_multi_output_n_classes_mismatch": (
+        "dt_multi_output",
+        lambda d: _tree(d).__setitem__("n_classes", [3]),
+        "n_classes must be 2",
+    ),
     # --- Tree width vs the estimator's input ---
     "dt_tree_wider_than_estimator": (
         "dt",
@@ -212,6 +321,27 @@ CASES: Dict[str, tuple] = {
         "hgb",
         lambda d: _set_hgb(d, 0, left=4_000_000_000),
         "children must come after their parent",
+    ),
+    "hgb_right_out_of_range": (
+        "hgb",
+        lambda d: _set_hgb(d, 0, right=4_000_000_000),
+        "children must come after their parent",
+    ),
+    "hgb_leaf_flagged_internal": (
+        # A leaf's left/right are 0: clearing is_leaf makes traversal jump back to the root.
+        "hgb",
+        lambda d: _set_hgb(d, _hgb_first_leaf(d), is_leaf=0),
+        "children must come after their parent",
+    ),
+    "hgb_regressor_feature_out_of_range": (
+        "hgb_regressor",
+        lambda d: _set_hgb(d, 0, feature_idx=4),
+        "but the input has 4 features",
+    ),
+    "hgb_categorical_bitset_past_real_bitsets": (
+        "hgb_categorical",
+        lambda d: _set_hgb(d, _hgb_categorical_node(d), bitset_idx=10**6),
+        "categorical bitset 1000000",
     ),
     "hgb_cycle_back_to_root": (
         "hgb",
@@ -291,7 +421,7 @@ def _load(d: dict, format_name: str) -> Any:
 
 
 @pytest.mark.parametrize("format_name", SAFE_FORMATS)
-@pytest.mark.parametrize("case", sorted(CASES))
+@pytest.mark.parametrize("case", _params(sorted(CASES), lambda c: CASES[c][0]))
 def test_crafted_tree_state_is_rejected_at_load(case: str, format_name: str):
     name, mutate, message = CASES[case]
     d = SklearnSerializer().serialize(_fitted(name))
@@ -300,13 +430,25 @@ def test_crafted_tree_state_is_rejected_at_load(case: str, format_name: str):
         _load(d, format_name)
 
 
+@pytest.mark.xfail(
+    reason=UNSAVEABLE["hgb_categorical"],
+    raises=SerializationError,
+    strict=True,
+)
+def test_hgb_categorical_control_has_categorical_splits():
+    """Otherwise the categorical control and crafted case below test nothing."""
+    d = SklearnSerializer().serialize(_fitted("hgb_categorical"))
+    _hgb_categorical_node(d)  # raises StopIteration if there's none
+
+
 @pytest.mark.parametrize("format_name", SAFE_FORMATS)
-@pytest.mark.parametrize("name", ["dt", "hgb", "rf", "gb", "iforest", "bagging"])
+@pytest.mark.parametrize("name", _params(sorted(MODELS)))
 def test_unmodified_tree_models_load_and_predict(name: str, format_name: str):
     """Control for the cases above: the same files, unmodified, load and predict the same."""
     original = _fitted(name)
+    X_pred = MODELS[name][1]
     loaded = _load(SklearnSerializer().serialize(original), format_name)
     method = "score_samples" if name == "iforest" else "predict"
     np.testing.assert_array_equal(
-        getattr(loaded, method)(X), getattr(original, method)(X)
+        getattr(loaded, method)(X_pred), getattr(original, method)(X_pred)
     )
