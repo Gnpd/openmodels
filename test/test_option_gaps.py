@@ -17,9 +17,12 @@ from sklearn.ensemble import (
 from sklearn.linear_model import GammaRegressor, PoissonRegressor, TweedieRegressor
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.semi_supervised import LabelPropagation, LabelSpreading
+import sklearn.calibration
+from sklearn.calibration import CalibratedClassifierCV
+from sklearn.linear_model import LogisticRegression
 
 from openmodels import SerializationManager, SklearnSerializer
-from openmodels.exceptions import DeserializationError
+from openmodels.exceptions import DeserializationError, UnsupportedEstimatorError
 from openmodels.format_registry import FormatRegistry
 
 FORMATS = [f for f in ("json", "msgpack", "yaml") if f in FormatRegistry._converters]
@@ -236,6 +239,42 @@ def test_option_roundtrip(name: str, format_name: str):
         warnings.simplefilter("error")  # a correct file must load without warnings
         loaded = _roundtrip(original, format_name)
     _assert_same_outputs(original, loaded, name)
+
+
+# --- Temperature scaling (scikit-learn >= 1.8) ------------------------------------------
+
+
+@pytest.mark.skipif(
+    not hasattr(sklearn.calibration, "_TemperatureScaling"),
+    reason='CalibratedClassifierCV(method="temperature") needs scikit-learn >= 1.8',
+)
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize("ensemble", [True, False])
+@pytest.mark.parametrize("binary", [True, False])
+def test_temperature_scaling_roundtrip(binary: bool, ensemble: bool, format_name: str):
+    X, y = (X_BIN, y_BIN) if binary else (X_IRIS, y_IRIS)
+    original = CalibratedClassifierCV(
+        LogisticRegression(max_iter=500), method="temperature", ensemble=ensemble
+    ).fit(X, y)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        loaded = _roundtrip(original, format_name)
+    np.testing.assert_allclose(loaded.predict_proba(X), original.predict_proba(X))
+    np.testing.assert_array_equal(loaded.predict(X), original.predict(X))
+
+
+def test_sklearn_class_missing_from_installed_version_says_so():
+    """E.g. a temperature-calibrated model saved with scikit-learn 1.8 and loaded on 1.7: the
+    fix is another scikit-learn version, not custom_estimators."""
+    d = SklearnSerializer().serialize(
+        LogisticRegression(max_iter=500).fit(X_BIN, y_BIN)
+    )
+    d["estimator_class"] = "_ClassFromAnotherVersion"
+    with pytest.raises(
+        UnsupportedEstimatorError, match="isn't available in the installed scikit-learn"
+    ) as excinfo:
+        _load(d, "json")
+    assert "custom_estimators" not in str(excinfo.value)
 
 
 # --- Losses -----------------------------------------------------------------------------

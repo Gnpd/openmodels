@@ -27,6 +27,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   can't be repaired (that depends on the training data) and now warn on load: fit them again
 - `LabelPropagation` and `LabelSpreading` with `kernel="knn"` couldn't predict after loading.
   Files saved earlier work too
+- `CalibratedClassifierCV(method="temperature")` (scikit-learn >= 1.8) couldn't be loaded
+- Loading a model that uses a scikit-learn class the installed scikit-learn doesn't have (e.g.
+  temperature calibration on scikit-learn < 1.8) now says so, instead of suggesting
+  `custom_estimators`
 
 ## [0.2.4] - 2026-12-01
 

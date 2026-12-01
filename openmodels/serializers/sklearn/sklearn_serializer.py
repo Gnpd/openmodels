@@ -135,6 +135,12 @@ ALL_ESTIMATORS["_BinaryGaussianProcessClassifierLaplace"] = (
     _BinaryGaussianProcessClassifierLaplace
 )
 ALL_ESTIMATORS["_ConstantPredictor"] = _ConstantPredictor
+try:  # CalibratedClassifierCV(method="temperature"), scikit-learn >= 1.8
+    from sklearn.calibration import _TemperatureScaling
+
+    ALL_ESTIMATORS["_TemperatureScaling"] = _TemperatureScaling
+except ImportError:
+    pass
 
 TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 
@@ -522,6 +528,14 @@ class SklearnSerializer(
         package = data.get("estimator_package")
         if package is not None:
             cls = self._by_id.get((package, name))
+            if cls is None and package == "sklearn":
+                # A class from a newer (or older) scikit-learn than the one installed, e.g.
+                # _TemperatureScaling (scikit-learn >= 1.8).
+                raise UnsupportedEstimatorError(
+                    f"sklearn.{name} isn't available in the installed scikit-learn "
+                    f"{sklearn.__version__}. Load this model with the scikit-learn version it "
+                    f"was saved with (metadata.packages in the file)."
+                )
             if cls is None:
                 raise UnsupportedEstimatorError(
                     f"{package}.{name} is not registered; install '{package}' and pass it "
