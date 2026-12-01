@@ -37,7 +37,8 @@ from sklearn.model_selection import (
     StratifiedShuffleSplit,
     TimeSeriesSplit,
 )
-from sklearn.neighbors import kneighbors_graph
+from sklearn.metrics import DistanceMetric
+from sklearn.neighbors import KNeighborsClassifier, kneighbors_graph
 from sklearn.preprocessing import FunctionTransformer
 
 from openmodels import SerializationManager, SklearnSerializer
@@ -134,7 +135,7 @@ def test_yaml_set_written_by_earlier_versions_loads():
 
 # ==== sparse matrices in any format ====
 
-X_IRIS = load_iris().data
+X_IRIS, Y_IRIS = load_iris(return_X_y=True)
 # A symmetric 0/1 kNN connectivity graph; even-sized, so BSR can use 2x2 blocks.
 CONNECTIVITY = kneighbors_graph(X_IRIS, 5, include_self=False)
 CONNECTIVITY = ((CONNECTIVITY + CONNECTIVITY.T) > 0).astype(np.float64)
@@ -367,3 +368,57 @@ def test_splitter_file_layout():
     assert d["param_types"]["cv"] == "cv_splitter"
     assert cv["cv_splitter"]["class"] == "ShuffleSplit"
     assert cv["types"]["dict"]["params"]["dict"]["random_state"] == "RandomState"
+
+
+# ==== DistanceMetric objects: refused at save, with the equivalent that saves ====
+
+
+@pytest.mark.parametrize("format_name", ["json", "pickle", "msgpack", "yaml"])
+@pytest.mark.parametrize(
+    "metric, name",
+    [
+        (lambda: DistanceMetric.get_metric("minkowski", p=3), "minkowski"),
+        (lambda: DistanceMetric.get_metric("mahalanobis", VI=np.eye(4)), "mahalanobis"),
+        (lambda: DistanceMetric.get_metric("pyfunc", func=_l1), "the function itself"),
+    ],
+    ids=["minkowski", "mahalanobis", "pyfunc"],
+)
+def test_distance_metric_object_fails_at_save_naming_the_equivalent(
+    metric, name, format_name
+):
+    """Every format, pickle included: it used to write a file that failed on load."""
+    if format_name not in FormatRegistry._converters:
+        pytest.skip(f"{format_name} isn't installed")
+    model = KNeighborsClassifier(metric=metric(), algorithm="brute").fit(X_IRIS, Y_IRIS)
+    manager = SerializationManager(SklearnSerializer())
+    with pytest.raises(SerializationError, match=f"DistanceMetric.*{name}"):
+        manager.serialize(model, format_name)
+
+
+def _l1(a: np.ndarray, b: np.ndarray) -> float:
+    return float(np.abs(a - b).sum())
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: KNeighborsClassifier(metric="minkowski", p=3),
+        lambda: KNeighborsClassifier(
+            metric="mahalanobis",
+            metric_params={"VI": np.linalg.inv(np.cov(X_IRIS.T))},
+            algorithm="brute",
+        ),
+    ],
+    ids=["minkowski-p", "mahalanobis-metric_params"],
+)
+def test_metric_by_name_with_params_roundtrips(make, format_name):
+    """The documented equivalent of a DistanceMetric object."""
+    original = make().fit(X_IRIS, Y_IRIS)
+    loaded = _roundtrip(original, format_name)
+    np.testing.assert_array_equal(
+        loaded.kneighbors(X_IRIS)[1], original.kneighbors(X_IRIS)[1]
+    )
+    np.testing.assert_array_equal(
+        clone(loaded).fit(X_IRIS, Y_IRIS).predict(X_IRIS), original.predict(X_IRIS)
+    )

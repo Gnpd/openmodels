@@ -94,6 +94,17 @@ saved:
 For these, fit a new model on all the data instead. Support for resuming training on every
 estimator is planned for openmodels 0.3.
 
+## Parameter values
+
+Parameters are saved by value, so a loaded model can be refitted (`clone(loaded).fit(...)`).
+A few kinds of objects can't be saved; saving one raises `SerializationError`:
+
+| Parameter value | Use instead |
+|---|---|
+| A `DistanceMetric` object, e.g. `metric=DistanceMetric.get_metric("minkowski", p=3)` | The metric's name with its parameters: `metric="minkowski", p=3`, or `metric="mahalanobis", metric_params={"VI": ...}`. Same model, and it saves |
+| A cross-validation splitter class of your own | A `sklearn.model_selection` splitter, or `cv=` a list of `(train, test)` index arrays |
+| A function from a module that isn't trusted | See [Functions](format.md#functions) |
+
 ## Custom & Third-Party Estimators
 
 OpenModels supports custom estimators that follow scikit-learn's API via the

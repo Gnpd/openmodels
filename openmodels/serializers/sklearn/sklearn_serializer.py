@@ -11,6 +11,7 @@ from typing import (
     Dict,
     Iterable,
     List,
+    NoReturn,
     Set,
     Tuple,
     Type,
@@ -60,7 +61,8 @@ from sklearn._loss.loss import (
     BaseLoss,
 )
 from sklearn.metrics._scorer import _CurveScorer, _MultimetricScorer
-from sklearn.metrics import get_scorer_names, get_scorer
+from sklearn.metrics import DistanceMetric, get_scorer_names, get_scorer
+from sklearn.metrics import _dist_metrics
 from sklearn.multiclass import _ConstantPredictor
 from sklearn.tree._tree import Tree
 from sklearn.base import BaseEstimator, check_is_fitted
@@ -151,6 +153,15 @@ _PARTIAL_FUNC_TYPES = {
 # Cross-validation splitters (KFold, ShuffleSplit, RepeatedKFold, ...) all derive from one of
 # these; they aren't estimators, so they get their own tag, "cv_splitter".
 _SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
+
+
+def _distance_metric_name(cls: type) -> Optional[str]:
+    """The metric name scikit-learn maps to a DistanceMetric class, e.g. "minkowski"."""
+    for mapping_name in ("METRIC_MAPPING64", "METRIC_MAPPING32"):
+        for name, metric_cls in getattr(_dist_metrics, mapping_name, {}).items():
+            if metric_cls is cls:
+                return name
+    return None
 
 
 def _splitter_class(name: str) -> Optional[type]:
@@ -1001,6 +1012,7 @@ class SklearnSerializer(
             (make_column_selector, self._serialize_column_selector),
             (functools.partial, self._serialize_partial),
             (_SPLITTER_BASES, self._serialize_cv_splitter),
+            (DistanceMetric, self._refuse_distance_metric),
         ] + super()._get_serializer_handlers()
 
     def _get_deserializer_handlers(self):
@@ -1837,6 +1849,23 @@ class SklearnSerializer(
         ):
             raise DeserializationError("Invalid functools.partial in the model file")
         return functools.partial(func, *args, **keywords)
+
+    def _refuse_distance_metric(self, value: DistanceMetric) -> NoReturn:
+        """
+        A `DistanceMetric` object (`metric=DistanceMetric.get_metric("minkowski", p=3)`) keeps
+        its params only in compiled state, so it can't be saved without handing file arrays to
+        unchecked Cython code on load. The same model is expressed by the metric's name plus
+        `metric_params`, which saves; say so at save time, for every format (pickle would
+        otherwise write a file that fails on load).
+        """
+        name = _distance_metric_name(type(value))
+        if name == "pyfunc":
+            hint = "pass the function itself as metric=..."
+        else:
+            hint = f"use metric={name or '<name>'!r} with its parameters in metric_params={{...}}"
+        raise SerializationError(
+            f"Can't serialize a DistanceMetric object ({type(value).__name__}): {hint} instead"
+        )
 
     def _serialize_cv_splitter(self, value: Any) -> Dict[str, Any]:
         """
