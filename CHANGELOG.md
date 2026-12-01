@@ -5,6 +5,36 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.2.4] - 2026-12-01
+
+### Security
+
+- A crafted JSON, MessagePack or YAML file could load without error and then crash the Python
+  process, hang it, or make scikit-learn read or write memory outside its arrays at `predict`
+  (or `partial_fit`). scikit-learn's compiled code trusts the shapes and indices of fitted state,
+  and openmodels restored that state without checking it. Loading now checks it and raises
+  `DeserializationError` for:
+  - tree nodes (`DecisionTree*`, `ExtraTree*`, forests, `GradientBoosting*`, `Bagging*`,
+    `IsolationForest`, `HistGradientBoosting*`): child indices must come after their node and be
+    below the node count (which also rules out cycles), leaves must use the expected sentinels,
+    split features must be columns of the input the estimator validates, categorical bitset
+    indices must be in range, and node values must match the node count
+  - libsvm models (`SVC`, `NuSVC`, `SVR`, `NuSVR`, `OneClassSVM`): `_n_support`, `support_`,
+    `support_vectors_`, `_dual_coef_`, `_intercept_`, `_probA` and `_probB` must have consistent
+    shapes, and a precomputed kernel's `support_` must index training samples
+  - `KMeans`, `MiniBatchKMeans`, `BisectingKMeans`: centers must be `n_features_in_` wide
+  - neighbors estimators: `_fit_X` must be `n_features_in_` wide
+  - `GradientBoosting*`: the number of trees per stage must match the init step's output width
+  - `Birch`: the leaf chain must not contain a cycle
+  - every SciPy sparse matrix (e.g. a `sparsify()`d `coef_`): column indices must be in range
+
+  Files saved by openmodels from fitted models load as before. Pickle files remain unsafe to load
+  from untrusted sources
+
+### Fixed
+
+- `BisectingKMeans` couldn't be saved with `format_name="yaml"`
+
 ## [0.2.3] - 2026-10-07
 
 ### Security

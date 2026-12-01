@@ -235,12 +235,12 @@ To run the tests:
 
 ## Security
 
-OpenModels's JSON, MessagePack, and YAML formats are all safe to load from untrusted
-sources (YAML because OpenModels always uses `yaml.safe_load`/`safe_dump`). The optional
-Pickle format is not: like any pickle-based tool, deserializing it can execute arbitrary
-code, so only load pickle files from sources you trust. See
-[SECURITY.md](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md) for details and
-how to report a vulnerability.
+Loading a JSON, MessagePack or YAML file doesn't execute code from it, and the model's fitted
+state is checked before scikit-learn uses it. Still, a model from an untrusted source can
+predict whatever its author chose, so treat its outputs as untrusted. Pickle files can execute
+arbitrary code: only load them from sources you trust. See
+[SECURITY.md](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md) for details and how
+to report a vulnerability.
 
 ## License
 
