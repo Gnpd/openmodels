@@ -16,6 +16,7 @@ from sklearn.ensemble import (
 )
 from sklearn.linear_model import GammaRegressor, PoissonRegressor, TweedieRegressor
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
+from sklearn.semi_supervised import LabelPropagation, LabelSpreading
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError
@@ -42,6 +43,9 @@ X_ENC = np.array(
 # Adds a category never seen in fit ("e"), for handle_unknown="infrequent_if_exist".
 X_ENC_UNKNOWN = np.vstack([X_ENC, [["e", "x"], ["d", "y"]]])
 
+# Semi-supervised labels: every third sample unlabeled (-1).
+y_SEMI = np.where(np.arange(len(y_IRIS)) % 3 == 0, -1, y_IRIS)
+
 
 def _load(d: dict, format_name: str) -> Any:
     manager = SerializationManager(SklearnSerializer())
@@ -60,11 +64,11 @@ def _encoder_checks(X_pred: np.ndarray) -> tuple:
         return lambda model: model.inverse_transform(_fitted(name).transform(X_ENC))
 
     return (
-        ("transform", lambda name: lambda model: model.transform(X_pred)),
+        ("transform", lambda _name: lambda model: model.transform(X_pred)),
         ("inverse_transform", inverse),
         (
             "get_feature_names_out",
-            lambda name: lambda model: model.get_feature_names_out(),
+            lambda _name: lambda model: model.get_feature_names_out(),
         ),
     )
 
@@ -173,6 +177,25 @@ CASES: Dict[str, tuple] = {
         X_ENC,
         None,
         _encoder_checks(X_ENC_UNKNOWN),
+    ),
+    # --- Label propagation with the knn kernel (nn_fit wasn't saved) ---
+    "label_propagation_knn": (
+        lambda: LabelPropagation(kernel="knn", n_neighbors=5),
+        X_IRIS,
+        y_SEMI,
+        ("predict", "predict_proba", "score"),
+    ),
+    "label_spreading_knn": (
+        lambda: LabelSpreading(kernel="knn", n_neighbors=5),
+        X_IRIS,
+        y_SEMI,
+        ("predict", "predict_proba", "score"),
+    ),
+    "label_spreading_rbf": (  # control: the rbf kernel never had nn_fit
+        lambda: LabelSpreading(kernel="rbf"),
+        X_IRIS,
+        y_SEMI,
+        ("predict", "predict_proba", "score"),
     ),
 }
 

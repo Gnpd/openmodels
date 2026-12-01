@@ -39,6 +39,7 @@ from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
 from sklearn.ensemble._hist_gradient_boosting.binning import _BinMapper
 from sklearn.ensemble._gb import BaseGradientBoosting
 from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
+from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
 from sklearn.gaussian_process import kernels as _gp_kernels
 from sklearn.gaussian_process.kernels import Kernel
 from sklearn.gaussian_process._gpc import _BinaryGaussianProcessClassifierLaplace
@@ -1466,6 +1467,8 @@ class SklearnSerializer(
           `TweedieRegressor.score`). `sample_weight` only changes the loss during training,
           never its link.
         - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
+        - `LabelPropagation`/`LabelSpreading` with `kernel="knn"`: `nn_fit`, set to None, which
+          makes scikit-learn rebuild it from `X_` on first use, exactly as `fit` built it.
         - `LinearDiscriminantAnalysis._max_components`, needed by `transform`.
         - A search's (`GridSearchCV`, ...) `scorer_`, needed by `score`: built from its `scoring`
           param by `_get_scorers`, as `fit` does. It's never saved (see
@@ -1481,6 +1484,13 @@ class SklearnSerializer(
             model._loss = model._get_loss(sample_weight=None)
         if isinstance(model, _GeneralizedLinearRegressor) and hasattr(model, "coef_"):
             model._base_loss = model._get_loss()
+        if (
+            isinstance(model, BaseLabelPropagation)
+            and model.kernel == "knn"
+            and hasattr(model, "X_")
+            and not hasattr(model, "nn_fit")
+        ):
+            model.nn_fit = None
         if (
             isinstance(model, LinearDiscriminantAnalysis)
             and hasattr(model, "classes_")

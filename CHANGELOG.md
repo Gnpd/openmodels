@@ -25,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `OneHotEncoder` and `OrdinalEncoder` with `min_frequency` or `max_categories` couldn't
   `transform` after loading: which categories are infrequent wasn't saved. Files saved earlier
   can't be repaired (that depends on the training data) and now warn on load: fit them again
+- `LabelPropagation` and `LabelSpreading` with `kernel="knn"` couldn't predict after loading.
+  Files saved earlier work too
 
 ## [0.2.4] - 2026-12-01
 
