@@ -112,9 +112,9 @@ def validate_tree_header(n_features: Any, n_outputs: Any, n_classes: Any) -> Non
 
 def validate_tree_node_count(state: dict, nodes: np.ndarray) -> None:
     """
-    Before `Tree.__setstate__`: the stated node count must match the node array. Some
-    scikit-learn versions take `node_count` from the state as is, and the tree's array views
-    (`children_left`, ...) then span `node_count` nodes of a smaller buffer.
+    Before `Tree.__setstate__`: the stated node count and the values array must match the node
+    array. Some scikit-learn versions take `node_count` from the state as is, and the tree's
+    array viewsn (`children_left`, ...) then span `node_count` nodes of a smaller buffer.
     """
     if nodes.ndim != 1 or nodes.shape[0] < 1:
         _fail(f"Tree nodes must be a non-empty 1-D array, got shape {nodes.shape}")
@@ -123,6 +123,14 @@ def validate_tree_node_count(state: dict, nodes: np.ndarray) -> None:
         if node_count != nodes.shape[0]:
             _fail(
                 f"Tree node_count is {node_count}, but the file has {nodes.shape[0]} nodes"
+            )
+    # scikit-learn checks the full shape too, but with version-dependent wording; checking the
+    # node dimension here keeps the error the same on every supported version.
+    if "values" in state:
+        values = np.asarray(state["values"])
+        if values.ndim < 1 or values.shape[0] != nodes.shape[0]:
+            _fail(
+                f"Tree values has shape {values.shape}, but the file has {nodes.shape[0]} nodes"
             )
 
 
