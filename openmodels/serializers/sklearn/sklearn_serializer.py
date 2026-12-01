@@ -75,6 +75,7 @@ from sklearn.neighbors._base import NeighborsBase
 from sklearn.model_selection._search import BaseSearchCV
 
 from openmodels.exceptions import DeserializationError, UnsupportedEstimatorError
+from openmodels.serializers.sklearn._state_validation import validate_fitted_state
 from openmodels.serializers.sklearn._tree_validation import (
     validate_feature_widths,
     validate_tree,
@@ -1976,6 +1977,8 @@ class SklearnSerializer(
         # Before anything below reads the loaded state (e.g. n_features_in_).
         validate_feature_widths(model)
         self._rebuild_derived_attributes(model)
+        # After the rebuild: the gradient boosting check runs the init step, which needs _loss.
+        validate_fitted_state(model)
         self._warn_unrecoverable_state(model, data["attributes"])
 
         return model
