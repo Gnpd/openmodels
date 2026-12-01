@@ -19,24 +19,23 @@ reproduction steps, impact) so we can assess and respond quickly.
 OpenModels ships four output formats with very different trust requirements:
 
 - **JSON** (`format_name="json"`, the default): the serialized payload is plain data
-  (numbers, strings, arrays). Deserializing it does not execute arbitrary code, and it is
-  safe to load JSON produced by an untrusted party in the same way loading any other JSON
-  document is (see "Functions referenced by a model" below).
+  (numbers, strings, arrays). Loading it doesn't execute code from the file or construct
+  arbitrary objects (see "Functions referenced by a model" below for the one kind of
+  reference it resolves).
 
 - **MessagePack** (`format_name="msgpack"`, requires the optional `msgpack` package - see
   `pip install openmodels[msgpack]`): the same trust profile as JSON. MessagePack has the
   same data model as JSON (numbers, strings, booleans, arrays, maps) and no mechanism to
-  execute code or construct arbitrary objects on load, so it's equally safe to load from an
-  untrusted source.
+  execute code or construct arbitrary objects on load.
 
 - **YAML** (`format_name="yaml"`, requires the optional `PyYAML` package - see
-  `pip install openmodels[yaml]`): safe, but only because OpenModels deliberately restricts
-  itself to `yaml.safe_load()`/`yaml.safe_dump()`. YAML's default `Loader`/`Dumper` support a
-  `!!python/object` tag family that can construct arbitrary Python objects on load - PyYAML's
-  own equivalent of pickle's arbitrary-code-execution risk - and `YAMLConverter` never uses
-  them. This is a design choice `openmodels` makes for you, not a property of YAML files in
-  general: a YAML file loaded some other way (`yaml.load()` with the default loader) can still
-  be unsafe.
+  `pip install openmodels[yaml]`): the same trust profile as JSON, but only because OpenModels
+  deliberately restricts itself to `yaml.safe_load()`/`yaml.safe_dump()`. YAML's default
+  `Loader`/`Dumper` support a `!!python/object` tag family that can construct arbitrary Python
+  objects on load - PyYAML's own equivalent of pickle's arbitrary-code-execution risk - and
+  `YAMLConverter` never uses them. This is a design choice `openmodels` makes for you, not a
+  property of YAML files in general: a YAML file loaded some other way (`yaml.load()` with the
+  default loader) can still be unsafe.
 
 - **Pickle** (`format_name="pickle"`): under the hood this calls Python's `pickle.loads()`,
   which can execute arbitrary code as part of deserialization. This is a property of the
@@ -57,6 +56,16 @@ OpenModels ships four output formats with very different trust requirements:
 
 If you don't have a specific reason to use the pickle format, prefer JSON — it's the
 default, it's human-readable, and it doesn't carry this risk.
+
+### Fitted state
+
+scikit-learn's compiled code uses fitted state (tree nodes, support vectors, cluster centers,
+sparse matrices) without bounds checks. Loading checks that this state is consistent and
+raises `DeserializationError` if it isn't. If you find a file that loads and then crashes or
+hangs a model, please report it as a vulnerability.
+
+A file that passes is well-formed, not trustworthy: it can describe any model, so treat the
+predictions of a model from an untrusted source as untrusted.
 
 ### Functions referenced by a model
 
