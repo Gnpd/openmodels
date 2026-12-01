@@ -81,6 +81,12 @@ from sklearn.neighbors._base import NeighborsBase
 # Private, but `_get_scorers` (how fit builds scorer_ from `scoring`) is identical across
 # TESTED_VERSIONS; see _rebuild_derived_attributes.
 from sklearn.model_selection._search import BaseSearchCV
+from sklearn import model_selection as _model_selection
+from sklearn.model_selection._split import (
+    BaseCrossValidator,
+    BaseShuffleSplit,
+    _RepeatedSplits,
+)
 
 from openmodels.exceptions import (
     DeserializationError,
@@ -141,6 +147,35 @@ _PARTIAL_FUNC_TYPES = {
     "method",
     "_ArrayFunctionDispatcher",
 }
+
+# Cross-validation splitters (KFold, ShuffleSplit, RepeatedKFold, ...) all derive from one of
+# these; they aren't estimators, so they get their own tag, "cv_splitter".
+_SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
+
+
+def _splitter_class(name: str) -> Optional[type]:
+    """The public, concrete splitter class `sklearn.model_selection.<name>`, else None."""
+    if name.startswith("_"):
+        return None
+    cls = getattr(_model_selection, name, None)
+    if (
+        isinstance(cls, type)
+        and issubclass(cls, _SPLITTER_BASES)
+        and cls not in _SPLITTER_BASES
+        and not inspect.isabstract(cls)
+    ):
+        return cls
+    return None
+
+
+def _splitter_init_params(cls: type) -> List[str]:
+    """A splitter class's named constructor params (no self, *args or **kwargs)."""
+    return [
+        p.name
+        for p in inspect.signature(cls).parameters.values()
+        if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+    ]
+
 
 ALL_ESTIMATORS = {
     name: cls for name, cls in all_estimators() if issubclass(cls, BaseEstimator)
@@ -768,16 +803,11 @@ class SklearnSerializer(
             # instances of numpy-internal per-dtype subclasses (Float64DType, Int64DType,
             # BoolDType, ...), so type(item).__name__ is not a stable/registrable tag.
             return "dtype"
-        elif issparse(item):
-            # Normalize every scipy sparse container (csr_matrix, csc_matrix, csr_array,
-            # csc_array, ...) to the one tag ScipySerializerMixin actually registers a
-            # deserializer for - _serialize_csr_matrix already converts any of them to csr_matrix
-            # via the csr_matrix(value) constructor, so type(item).__name__ (e.g. "csr_array")
-            # would tag a value the deserializer dispatch table has no matching entry for.
-            return "csr_matrix"
         elif isinstance(item, np.bool_):
             # NumPy 2 names the type "bool", the tag of Python's bool; NumPy 1 named it "bool_".
             return "bool_"
+        elif isinstance(item, _SPLITTER_BASES):
+            return "cv_splitter"
         else:
             # Return the type name if it's not a list or it's an empty list
             return type(item).__name__
@@ -970,6 +1000,7 @@ class SklearnSerializer(
             # Callable, so these must come before the generic function handler in super().
             (make_column_selector, self._serialize_column_selector),
             (functools.partial, self._serialize_partial),
+            (_SPLITTER_BASES, self._serialize_cv_splitter),
         ] + super()._get_serializer_handlers()
 
     def _get_deserializer_handlers(self):
@@ -992,6 +1023,7 @@ class SklearnSerializer(
                 ("_CFNode", self._deserialize_cfnode),
                 ("make_column_selector", self._deserialize_column_selector),
                 ("partial", self._deserialize_partial),
+                ("cv_splitter", self._deserialize_cv_splitter),
                 ("MaskedArray", self._deserialize_masked_array),
             ]
             + loss_handlers
@@ -1728,6 +1760,29 @@ class SklearnSerializer(
             return [self._deserialize_kernel_value(v) for v in value]
         return value
 
+    def _to_typed_payload(self, key: str, parts: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        `{key: parts, "types", "dtypes"}`: a dict of an object's parts saved as a typed dict,
+        so each part is saved and restored like any other value (arrays, NumPy scalars,
+        RandomState, tuples...). The shape of the `partial` and `cv_splitter` tags.
+        """
+        return {
+            key: self.convert_to_serializable(parts),
+            "types": self._get_nested_types(parts),
+            "dtypes": self._get_nested_dtypes(parts),
+        }
+
+    def _from_typed_payload(self, key: str, value: Any) -> Dict[str, Any]:
+        """Inverse of `_to_typed_payload`: the restored parts dict."""
+        if not isinstance(value, dict) or not isinstance(value.get(key), dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        parts = self.convert_from_serializable(
+            value[key], value.get("types", "dict"), value.get("dtypes")
+        )
+        if not isinstance(parts, dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        return parts
+
     def _serialize_partial(self, value: functools.partial) -> Dict[str, Any]:
         """
         Serialize a `functools.partial` (e.g. HistGradientBoosting's categorical
@@ -1741,18 +1796,15 @@ class SklearnSerializer(
             "args": list(value.args),
             "keywords": dict(value.keywords),
         }
-        types = self._get_nested_types(parts)
+        typed = self._to_typed_payload("partial", parts)
+        types = typed["types"]
         func_type = types["dict"]["func"] if isinstance(types, dict) else None
         if func_type not in _PARTIAL_FUNC_TYPES:
             raise SerializationError(
                 f"Can't serialize {value!r}: a partial's function must be a function, not "
                 f"{type(value.func).__name__}"
             )
-        return {
-            "partial": self.convert_to_serializable(parts),
-            "types": types,
-            "dtypes": self._get_nested_dtypes(parts),
-        }
+        return typed
 
     def _deserialize_partial(self, value: Any) -> functools.partial:
         """
@@ -1771,9 +1823,7 @@ class SklearnSerializer(
             raise DeserializationError(
                 f"Invalid functools.partial in the model file (function type {func_type!r})"
             )
-        parts = self.convert_from_serializable(
-            value["partial"], types, value.get("dtypes")
-        )
+        parts = self._from_typed_payload("partial", value)
         func, args, keywords = (
             parts.get("func"),
             parts.get("args", []),
@@ -1787,6 +1837,57 @@ class SklearnSerializer(
         ):
             raise DeserializationError("Invalid functools.partial in the model file")
         return functools.partial(func, *args, **keywords)
+
+    def _serialize_cv_splitter(self, value: Any) -> Dict[str, Any]:
+        """
+        Serialize a scikit-learn cross-validation splitter (`cv=KFold(5, shuffle=True)`) as
+        its class name and constructor params, read as scikit-learn's own repr reads them
+        (`_build_repr`): the attribute of the same name, else the repeated splitters'
+        `cvargs`. Only scikit-learn's public splitters are saved; they're the only ones
+        `_deserialize_cv_splitter` loads.
+        """
+        cls = type(value)
+        if _splitter_class(cls.__name__) is not cls:
+            raise SerializationError(
+                f"Can't serialize the cross-validation splitter {cls.__module__}."
+                f"{cls.__qualname__}: only scikit-learn's public splitters "
+                "(sklearn.model_selection) are supported"
+            )
+        cvargs = getattr(value, "cvargs", None) or {}
+        params = {}
+        for name in _splitter_init_params(cls):
+            if hasattr(value, name):
+                params[name] = getattr(value, name)
+            elif name in cvargs:
+                params[name] = cvargs[name]
+            else:
+                raise SerializationError(
+                    f"Can't serialize {cls.__name__}: its parameter '{name}' isn't stored "
+                    "on the object"
+                )
+        return self._to_typed_payload(
+            "cv_splitter", {"class": cls.__name__, "params": params}
+        )
+
+    def _deserialize_cv_splitter(self, value: Any) -> Any:
+        """
+        Inverse of `_serialize_cv_splitter`. The class name comes from the file, so it must
+        name a public splitter class of `sklearn.model_selection` (looked up on that
+        already-imported module; nothing is imported), never any other class. Params the
+        running scikit-learn's constructor doesn't accept (a file from another version) are
+        dropped, as for estimators.
+        """
+        parts = self._from_typed_payload("cv_splitter", value)
+        name, params = parts.get("class"), parts.get("params", {})
+        cls = _splitter_class(name) if isinstance(name, str) else None
+        if cls is None:
+            raise DeserializationError(
+                f"Unknown cross-validation splitter {name!r} in the model file"
+            )
+        if not isinstance(params, dict):
+            raise DeserializationError(f"Invalid params for {name} in the model file")
+        accepted = _splitter_init_params(cls)
+        return cls(**{k: v for k, v in params.items() if k in accepted})
 
     def _serialize_column_selector(
         self, selector: make_column_selector

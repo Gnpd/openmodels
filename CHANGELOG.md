@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Sparse params and attributes in COO, LIL, BSR, DIA or DOK format couldn't be saved, and CSC
   matrices and every `*_array` came back as a `csr_matrix`. Every SciPy sparse matrix and array
   now loads back as its own class (and a BSR with its block size)
+- A cross-validation splitter as `cv` (`GridSearchCV(..., cv=KFold(5, shuffle=True))`,
+  `LogisticRegressionCV`, `RFECV`, stacking, ...) was saved as its repr text, so the loaded model
+  couldn't be refitted. Every public `sklearn.model_selection` splitter now loads back as itself
+  and gives the same splits; a file naming any other class is refused
 - Loading a `KernelDensity` or `ColumnTransformer` saved before 0.2.3 now warns about the state
   those files never stored. A `KernelDensity` fitted with `sample_weight` loaded with no warning
   and silently returned unweighted densities; a `ColumnTransformer` failed later with a raw

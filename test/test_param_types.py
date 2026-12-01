@@ -10,10 +10,33 @@ from typing import Any
 import numpy as np
 import pytest
 import scipy.sparse as sp
+from sklearn import model_selection
 from sklearn.base import clone
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.cluster import AgglomerativeClustering
 from sklearn.datasets import load_iris
+from sklearn.ensemble import StackingClassifier
 from sklearn.feature_extraction.text import CountVectorizer, TfidfVectorizer
+from sklearn.feature_selection import RFECV
+from sklearn.linear_model import LogisticRegression, LogisticRegressionCV, RidgeCV
+from sklearn.model_selection import (
+    GridSearchCV,
+    GroupKFold,
+    GroupShuffleSplit,
+    KFold,
+    LeaveOneGroupOut,
+    LeaveOneOut,
+    LeavePGroupsOut,
+    LeavePOut,
+    PredefinedSplit,
+    RepeatedKFold,
+    RepeatedStratifiedKFold,
+    ShuffleSplit,
+    StratifiedGroupKFold,
+    StratifiedKFold,
+    StratifiedShuffleSplit,
+    TimeSeriesSplit,
+)
 from sklearn.neighbors import kneighbors_graph
 from sklearn.preprocessing import FunctionTransformer
 
@@ -63,10 +86,15 @@ def test_vocabulary_set_roundtrips(make, format_name):
     np.testing.assert_array_equal(
         loaded.transform(DOCS).toarray(), original.transform(DOCS).toarray()
     )
-    np.testing.assert_array_equal(
-        clone(loaded).fit(DOCS).transform(DOCS).toarray(),
-        original.transform(DOCS).toarray(),
-    )
+    # scikit-learn numbers a frozenset vocabulary in iteration order, which two equal
+    # frozensets needn't share, so the refit is compared term by term, not column by column.
+    np.testing.assert_array_equal(_by_term(clone(loaded).fit(DOCS)), _by_term(original))
+
+
+def _by_term(vectorizer: Any) -> np.ndarray:
+    """transform(DOCS) with its columns in sorted-term order."""
+    columns = [vectorizer.vocabulary_[t] for t in sorted(vectorizer.vocabulary_)]
+    return vectorizer.transform(DOCS).toarray()[:, columns]
 
 
 @pytest.mark.parametrize("format_name", FORMATS)
@@ -166,3 +194,176 @@ def test_one_dimensional_sparse_array_fails_at_save_with_a_clear_error():
         pytest.skip("this scipy has no 1-D sparse arrays")
     with pytest.raises(SerializationError, match="1-D sparse array"):
         SklearnSerializer().serialize(FunctionTransformer(kw_args={"v": vector}))
+
+
+# ==== cross-validation splitters ====
+
+# 15 samples, 5 per class: small enough for LeavePOut, stratifiable into 3 folds.
+X_SMALL, Y_SMALL = load_iris(return_X_y=True)
+X_SMALL, Y_SMALL = X_SMALL[::10], Y_SMALL[::10]
+GROUPS_SMALL = np.arange(15) % 5
+
+SPLITTERS = {
+    "KFold": lambda: KFold(3),
+    "KFold-shuffled": lambda: KFold(3, shuffle=True, random_state=0),
+    "KFold-RandomState": lambda: KFold(
+        3, shuffle=True, random_state=np.random.RandomState(7)
+    ),
+    "StratifiedKFold": lambda: StratifiedKFold(3, shuffle=True, random_state=1),
+    "GroupKFold": lambda: GroupKFold(5),
+    "StratifiedGroupKFold": lambda: StratifiedGroupKFold(
+        3, shuffle=True, random_state=2
+    ),
+    "TimeSeriesSplit": lambda: TimeSeriesSplit(3, max_train_size=8, test_size=2, gap=1),
+    "LeaveOneOut": lambda: LeaveOneOut(),
+    "LeavePOut": lambda: LeavePOut(2),
+    "LeaveOneGroupOut": lambda: LeaveOneGroupOut(),
+    "LeavePGroupsOut": lambda: LeavePGroupsOut(2),
+    "PredefinedSplit": lambda: PredefinedSplit(np.array([0, 1, 2, -1, 0] * 3)),
+    "ShuffleSplit": lambda: ShuffleSplit(4, test_size=0.25, random_state=3),
+    "ShuffleSplit-RandomState": lambda: ShuffleSplit(
+        4, train_size=7, random_state=np.random.RandomState(4)
+    ),
+    "StratifiedShuffleSplit": lambda: StratifiedShuffleSplit(
+        3, test_size=6, random_state=5
+    ),
+    "GroupShuffleSplit": lambda: GroupShuffleSplit(3, test_size=2, random_state=6),
+    "RepeatedKFold": lambda: RepeatedKFold(n_splits=3, n_repeats=2, random_state=7),
+    "RepeatedStratifiedKFold-RandomState": lambda: RepeatedStratifiedKFold(
+        n_splits=3, n_repeats=2, random_state=np.random.RandomState(8)
+    ),
+}
+
+
+def _splits(cv: Any) -> list:
+    return list(cv.split(X_SMALL, Y_SMALL, GROUPS_SMALL))
+
+
+def _assert_same_splits(a: list, b: list) -> None:
+    assert len(a) == len(b)
+    for (train_a, test_a), (train_b, test_b) in zip(a, b):
+        np.testing.assert_array_equal(train_a, train_b)
+        np.testing.assert_array_equal(test_a, test_b)
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize("name", list(SPLITTERS))
+def test_splitter_roundtrips_and_gives_the_same_splits(name, format_name):
+    cv = SPLITTERS[name]()
+    search = GridSearchCV(LogisticRegression(), {"C": [0.1, 1.0]}, cv=cv)
+    loaded = _roundtrip(search, format_name)  # saved before cv has split anything
+    assert type(loaded.cv) is type(cv)
+    if "RandomState" not in name:  # a RandomState's repr includes its id
+        assert repr(loaded.cv) == repr(cv)
+    _assert_same_splits(_splits(loaded.cv), _splits(cv))
+
+
+def test_every_public_splitter_is_covered():
+    """A splitter added to scikit-learn should get a case in SPLITTERS."""
+    public = {
+        name
+        for name in dir(model_selection)
+        if _is_public_splitter(getattr(model_selection, name))
+    }
+    covered = {type(make()).__name__ for make in SPLITTERS.values()}
+    assert public <= covered, public - covered
+
+
+def _is_public_splitter(obj: Any) -> bool:
+    from sklearn.model_selection._split import (
+        BaseCrossValidator,
+        BaseShuffleSplit,
+        _RepeatedSplits,
+    )
+
+    bases = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
+    return isinstance(obj, type) and issubclass(obj, bases) and obj not in bases
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: GridSearchCV(
+            LogisticRegression(),
+            {"C": [0.1, 1.0]},
+            cv=KFold(3, shuffle=True, random_state=0),
+        ),
+        lambda: LogisticRegressionCV(
+            cv=StratifiedKFold(3, shuffle=True, random_state=0)
+        ),
+        lambda: RidgeCV(cv=RepeatedKFold(n_splits=3, n_repeats=2, random_state=0)),
+        lambda: RFECV(LogisticRegression(), cv=ShuffleSplit(3, random_state=0)),
+        lambda: CalibratedClassifierCV(LogisticRegression(), cv=StratifiedKFold(3)),
+        lambda: StackingClassifier(
+            [("lr", LogisticRegression())], cv=KFold(3, shuffle=True, random_state=0)
+        ),
+    ],
+    ids=[
+        "GridSearchCV",
+        "LogisticRegressionCV",
+        "RidgeCV",
+        "RFECV",
+        "CalibratedClassifierCV",
+        "StackingClassifier",
+    ],
+)
+def test_fitted_cv_estimator_with_splitter_roundtrips_and_refits(make, format_name):
+    X, y = load_iris(return_X_y=True)
+    original = make().fit(X, y)
+    loaded = _roundtrip(original, format_name)
+    assert type(loaded.cv) is type(original.cv)
+    np.testing.assert_array_equal(loaded.predict(X), original.predict(X))
+    np.testing.assert_allclose(
+        clone(loaded).fit(X, y).predict(X), make().fit(X, y).predict(X)
+    )
+
+
+def _splitter_file(cv: Any) -> dict:
+    return SklearnSerializer().serialize(GridSearchCV(LogisticRegression(), {}, cv=cv))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Bunch",
+        "GridSearchCV",
+        "BaseCrossValidator",
+        "BaseShuffleSplit",
+        "_RepeatedSplits",
+        "train_test_split",
+        "check_cv",
+        "",
+        None,
+        3,
+    ],
+)
+def test_file_naming_a_non_splitter_is_refused(name):
+    d = _splitter_file(KFold(3))
+    d["params"]["cv"]["cv_splitter"]["class"] = name
+    with pytest.raises(DeserializationError, match="splitter"):
+        _load(d, "json")
+
+
+def test_splitter_param_the_running_version_lacks_is_dropped():
+    """A file from another scikit-learn version may have params this one doesn't accept."""
+    d = _splitter_file(KFold(4))
+    d["params"]["cv"]["cv_splitter"]["params"]["not_a_param"] = 1
+    loaded = _load(d, "json")
+    assert isinstance(loaded.cv, KFold) and loaded.cv.n_splits == 4
+
+
+def test_custom_splitter_fails_at_save_with_a_clear_error():
+    class MySplitter(KFold):
+        pass
+
+    with pytest.raises(SerializationError, match="scikit-learn's public splitters"):
+        _splitter_file(MySplitter(3))
+
+
+def test_splitter_file_layout():
+    d = _splitter_file(ShuffleSplit(3, random_state=np.random.RandomState(0)))
+    cv = d["params"]["cv"]
+    assert d["param_types"]["cv"] == "cv_splitter"
+    assert cv["cv_splitter"]["class"] == "ShuffleSplit"
+    assert cv["types"]["dict"]["params"]["dict"]["random_state"] == "RandomState"
