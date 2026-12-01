@@ -41,7 +41,7 @@ A fitted `LogisticRegression`, as JSON:
   },
   "metadata": {
     "producer_name": "openmodels",
-    "producer_version": "0.2.3",
+    "producer_version": "0.2.4",
     "domain": "sklearn",
     "domain_version": "1.9.1",
     "packages": {"sklearn": "1.9.1"},
@@ -162,7 +162,7 @@ openmodels reads every earlier version.
 
 | Version | Written by openmodels | Differences from 4 |
 |---|---|---|
-| 4 | 0.2.3 | Current. |
+| 4 | 0.2.3, 0.2.4 | Current. |
 | 3 | 0.2.2 | No `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
 | 1 | 0.1.0 and its alphas | As 2, plus: no `metadata`, its fields are top-level keys of every node. No `openmodels_format_version` (alphas) means version 1. |
