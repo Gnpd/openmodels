@@ -75,6 +75,13 @@ from sklearn.neighbors._base import NeighborsBase
 from sklearn.model_selection._search import BaseSearchCV
 
 from openmodels.exceptions import DeserializationError, UnsupportedEstimatorError
+from openmodels.serializers.sklearn._tree_validation import (
+    validate_feature_widths,
+    validate_tree,
+    validate_tree_header,
+    validate_tree_node_count,
+    validate_tree_predictor,
+)
 from openmodels.protocols import ModelSerializer
 from openmodels.serializers.base import (
     NumpySerializerMixin,
@@ -1213,7 +1220,12 @@ class SklearnSerializer(
         """
         Deserializes a dictionary representation of a tree back to a sklearn.tree._tree.Tree object.
 
+        The node arrays are validated (see `_tree_validation`): scikit-learn walks them without
+        bounds checks, so a crafted file could otherwise crash or hang `predict`.
         """
+        validate_tree_header(
+            tree_data["n_features"], tree_data["n_outputs"], tree_data["n_classes"]
+        )
         tree = Tree(
             tree_data["n_features"],
             np.array(tree_data["n_classes"], dtype=np.intp),
@@ -1228,13 +1240,17 @@ class SklearnSerializer(
                     tuple(field) for field in tree_data["nodes_dtype"] if field[0] != ""
                 ]
                 nodes_dtype = np.dtype(nodes_dtype_descr)
-                if isinstance(value, list) and isinstance(value[0], list):
+                if isinstance(value, list) and value and isinstance(value[0], list):
                     value = [tuple(row) for row in value]
                 state["nodes"] = np.array(value, dtype=nodes_dtype)
             else:
                 state[key] = np.array(value)
 
+        if "nodes" not in state:
+            raise DeserializationError("Tree state has no nodes.")
+        validate_tree_node_count(state, state["nodes"])
         tree.__setstate__(state)
+        validate_tree(tree)
         return tree
 
     def _serialize_tree_predictor(self, predictor: TreePredictor) -> Dict[str, Any]:
@@ -1285,11 +1301,13 @@ class SklearnSerializer(
         binned_left_cat_bitsets = ensure_2d_uint32(data["binned_left_cat_bitsets"])
         raw_left_cat_bitsets = ensure_2d_uint32(data["raw_left_cat_bitsets"])
 
-        return TreePredictor(
+        predictor = TreePredictor(
             nodes=nodes,
             binned_left_cat_bitsets=binned_left_cat_bitsets,
             raw_left_cat_bitsets=raw_left_cat_bitsets,
         )
+        validate_tree_predictor(predictor)
+        return predictor
 
     def _serialize_loss(self, value: BaseLoss) -> Dict[str, Any]:
         """
@@ -1955,6 +1973,8 @@ class SklearnSerializer(
             self._resolve_birch_leaf_links()
         self._rebuild_neighbors_tree(model)
         self._rebuild_kernel_density_tree(model)
+        # Before anything below reads the loaded state (e.g. n_features_in_).
+        validate_feature_widths(model)
         self._rebuild_derived_attributes(model)
         self._warn_unrecoverable_state(model, data["attributes"])
 
