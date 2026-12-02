@@ -12,6 +12,7 @@ openmodels venv (for the local checkout: ``poetry run pip install -e ../chemotoo
 Failures are triaged into ``KNOWN_GAPS`` with an owner, see ``test/third_party/_harness.py``.
 """
 
+from importlib import import_module
 from types import SimpleNamespace
 
 import numpy as np
@@ -64,7 +65,7 @@ Y_CLASS = (Y > np.median(Y)).astype(int)
 
 def _data(estimator: BaseEstimator) -> SimpleNamespace:
     y = Y_CLASS if is_classifier(estimator) else Y
-    return SimpleNamespace(X=X, y=y, x_axis=X_AXIS, fit_args=(X, y))
+    return SimpleNamespace(X=X, y=y, x_axis=X_AXIS, reference=X[:1], fit_args=(X, y))
 
 
 def _fitted_pls() -> PLSRegression:
@@ -96,10 +97,18 @@ CONSTRUCTOR_ARGS = {
     "XAxisInterpolator": {
         "default": lambda: {"common_x_axis": np.linspace(1100.0, 1900.0, 50)}
     },
+    # The documented use: one of chemotools' own metadata-aware functions.
+    "MetadataFunctionTransformer": {
+        "subtract_reference": lambda: {
+            "func": import_module("chemotools.adaptation.functions").subtract_reference,
+            "metadata": ("reference",),
+        }
+    },
 }
 
 EXTRA_CALLS = {
     "predict_residuals": lambda e, d: e.predict_residuals(d.X, d.y),
+    "predict_all_components": lambda e, d: e.predict_all_components(d.X),
 }
 
 EXTRA_NOT_INFERENCE = {
@@ -111,6 +120,9 @@ CALL_OVERRIDES = {
     ("XAxisInterpolator", "transform"): lambda e, d: e.transform(d.X, x_axis=d.x_axis),
     ("XAxisInterpolator", "inverse_transform"): lambda e, d: e.inverse_transform(
         e.transform(d.X, x_axis=d.x_axis)
+    ),
+    ("MetadataFunctionTransformer", "transform"): lambda e, d: e.transform(
+        d.X, reference=d.reference
     ),
 }
 
