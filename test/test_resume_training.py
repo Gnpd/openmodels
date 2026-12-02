@@ -21,6 +21,7 @@ import numpy as np
 import pytest
 from sklearn.base import is_classifier, is_regressor
 from sklearn.linear_model import SGDClassifier, SGDRegressor
+from sklearn.metrics import f1_score, make_scorer, mean_absolute_error
 
 from openmodels.core import SerializationManager
 from openmodels.serializers.sklearn.sklearn_serializer import (
@@ -40,8 +41,6 @@ KNOWN_FAILURES: Dict[Tuple[str, str], str] = {
     + "_optimizer, _no_improvement_count, ...",
     ("MLPRegressor", "partial_fit"): _NOT_SAVED
     + "_optimizer, _no_improvement_count, ...",
-    ("HistGradientBoostingClassifier", "warm_start"): _NOT_SAVED + "_random_seed, ...",
-    ("HistGradientBoostingRegressor", "warm_start"): _NOT_SAVED + "_random_seed, ...",
 }
 
 
@@ -220,6 +219,62 @@ def test_gradient_boosting_seeded_rng_is_saved(name):
     del saved["attributes"]["_rng"]
     loaded = SklearnSerializer().deserialize(saved)
     assert not hasattr(loaded, "_rng")
+
+
+# HistGradientBoosting reuses `_random_seed` (the train/validation split) and draws from
+# `_feature_subsample_rng` (max_features) on each warm-start fit; with early stopping on a metric,
+# it scores with `_scorer`, built on the first fit only.
+HGB_CONFIGS = {
+    "early_stopping_loss": dict(early_stopping=True, validation_fraction=0.2),
+    "early_stopping_metric": dict(
+        early_stopping=True, validation_fraction=0.2, scoring="METRIC"
+    ),
+    "early_stopping_scorer_object": dict(
+        early_stopping=True, validation_fraction=0.2, scoring="SCORER"
+    ),
+    "max_features": dict(max_features=0.5),
+    "categorical": dict(categorical_features=[0]),
+    "random_state_none": dict(random_state=None, max_features=0.5),
+}
+
+
+@pytest.mark.parametrize("format_name", parity.FORMATS)
+@pytest.mark.parametrize("config", HGB_CONFIGS)
+@pytest.mark.parametrize(
+    "name", ["HistGradientBoostingClassifier", "HistGradientBoostingRegressor"]
+)
+def test_resume_hist_gradient_boosting_options(name, config, format_name):
+    params = dict(HGB_CONFIGS[config])
+    regressor = name.endswith("Regressor")
+    if params.get("scoring") == "METRIC":
+        params["scoring"] = "r2" if regressor else "accuracy"
+    elif params.get("scoring") == "SCORER":
+        params["scoring"] = make_scorer(
+            mean_absolute_error if regressor else f1_score,
+            **({"greater_is_better": False} if regressor else {"average": "macro"}),
+        )
+
+    def fit(estimator):
+        estimator.set_params(warm_start=True, max_iter=5, **params)
+        data = parity._data_for(name, estimator)
+        if config == "categorical":
+            X = np.array(data.X, dtype=float)
+            X[:, 0] = np.floor(X[:, 0] * 5) % 5
+            data = SimpleNamespace(X=X, y=data.y, fit_args=(X, data.y))
+        if config == "random_state_none":
+            np.random.seed(0)  # the first fit draws its seeds from the global generator
+        parity._fit(estimator, data)
+        return estimator, data
+
+    original, data = fit(_construct(name))
+    to_save, _ = fit(_construct(name))
+    manager = SerializationManager(SklearnSerializer())
+    loaded = manager.deserialize(manager.serialize(to_save, format_name), format_name)
+
+    _continue(original, "warm_start", data)
+    _continue(loaded, "warm_start", data)
+    assert loaded.n_iter_ == original.n_iter_
+    _same_after_resuming(original, loaded, data, f"{name} [{config}, {format_name}]")
 
 
 def test_known_failures_are_real_cases():

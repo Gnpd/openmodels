@@ -69,7 +69,7 @@ Every model, and every estimator nested inside one, is a node with these fields.
 | `metadata` | `dict` | Root node only. |
 
 Not stored, rebuilt on load: neighbors search trees, search estimators' `scorer_`,
-`HistGradientBoosting*._loss`/`_n_features` and LDA's `_max_components`. Stored for older
+`HistGradientBoosting*._loss`/`_n_features`/`_scorer` and LDA's `_max_components`. Stored for older
 readers but rebuilt on load: gradient boosting and GLM losses, and
 `TunedThresholdClassifierCV._curve_scorer` (from `scoring`).
 

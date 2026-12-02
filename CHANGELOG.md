@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gradient boosting and GLM losses are rebuilt from the estimator's params on load, as `fit`
   builds them, and their scikit-learn 1.9 array API arguments are no longer saved, so files
   saved with scikit-learn 1.9 load on older versions
+- `HistGradientBoostingClassifier` and `HistGradientBoostingRegressor` couldn't continue training
+  after loading (`warm_start=True` and `fit` again): the seed of their train/validation split and
+  the random generator `max_features` draws from weren't saved. They are now, and the early
+  stopping scorer is rebuilt from `scoring`, so a loaded model grows the same trees as the
+  original, with early stopping, `max_features` and categorical features. Files saved earlier
+  still can't resume: fit them again
 - `MiniBatchKMeans`, `MiniBatchNMF` and `MiniBatchDictionaryLearning` couldn't continue training
   after loading (`partial_fit` raised `AttributeError`): their running training state (cluster
   counts, running sums, ...) wasn't saved. It is now, so `partial_fit` on a loaded model gives the

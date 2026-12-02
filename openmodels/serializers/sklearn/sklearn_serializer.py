@@ -61,7 +61,13 @@ from sklearn._loss.loss import (
     BaseLoss,
 )
 from sklearn.metrics._scorer import _CurveScorer, _MultimetricScorer, _Scorer
-from sklearn.metrics import DistanceMetric, get_scorer_names, get_scorer, make_scorer
+from sklearn.metrics import (
+    DistanceMetric,
+    check_scoring,
+    get_scorer,
+    get_scorer_names,
+    make_scorer,
+)
 from sklearn.metrics import _dist_metrics
 from sklearn.multiclass import _ConstantPredictor
 from sklearn.tree._tree import Tree
@@ -336,6 +342,10 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
         "_baseline_prediction",
         "_predictors",
         "_bin_mapper",
+        # Running training state, for warm_start: the seed of the train/validation split and
+        # the generator max_features draws from.
+        "_random_seed",
+        "_feature_subsample_rng",
     ],
     "RadiusNeighborsRegressor": ["_fit_method", "_fit_X", "_y"],
     "CCA": ["_x_mean", "_x_std", "_y_mean", "_y_std", "_predict_1d"],
@@ -372,6 +382,10 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
         "_baseline_prediction",
         "_predictors",
         "_bin_mapper",
+        # Running training state, for warm_start: the seed of the train/validation split and
+        # the generator max_features draws from.
+        "_random_seed",
+        "_feature_subsample_rng",
     ],
     "GradientBoostingClassifier": ["_loss", "_rng"],
     "MLPClassifier": ["_label_binarizer"],
@@ -1657,6 +1671,8 @@ class SklearnSerializer(
           when `random_state` is None (never stored), and the `random_state` object itself when
           that's a RandomState (see `_restore_gradient_boosting_rng`).
         - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
+        - `HistGradientBoosting*._scorer`, which `warm_start` scores early stopping with when
+          `scoring` isn't "loss": built from `scoring` by `check_scoring`, as the first `fit` does.
         - `LabelPropagation`/`LabelSpreading` with `kernel="knn"`: `nn_fit`, set to None, which
           makes scikit-learn rebuild it from `X_` on first use, exactly as `fit` built it.
         - libsvm estimators with `kernel="precomputed"`: `support_vectors_` is an empty
@@ -1676,6 +1692,14 @@ class SklearnSerializer(
             model._loss = model._get_loss(sample_weight=None)
             if not hasattr(model, "_n_features"):
                 model._n_features = model.n_features_in_
+            # Early stopping on a metric scores with `_scorer`, which fit only builds on the
+            # first call and warm_start reuses: built here from `scoring`, as that call does.
+            model._scorer = (
+                check_scoring(model, model.scoring)
+                if getattr(model, "do_early_stopping_", False)
+                and not (isinstance(model.scoring, str) and model.scoring == "loss")
+                else None
+            )
         if isinstance(model, BaseGradientBoosting) and hasattr(model, "estimators_"):
             model._loss = model._get_loss(sample_weight=None)
             self._restore_gradient_boosting_rng(model)

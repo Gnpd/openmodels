@@ -87,7 +87,6 @@ saved:
 | Estimator | Can't resume with |
 |---|---|
 | `MLPClassifier`, `MLPRegressor` | `partial_fit` (`warm_start` works) |
-| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` | `warm_start` |
 
 For these, fit a new model on all the data instead. Support for resuming training on every
 estimator is planned for openmodels 0.3.
