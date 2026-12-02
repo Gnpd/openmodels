@@ -163,6 +163,18 @@ _SCORER_IGNORED_STATE = {"_deprecation_msg"}
 _SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
 
 
+def _same_random_state(a: np.random.RandomState, b: np.random.RandomState) -> bool:
+    """Whether two RandomStates would draw the same numbers from here on."""
+    state_a, state_b = a.get_state(legacy=False), b.get_state(legacy=False)
+    return (
+        state_a["bit_generator"] == state_b["bit_generator"]
+        and np.array_equal(state_a["state"]["key"], state_b["state"]["key"])
+        and state_a["state"]["pos"] == state_b["state"]["pos"]
+        and state_a["has_gauss"] == state_b["has_gauss"]
+        and state_a["gauss"] == state_b["gauss"]
+    )
+
+
 def _distance_metric_name(cls: type) -> Optional[str]:
     """The metric name scikit-learn maps to a DistanceMetric class, e.g. "minkowski"."""
     for mapping_name in ("METRIC_MAPPING64", "METRIC_MAPPING32"):
@@ -317,7 +329,7 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     ],
     "TweedieRegressor": ["_base_loss"],
     "GaussianProcessRegressor": ["kernel_", "_y_train_std", "_y_train_mean"],
-    "GradientBoostingRegressor": ["_loss"],
+    "GradientBoostingRegressor": ["_loss", "_rng"],
     "HistGradientBoostingRegressor": [
         "_loss",
         "_preprocessor",
@@ -348,7 +360,7 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
         "_predictors",
         "_bin_mapper",
     ],
-    "GradientBoostingClassifier": ["_loss"],
+    "GradientBoostingClassifier": ["_loss", "_rng"],
     "MLPClassifier": ["_label_binarizer"],
     "NuSVC": [
         "_sparse",
@@ -982,6 +994,15 @@ class SklearnSerializer(
         if isinstance(estimator, BaseSearchCV):
             attributes.pop("scorer_", None)
 
+        # Gradient boosting's `_rng` (what warm_start draws from while growing more stages)
+        # is NumPy's global RandomState when random_state=None; a stored copy would freeze
+        # it, so it's left out and pointed back at the global one on load.
+        if (
+            isinstance(estimator, BaseGradientBoosting)
+            and attributes.get("_rng") is np.random.mtrand._rand
+        ):
+            del attributes["_rng"]
+
         return attributes
 
     def convert_from_serializable(
@@ -1594,6 +1615,9 @@ class SklearnSerializer(
           `quantile` as null and `HalfTweedieLoss`'s `power` as 0.0 (silently changing
           `TweedieRegressor.score`). `sample_weight` only changes the loss during training,
           never its link.
+        - `GradientBoosting*._rng`, which `warm_start` draws from: NumPy's global RandomState
+          when `random_state` is None (never stored), and the `random_state` object itself when
+          that's a RandomState (see `_restore_gradient_boosting_rng`).
         - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
         - `LabelPropagation`/`LabelSpreading` with `kernel="knn"`: `nn_fit`, set to None, which
           makes scikit-learn rebuild it from `X_` on first use, exactly as `fit` built it.
@@ -1616,6 +1640,7 @@ class SklearnSerializer(
                 model._n_features = model.n_features_in_
         if isinstance(model, BaseGradientBoosting) and hasattr(model, "estimators_"):
             model._loss = model._get_loss(sample_weight=None)
+            self._restore_gradient_boosting_rng(model)
         if isinstance(model, _GeneralizedLinearRegressor) and hasattr(model, "coef_"):
             model._base_loss = model._get_loss()
         if (
@@ -1653,6 +1678,26 @@ class SklearnSerializer(
             model, "estimator_"
         ):
             model._curve_scorer = model._get_curve_scorer()
+
+    @staticmethod
+    def _restore_gradient_boosting_rng(model: BaseEstimator) -> None:
+        """
+        Gradient boosting's `_rng` is `check_random_state(random_state)` from the first fit,
+        so with random_state=None it's NumPy's global RandomState (never stored, see
+        `_extract_estimator_attributes`; files before 0.3.0 never stored it either), and with
+        a RandomState param it's that very object, which warm_start's validation split also
+        draws from. A file holds the two as separate copies; they're the same object again
+        when their states match, as they did at save.
+        """
+        rng, param = getattr(model, "_rng", None), model.random_state
+        if rng is None and param is None:
+            model._rng = np.random.mtrand._rand
+        elif (
+            isinstance(rng, np.random.RandomState)
+            and isinstance(param, np.random.RandomState)
+            and _same_random_state(rng, param)
+        ):
+            model._rng = param
 
     def _warn_unrecoverable_state(
         self, model: BaseEstimator, attributes: Dict[str, Any]

@@ -88,7 +88,6 @@ saved:
 |---|---|
 | `MiniBatchKMeans`, `MiniBatchNMF`, `MiniBatchDictionaryLearning` | `partial_fit` |
 | `MLPClassifier`, `MLPRegressor` | `partial_fit` (`warm_start` works) |
-| `GradientBoostingClassifier`, `GradientBoostingRegressor` | `warm_start` |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` | `warm_start` |
 
 For these, fit a new model on all the data instead. Support for resuming training on every

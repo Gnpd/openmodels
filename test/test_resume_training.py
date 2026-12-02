@@ -45,8 +45,6 @@ KNOWN_FAILURES: Dict[Tuple[str, str], str] = {
     + "_optimizer, _no_improvement_count, ...",
     ("MLPRegressor", "partial_fit"): _NOT_SAVED
     + "_optimizer, _no_improvement_count, ...",
-    ("GradientBoostingClassifier", "warm_start"): _NOT_SAVED + "_rng",
-    ("GradientBoostingRegressor", "warm_start"): _NOT_SAVED + "_rng",
     ("HistGradientBoostingClassifier", "warm_start"): _NOT_SAVED + "_random_seed, ...",
     ("HistGradientBoostingRegressor", "warm_start"): _NOT_SAVED + "_random_seed, ...",
 }
@@ -140,6 +138,93 @@ def test_resume_training(name, kind, format_name, request):
         failures
     )
     assert compared, f"{name}: no inference method returned a result to compare"
+
+
+def _same_after_resuming(original, loaded, data, label):
+    failures, compared = [], 0
+    for method in parity.INFERENCE_CALLS:
+        try:
+            compared += parity._check_method(method, original, loaded, data)
+        except Exception as e:
+            failures.append(f"{method}: {type(e).__name__}: {str(e)[:300]}")
+    assert not failures, f"{label} differs after resuming:\n  " + "\n  ".join(failures)
+    assert compared, f"{label}: no inference method returned a result to compare"
+
+
+# Gradient boosting draws from `_rng` while growing more stages; subsample and the
+# n_iter_no_change validation split are the options that consume it.
+GB_CONFIGS = {
+    "subsample": dict(subsample=0.7),
+    "n_iter_no_change": dict(n_iter_no_change=2, validation_fraction=0.2),
+    "subsample_max_features": dict(subsample=0.7, max_features=2),
+    # `_rng` is then the same object as the param; the validation split draws from the param.
+    "random_state_object": dict(
+        subsample=0.7, n_iter_no_change=2, validation_fraction=0.2
+    ),
+}
+
+
+@pytest.mark.parametrize("format_name", parity.FORMATS)
+@pytest.mark.parametrize("config", GB_CONFIGS)
+@pytest.mark.parametrize(
+    "name", ["GradientBoostingClassifier", "GradientBoostingRegressor"]
+)
+def test_resume_gradient_boosting_options(name, config, format_name):
+    def fit():
+        estimator = _construct(name)
+        estimator.set_params(warm_start=True, n_estimators=10, **GB_CONFIGS[config])
+        if config == "random_state_object":
+            estimator.set_params(random_state=np.random.RandomState(0))
+        data = parity._data_for(name, estimator)
+        parity._fit(estimator, data)
+        return estimator, data
+
+    original, data = fit()
+    to_save, _ = fit()
+    manager = SerializationManager(SklearnSerializer())
+    loaded = manager.deserialize(manager.serialize(to_save, format_name), format_name)
+    if config == "random_state_object":
+        assert loaded._rng is loaded.random_state
+
+    _continue(original, "warm_start", data)
+    _continue(loaded, "warm_start", data)
+    _same_after_resuming(original, loaded, data, f"{name} [{config}, {format_name}]")
+
+
+@pytest.mark.parametrize(
+    "name", ["GradientBoostingClassifier", "GradientBoostingRegressor"]
+)
+def test_gradient_boosting_global_rng_stays_global(name):
+    """With random_state=None, `_rng` is NumPy's global RandomState, so a stored copy would
+    freeze it. It isn't stored, and a loaded model draws from the global one again, as the
+    original does. Files that never stored `_rng` (before 0.3.0) get the same."""
+    estimator = _construct(name)
+    estimator.set_params(warm_start=True, n_estimators=5, random_state=None)
+    data = parity._data_for(name, estimator)
+    parity._fit(estimator, data)
+    assert estimator._rng is np.random.mtrand._rand
+
+    serializer = SklearnSerializer()
+    saved = serializer.serialize(estimator)
+    assert "_rng" not in saved["attributes"]
+    loaded = serializer.deserialize(saved)
+    assert loaded._rng is np.random.mtrand._rand
+    _continue(loaded, "warm_start", data)
+    assert loaded.estimators_.shape[0] == 10
+
+
+@pytest.mark.parametrize(
+    "name", ["GradientBoostingClassifier", "GradientBoostingRegressor"]
+)
+def test_gradient_boosting_seeded_rng_is_saved(name):
+    """With a seed, `_rng` has advanced past it during fit, so it can't be rebuilt from the
+    param: it's stored (and a file without it still can't resume)."""
+    original, _ = _fit(name, "warm_start")
+    saved = SklearnSerializer().serialize(original)
+    assert saved["attribute_types"]["_rng"] == "RandomState"
+    del saved["attributes"]["_rng"]
+    loaded = SklearnSerializer().deserialize(saved)
+    assert not hasattr(loaded, "_rng")
 
 
 def test_known_failures_are_real_cases():
