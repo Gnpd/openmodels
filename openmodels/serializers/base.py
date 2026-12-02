@@ -116,6 +116,17 @@ def _set_items(value: Union[set, frozenset]) -> List[Any]:
         return sorted(value, key=repr)
 
 
+class UnsupportedValueError(SerializationError):
+    """A value no handler serializes. `SklearnSerializer` re-raises it as a
+    `SerializationError` naming the estimator param or attribute that holds it."""
+
+    def __init__(self, value: Any):
+        self.type_name = f"{type(value).__module__}.{type(value).__qualname__}"
+        super().__init__(
+            f"Can't serialize a {self.type_name} object: no handler for this type"
+        )
+
+
 class SerializerMixin:
     """
     Base mixin providing recursive serialization and native Python object
@@ -154,7 +165,12 @@ class SerializerMixin:
         if isinstance(value, UserList):
             return self.convert_to_serializable(value.data)
 
-        return value
+        # What every format writes natively. Anything else has no handler: refused here, so
+        # pickle doesn't store the object silently, nor JSON/msgpack/YAML fail with a raw
+        # TypeError.
+        if value is None or isinstance(value, (str, int, float)):  # bool is an int
+            return value
+        raise UnsupportedValueError(value)
 
     def convert_from_serializable(
         self, value: Any, value_type: Any = "none", value_dtype: Optional[str] = None

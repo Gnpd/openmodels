@@ -116,6 +116,7 @@ from openmodels.protocols import ModelSerializer
 from openmodels.serializers.base import (
     NumpySerializerMixin,
     ScipySerializerMixin,
+    UnsupportedValueError,
     _key_to_text,
     _set_items,
 )
@@ -611,6 +612,7 @@ class SklearnSerializer(
     ModelSerializer,
     NumpySerializerMixin,
     ScipySerializerMixin,
+    UnsupportedValueError,
 ):
     """
     Serializer for scikit-learn estimators.
@@ -1065,11 +1067,25 @@ class SklearnSerializer(
             return dtypes_list if any(d is not None for d in dtypes_list) else None
         return None
 
-    def _serialize_values(self, values: dict, types_map: dict) -> dict:
-        """An estimator's params or attributes, serialized (see `_keep_empty_array_shapes`)."""
-        return self._keep_empty_array_shapes(
-            values, self.convert_to_serializable(values), {"dict": types_map}
-        )
+    def _serialize_values(
+        self, model: BaseEstimator, values: dict, types_map: dict
+    ) -> dict:
+        """
+        An estimator's params or attributes, serialized (see `_keep_empty_array_shapes`). A
+        value without a handler is refused, naming where it sits, e.g. `Can't serialize
+        PLSRegression.inner_ (ikpls.numpy.PLS): ...`. The innermost estimator names it, so
+        an outer one (a Pipeline) doesn't wrap the message again.
+        """
+        serialized = {}
+        for key, value in values.items():
+            try:
+                serialized[key] = self.convert_to_serializable(value)
+            except UnsupportedValueError as e:
+                raise SerializationError(
+                    f"Can't serialize {type(model).__name__}.{key} ({e.type_name}): no "
+                    "handler for this type"
+                ) from e
+        return self._keep_empty_array_shapes(values, serialized, {"dict": types_map})
 
     def _keep_empty_array_shapes(
         self, value: Any, serialized: Any, value_type: Any
@@ -2484,7 +2500,7 @@ class SklearnSerializer(
         serialized_estimator = {
             "estimator_class": model.__class__.__name__,
             "estimator_package": _package_of(type(model)),
-            "params": self._serialize_values(params, param_types),
+            "params": self._serialize_values(model, params, param_types),
             "param_types": param_types,
             "param_dtypes": param_dtypes,
         }
@@ -2498,7 +2514,9 @@ class SklearnSerializer(
         attributes = self._extract_estimator_attributes(model)
         attribute_types, attribute_dtypes = self._get_type_maps(attributes)
 
-        serializable_attributes = self._serialize_values(attributes, attribute_types)
+        serializable_attributes = self._serialize_values(
+            model, attributes, attribute_types
+        )
 
         return {
             **serialized_estimator,

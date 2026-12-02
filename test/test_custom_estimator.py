@@ -3,7 +3,11 @@ import warnings
 
 import pytest
 from sklearn.base import BaseEstimator
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 
+from openmodels import SerializationManager
+from openmodels.exceptions import SerializationError
 from openmodels.serializers.sklearn import _custom_estimator
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
@@ -278,3 +282,51 @@ def test_malformed_element_warns(element):
             [("PairEstimatorA", PairEstimatorA), element], {}
         )
     assert result == {"PairEstimatorA": PairEstimatorA}
+
+
+# ==== values without a handler are refused at save ====
+
+
+class OpaqueState:
+    """An object openmodels has no handler for."""
+
+
+class HoldsOpaqueState(BaseEstimator):
+    def fit(self, X=None, y=None):
+        self.state_ = OpaqueState()
+        return self
+
+
+def _opaque_manager():
+    return SerializationManager(
+        SklearnSerializer(custom_estimators={"HoldsOpaqueState": HoldsOpaqueState})
+    )
+
+
+@pytest.mark.parametrize("format_name", ["json", "pickle", "msgpack", "yaml"])
+def test_attribute_without_handler_is_refused_on_every_format(format_name):
+    # Pickle used to store the object silently; JSON/msgpack/YAML failed with a raw TypeError.
+    if format_name in ("msgpack", "yaml"):
+        pytest.importorskip(format_name)
+    with pytest.raises(
+        SerializationError,
+        match=r"Can't serialize HoldsOpaqueState\.state_ \(.*\.OpaqueState\): no handler",
+    ):
+        _opaque_manager().serialize(HoldsOpaqueState().fit(), format_name=format_name)
+
+
+def test_value_without_handler_is_refused_inside_containers():
+    model = HoldsOpaqueState().fit()
+    model.state_ = {"nested": [1, OpaqueState()]}
+    with pytest.raises(SerializationError, match=r"HoldsOpaqueState\.state_"):
+        _opaque_manager().serialize(model, format_name="pickle")
+
+
+def test_refusal_names_the_innermost_estimator():
+    pipeline = Pipeline([("scale", StandardScaler()), ("opaque", HoldsOpaqueState())])
+    pipeline.fit([[0.0], [1.0]])
+    with pytest.raises(SerializationError) as exc_info:
+        _opaque_manager().serialize(pipeline, format_name="pickle")
+    message = str(exc_info.value)
+    assert "HoldsOpaqueState.state_" in message
+    assert "Pipeline." not in message
