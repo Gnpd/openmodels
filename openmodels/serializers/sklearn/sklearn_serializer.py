@@ -577,6 +577,20 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     "TfidfVectorizer": ["_tfidf"],
 }
 
+
+def _attribute_exceptions(cls: type) -> List[str]:
+    """
+    The `ATTRIBUTE_EXCEPTIONS` list of the first scikit-learn class in `cls`'s MRO. The
+    lists are keyed by bare class name, so another package's class with the same name
+    (chemotools' `PLSRegression`, built on ikpls) doesn't get scikit-learn's list; a
+    subclass of a scikit-learn class does, whatever its name.
+    """
+    for base in cls.__mro__:
+        if _package_of(base) == "sklearn" and base.__name__ in ATTRIBUTE_EXCEPTIONS:
+            return ATTRIBUTE_EXCEPTIONS[base.__name__]
+    return []
+
+
 # Private attributes saved for every estimator that has them as plain instance attributes (a
 # property, as PCA's `_n_features_out` is, is computed and can't be set on load).
 # `_n_features_out` is how ClassNamePrefixFeaturesOutMixin estimators (KMeans, Nystroem, random
@@ -1165,7 +1179,7 @@ class SklearnSerializer(
 
         # Collect attributes
         attribute_keys = [key for key in dir(estimator) if is_valid_attribute(key)]
-        attribute_keys += ATTRIBUTE_EXCEPTIONS.get(estimator.__class__.__name__, [])
+        attribute_keys += _attribute_exceptions(type(estimator))
         attribute_keys += [
             key for key in GENERIC_PRIVATE_ATTRIBUTES if key in vars(estimator)
         ]

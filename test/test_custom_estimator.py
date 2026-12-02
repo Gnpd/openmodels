@@ -1,10 +1,13 @@
 import inspect
 import warnings
 
+import numpy as np
+
 import pytest
 from sklearn.base import BaseEstimator
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVR as SklearnSVR
 
 from openmodels import SerializationManager
 from openmodels.exceptions import SerializationError
@@ -330,3 +333,46 @@ def test_refusal_names_the_innermost_estimator():
     message = str(exc_info.value)
     assert "HoldsOpaqueState.state_" in message
     assert "Pipeline." not in message
+
+
+# ==== ATTRIBUTE_EXCEPTIONS apply only to scikit-learn classes and their subclasses ====
+
+
+class PLSRegression(BaseEstimator):
+    """Not scikit-learn's PLSRegression: only its name matches (as chemotools' does)."""
+
+    def fit(self, X=None, y=None):
+        self.coef_ = np.ones(2)
+        self._x_mean = np.zeros(2)  # one of scikit-learn PLSRegression's private names
+        return self
+
+
+class SVR(SklearnSVR):
+    """A subclass of scikit-learn's SVR with the same name, in another package."""
+
+
+class MySVR(SklearnSVR):
+    """A subclass of scikit-learn's SVR with another name."""
+
+
+def test_same_name_non_sklearn_class_gets_no_attribute_exceptions():
+    serializer = SklearnSerializer(custom_estimators={"PLSRegression": PLSRegression})
+    attributes = serializer.serialize(PLSRegression().fit())["attributes"]
+    assert "coef_" in attributes
+    assert "_x_mean" not in attributes
+
+
+@pytest.mark.filterwarnings("ignore:Estimator 'SVR' conflicts with built-in one")
+@pytest.mark.parametrize("cls", [SVR, MySVR], ids=["same_name", "other_name"])
+@pytest.mark.parametrize("format_name", ["json", "pickle"])
+def test_sklearn_subclass_gets_its_parents_attribute_exceptions(cls, format_name):
+    X = np.arange(20.0).reshape(10, 2)
+    y = np.arange(10.0)
+    model = cls().fit(X, y)
+    manager = SerializationManager(
+        SklearnSerializer(custom_estimators={cls.__name__: cls})
+    )
+    data = manager.serialize(model, format_name=format_name)
+    loaded = manager.deserialize(data, format_name=format_name)
+    assert type(loaded) is cls
+    np.testing.assert_array_equal(loaded.predict(X), model.predict(X))
