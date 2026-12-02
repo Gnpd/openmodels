@@ -14,6 +14,7 @@ keep NumPy views, which some estimators update through during training (Birch's 
 so a deep copy of a fitted model can continue differently from the model itself.
 """
 
+import copy
 from types import SimpleNamespace
 from typing import Any, Dict, List, Tuple
 
@@ -29,6 +30,7 @@ from openmodels.serializers.sklearn.sklearn_serializer import (
     SklearnSerializer,
 )
 from test import test_inference_parity as parity
+from test import test_options_sweep as options_sweep
 
 pytestmark = pytest.mark.filterwarnings("ignore")
 
@@ -351,6 +353,125 @@ def test_resume_mlp_warm_start_with_early_stopping(name, format_name):
         _continue(original, "warm_start", data)
         _continue(loaded, "warm_start", data)
         _same_after_resuming(original, loaded, data, f"{name} [seed {seed}]")
+
+
+def _resume_and_compare(original, loaded, kind, data, label):
+    """Continue both; if the original can't (an option that rules out the method), the loaded
+    copy must fail the same way."""
+    try:
+        _continue(original, kind, copy.deepcopy(data))
+    except Exception as e:
+        with pytest.raises(type(e)):
+            _continue(loaded, kind, copy.deepcopy(data))
+        return
+    _continue(loaded, kind, copy.deepcopy(data))
+    _same_after_resuming(original, loaded, data, label)
+
+
+# ---- every resumable case, saved and resumed twice in a row ----
+
+
+def _smaller(estimator):
+    """At most 10 trees or iterations (doubled on each warm_start), not 100-1000: the resume path
+    is the same, and these two tests run hundreds of cases on every format."""
+    params = estimator.get_params(deep=False)
+    for key in ("n_estimators", "max_iter"):
+        if isinstance(params.get(key), int) and not isinstance(params[key], bool):
+            estimator.set_params(**{key: min(params[key], 10)})
+    return estimator
+
+
+@pytest.mark.parametrize(
+    "name, kind", RESUMABLE, ids=[f"{name}-{kind}" for name, kind in RESUMABLE]
+)
+def test_resume_twice_across_two_saves(name, kind):
+    """save -> load -> resume -> save -> load -> resume gives the model of resuming twice in
+    memory. With include_training_state=True, so the MLP optimizer is saved too. JSON only:
+    test_resume_training covers every format, and repeating the cycle doesn't depend on it.
+    """
+    format_name = "json"
+
+    def fit():
+        estimator = _smaller(_construct(name))
+        if kind == "warm_start":
+            estimator.set_params(warm_start=True)
+        data = parity._data_for(name, estimator)
+        parity._fit(estimator, data)
+        return estimator, data
+
+    original, data = fit()
+    loaded, _ = fit()
+    manager = SerializationManager(SklearnSerializer(include_training_state=True))
+    for _ in range(2):
+        loaded = manager.deserialize(
+            manager.serialize(loaded, format_name), format_name
+        )
+        _continue(original, kind, data)
+        _continue(loaded, kind, data)
+    _same_after_resuming(original, loaded, data, f"{name} [{kind}, {format_name}]")
+
+
+# ---- the estimators whose training state 0.3.0 saves, across their options ----
+
+RESUME_SUPPORTED = {
+    "MiniBatchKMeans",
+    "MiniBatchNMF",
+    "MiniBatchDictionaryLearning",
+    "MLPClassifier",
+    "MLPRegressor",
+    "GradientBoostingClassifier",
+    "GradientBoostingRegressor",
+    "HistGradientBoostingClassifier",
+    "HistGradientBoostingRegressor",
+}
+RESUME_OPTIONS = [
+    (name, param, value, kind)
+    for name, param, value in options_sweep.CONFIGURATIONS
+    if name in RESUME_SUPPORTED
+    for kind in ("partial_fit", "warm_start")
+    if (kind == "partial_fit" and hasattr(ALL_ESTIMATORS[name], "partial_fit"))
+    or (kind == "warm_start" and "warm_start" in _construct(name).get_params())
+    if not (param == "warm_start" and kind == "partial_fit")
+]
+
+
+@pytest.mark.sweep
+@pytest.mark.parametrize("format_name", parity.FORMATS)
+@pytest.mark.parametrize(
+    "name, param, value, kind",
+    RESUME_OPTIONS,
+    ids=[f"{n}-{p}={v!r}-{k}" for n, p, v, k in RESUME_OPTIONS],
+)
+def test_resume_with_options(name, param, value, kind, format_name):
+    """Each string option and flipped boolean of the estimators 0.3.0 made resumable (the
+    options sweep's configurations), one at a time. Configurations that fail at fit are skipped,
+    as in the sweep (backlog 0.3.4)."""
+
+    def fit():
+        estimator = _smaller(_construct(name))
+        estimator.set_params(**{param: value})
+        if kind == "warm_start":
+            estimator.set_params(warm_start=True)
+        data = copy.deepcopy(parity._data_for(name, estimator))
+        parity._fit(estimator, data)
+        return estimator, data
+
+    try:
+        original, data = fit()
+    except Exception as e:
+        pytest.skip(f"fit failed: {type(e).__name__}: {str(e)[:120]}")
+    if kind == "partial_fit" and not hasattr(original, "partial_fit"):
+        pytest.skip("the option rules out partial_fit (e.g. solver='lbfgs')")
+    to_save, _ = fit()
+    manager = SerializationManager(SklearnSerializer(include_training_state=True))
+    loaded = manager.deserialize(manager.serialize(to_save, format_name), format_name)
+    _resume_and_compare(
+        original,
+        loaded,
+        kind,
+        data,
+        f"{name}({param}={value!r}) [{kind}, {format_name}]",
+    )
 
 
 def test_known_failures_are_real_cases():

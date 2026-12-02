@@ -18,8 +18,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   training state is small and always saved
 - Options sweep (`task test:sweep`, or `pytest -m sweep`): every estimator's string options and
   flipped booleans, one at a time, through save and load on every format, with the same output
-  comparison as the inference parity test. Slow, so it's deselected by default and runs in the
-  scikit-learn compatibility workflow
+  comparison as the inference parity test. It also resumes training (`partial_fit`, `warm_start`)
+  on each option of the estimators whose training state is now saved, and compares the result
+  with the original. Slow, so it's deselected by default and runs in the scikit-learn
+  compatibility workflow
 
 ### Changed
 
