@@ -102,6 +102,7 @@ A few kinds of objects can't be saved; saving one raises `SerializationError`:
 | Parameter value | Use instead |
 |---|---|
 | A `DistanceMetric` object, e.g. `metric=DistanceMetric.get_metric("minkowski", p=3)` | The metric's name with its parameters: `metric="minkowski", p=3`, or `metric="mahalanobis", metric_params={"VI": ...}`. Same model, and it saves |
+| A scorer class of your own, or a scorer with a metadata request (`set_score_request`) | A scorer from `make_scorer(...)` or `get_scorer(name)`, which saves; request the metadata again after loading |
 | A cross-validation splitter class of your own | A `sklearn.model_selection` splitter, or `cv=` a list of `(train, test)` index arrays |
 | A function from a module that isn't trusted | See [Functions](format.md#functions) |
 

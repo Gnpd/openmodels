@@ -69,7 +69,9 @@ Every model, and every estimator nested inside one, is a node with these fields.
 | `metadata` | `dict` | Root node only. |
 
 Not stored, rebuilt on load: neighbors search trees, search estimators' `scorer_`,
-`HistGradientBoosting*._loss`/`_n_features` and LDA's `_max_components`.
+`HistGradientBoosting*._loss`/`_n_features` and LDA's `_max_components`. Stored for older
+readers but rebuilt on load: gradient boosting and GLM losses, and
+`TunedThresholdClassifierCV._curve_scorer` (from `scoring`).
 
 ## Type tags
 
@@ -98,6 +100,7 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `function`, `ufunc`, `builtin_function_or_method`, `method` | `{"module", "name"}` | the function, if allowed (see below) |
 | `partial` | `{"partial": {"func", "args", "keywords"}, "types", "dtypes"}`: a typed dict | `functools.partial`; its `func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules |
 | `cv_splitter` | `{"cv_splitter": {"class", "params"}, "types", "dtypes"}`: a typed dict, like `partial` | a cross-validation splitter (`KFold`, `ShuffleSplit`, `RepeatedKFold`, ...); `class` must be a public splitter class of `sklearn.model_selection`, and params its constructor doesn't accept are dropped |
+| `_Scorer` | `{"scorer": {"score_func", "sign", "kwargs", "response_method"}, "types", "dtypes"}`: a typed dict, like `partial` | a scorer from `make_scorer(...)` or `get_scorer(name)`, rebuilt by `make_scorer`; `score_func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules; `sign` is 1 or -1 |
 | `_ArrayFunctionDispatcher` | `{"numpy_function", "module"}` | the NumPy function |
 | `rv_continuous_frozen`, `rv_discrete_frozen` | `{"dist_name", "args", "kwargs"}` | frozen `scipy.stats` distribution |
 | `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` as CSR, plus `"format"` (`"csr"`, `"csc"`, `"coo"`, `"lil"`, `"bsr"`, `"dia"`, `"dok"`), `"container"` (`"matrix"` or `"array"`) and, for BSR, `"blocksize"` | any 2-D SciPy sparse matrix or array, as the same class; `csr_matrix` when `"format"`/`"container"` are absent (files before 4.1) |
@@ -169,7 +172,7 @@ appear. A reader warns on any version newer than its own.
 | Version | Written by openmodels | Differences |
 |---|---|---|
 | 4.1 | 0.3.0 | Current. |
-| 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. |
+| 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. |
 | 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
 | 1 | 0.1.0 and its alphas | As 2, plus: no `metadata`, its fields are top-level keys of every node. No `openmodels_format_version` (alphas) means version 1. |
@@ -185,8 +188,8 @@ stored. Saving such a model again doesn't restore it; fit it again.
 
 openmodels 0.2.3 and 0.2.4 read version 4.1 files with a warning, but load the new tags' values as
 their saved JSON (a set as a list, a splitter as a dict) and every sparse value as a
-`csr_matrix`. A model holding a `partial` (categorical `HistGradientBoosting*`) doesn't load;
-they couldn't save one either.
+`csr_matrix`. A model holding a `partial` (categorical `HistGradientBoosting*`) or a scorer object
+as `scoring` doesn't load; they couldn't save one either.
 
 openmodels 0.2.2 reads version 4 files with a warning, but loads typed dict values as plain JSON
 and non-string keys as strings, and can't read per-element dtype lists.

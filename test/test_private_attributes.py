@@ -24,7 +24,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.utils.discovery import all_estimators
 
 from openmodels.core import SerializationManager
-from openmodels.exceptions import DeserializationError, SerializationError
+from openmodels.exceptions import DeserializationError
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 from test._estimator_construction import construct
 
@@ -222,11 +222,14 @@ def test_search_scorer_is_never_saved():
     assert "scorer_" not in SklearnSerializer().serialize(model)["attributes"]
 
 
-def test_search_with_scorer_object_as_scoring_still_refused():
-    """The `scoring` param itself can't hold a scorer object (make_scorer(...)): saving fails
-    cleanly, before scorer_ is involved."""
+@pytest.mark.parametrize("format_name", FORMATS)
+def test_search_with_scorer_object_as_scoring_rebuilds_scorer_(format_name):
+    """A scorer object as `scoring` (make_scorer(...)) is saved as the param; scorer_ still
+    isn't, and is rebuilt from the loaded param (test_scorers.py covers the param itself).
+    """
     model = GridSearchCV(
         Ridge(), {"alpha": [0.1, 1.0]}, cv=2, scoring=make_scorer(mean_absolute_error)
     ).fit(X, yr)
-    with pytest.raises(SerializationError, match="Can't serialize callable"):
-        SerializationManager(SklearnSerializer()).serialize(model)
+    assert "scorer_" not in SklearnSerializer().serialize(model)["attributes"]
+    loaded = _roundtrip(model, format_name)
+    assert loaded.score(X, yr) == model.score(X, yr)

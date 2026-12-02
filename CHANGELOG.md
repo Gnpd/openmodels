@@ -16,12 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter` and
+- **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter`, `_Scorer` and
   `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
   `openmodels_format_version` is now `4.1` (a number: the minor part marks new tags or keys,
   the major part layout changes). openmodels 0.2.3 and 0.2.4 load v4.1 files with a warning,
   but read the new values as plain JSON and sparse values as `csr_matrix`, and can't load a
-  categorical `HistGradientBoosting*` (they couldn't save one either). A file whose format
+  categorical `HistGradientBoosting*` or a model with a scorer object as `scoring` (they couldn't
+  save either). A file whose format
   version isn't a number now warns instead of failing with a `TypeError`. See `docs/format.md`
 
 ### Fixed
@@ -63,6 +64,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `HistGradientBoostingClassifier`/`Regressor` with categorical features couldn't be saved.
   Functions wrapped in `functools.partial` (e.g. a `FunctionTransformer`'s `func`) can now be
   saved; the function is loaded under the same allowlist as any other
+- A scorer object as `scoring` (`GridSearchCV(..., scoring=make_scorer(fbeta_score, beta=2))`,
+  `get_scorer("roc_auc")`, a dict of them, `LogisticRegressionCV`, `RidgeCV`,
+  `TunedThresholdClassifierCV`, ...) couldn't be saved. It's saved as its metric function (loaded
+  under the function allowlist), sign, kwargs and response method, and rebuilt with
+  `make_scorer`. Scorer subclasses and scorers with a metadata request are refused at save.
+  `TunedThresholdClassifierCV`'s internal curve scorer is now rebuilt from `scoring` on load
 - Loading a model that uses a scikit-learn class the installed scikit-learn doesn't have (e.g.
   temperature calibration on scikit-learn < 1.8) now says so, instead of suggesting
   `custom_estimators`
