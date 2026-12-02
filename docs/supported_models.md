@@ -119,11 +119,48 @@ A few kinds of objects can't be saved; saving one raises `SerializationError`:
 OpenModels supports custom estimators that follow scikit-learn's API via the
 `custom_estimators` parameter in `SklearnSerializer`.
 
+OpenModels has dedicated code only for scikit-learn's own estimators. A custom or third-party
+estimator is saved and loaded with no code of its own, as long as it follows the contract below.
+
+### What a third-party estimator needs
+
+OpenModels saves an estimator's `get_params(deep=False)` and its fitted attributes. To load it, it
+calls the class with those params and sets the attributes back. An estimator registered with
+`custom_estimators` saves and loads when:
+
+- **Its params come from `get_params()` and are supported types.** Its constructor accepts each
+  of them by name, as scikit-learn requires. A tuple param loads as a list unless the class's
+  `_parameter_constraints` require a tuple.
+- **Its fitted state lives in public attributes whose names end in `_`** (`coef_`, `n_features_in_`),
+  set in `fit`. Each must hold a supported type: numbers, strings, NumPy arrays, SciPy sparse
+  matrices, lists, tuples and dicts of those, NumPy random states, and nested estimators of
+  registered classes. The full list is the type tags in [the format reference](format.md).
+  Properties and methods aren't saved.
+- **It needs no private state to predict.** Attributes starting with `_` (`_rng`,
+  `_is_fitted`) aren't saved, so a loaded estimator that reads one fails or behaves differently.
+  Anything derived from the saved state, such as a solver object or a cache, is rebuilt when
+  needed (lazily, or in a property), not stored.
+
+A value with no handler (an object from another package, a solver, a client) is refused at save,
+in every format, pickle included. The error names the estimator, the attribute and the type:
+
+```text
+SerializationError: Can't serialize PLSRegression.inner_ (ikpls.numpy.PLS): no handler for this type
+```
+
+If the type is a general NumPy, SciPy or scikit-learn type that OpenModels doesn't support yet
+(say, a SciPy object a custom estimator keeps as fitted state), please
+[open an issue](https://github.com/Gnpd/openmodels/issues): support for it can be added to
+OpenModels, and every estimator gets it. OpenModels doesn't add handlers for a third-party
+package's own types or private state, though. If an estimator you maintain needs those, the fix
+belongs in the estimator: the changes are scikit-learn conventions, and they also help `clone`,
+inspection and other serializers.
+
 ### chemotools
 
 [chemotools](https://github.com/paucablop/chemotools) (>= 0.2.2) is a scikit-learn compatible
-library for chemometrics preprocessing. It is fully supported via its built-in
-`all_estimators` discovery function:
+library for chemometrics preprocessing. It works through its built-in `all_estimators` discovery
+function:
 
 ```python
 from openmodels import SerializationManager, SklearnSerializer
@@ -158,8 +195,9 @@ manager = SerializationManager(
 )
 ```
 
-If you maintain a scikit-learn compatible package and would like official support,
-please [open an issue](https://github.com/Gnpd/openmodels/issues).
+If you maintain a scikit-learn compatible package and something doesn't round-trip, check it
+against "What a third-party estimator needs" above, or
+[open an issue](https://github.com/Gnpd/openmodels/issues) and we'll help find what to change.
 
 ## Serialization Formats
 

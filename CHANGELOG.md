@@ -33,8 +33,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `csr_matrix`, and can't load a categorical `HistGradientBoosting*` or a model with a scorer
   object as `scoring` (they couldn't save either). A file whose format version isn't a number now
   warns instead of failing with a `TypeError`. See `docs/format.md`
+- A param or attribute value openmodels has no handler for (e.g. an object from another package
+  in a third-party estimator) is now refused at save, in every format, with a
+  `SerializationError` naming the estimator, the attribute and the type:
+  `Can't serialize PLSRegression.inner_ (ikpls.numpy.PLS): no handler for this type`. JSON,
+  MessagePack and YAML failed with a raw `TypeError`; **pickle saved the object silently**, and
+  the loaded model could break later. If you relied on that and the value is a NumPy, SciPy or
+  scikit-learn type, open an issue so support can be added; otherwise fix the estimator so its
+  fitted state follows the contract in "Custom & Third-Party Estimators"
+  (`docs/supported_models.md`), which is new
 
 ### Fixed
+
+- An empty array with a 0 dimension before its last one (`(0, 5)`, `(2, 0, 3)`) loaded with the
+  wrong shape (`(0,)`, `(2, 0)`), in every format (e.g. chemotools' `DirectStandardization`).
+  It's now saved with its shape and dtype; `(0,)` and `(2, 0)` are saved as before. openmodels
+  0.2.x reads these arrays wrong, as it always did
+- A class from another package with the same name as a scikit-learn class (e.g. chemotools'
+  `PLSRegression`) got that class's list of private attributes to save. The lists now apply to
+  scikit-learn classes and their subclasses only, and a subclass with another name (`MySVR(SVR)`)
+  now gets its parent's list, so it predicts after loading
 
 - Params holding a `set` or `frozenset` (e.g. `CountVectorizer(vocabulary={...})`) couldn't be
   saved to JSON or MessagePack, and a `frozenset` not even to YAML. They're saved as sorted

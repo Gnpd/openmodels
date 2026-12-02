@@ -188,6 +188,8 @@ print(y_train_pred)
 
 You can pass any compatible `all_estimators` function, list, or dictionary to `SklearnSerializer(custom_estimators=...)` to extend support for custom or third-party estimators.
 
+A registered estimator saves and loads with no extra code when its fitted state is in public attributes ending in `_`, of supported types, and it needs no private state to predict. Anything else is refused at save with the attribute named. See [Custom & Third-Party Estimators](https://gnpd.github.io/openmodels/supported_models.html#custom-third-party-estimators) for the full contract.
+
 ## scikit-learn Version Compatibility
 
 OpenModels is tested against the following scikit-learn versions via the on-demand [`scikit-learn compatibility`](https://github.com/Gnpd/openmodels/actions/workflows/sklearn-compat.yml) CI workflow:
