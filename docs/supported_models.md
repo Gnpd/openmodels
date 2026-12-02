@@ -76,8 +76,8 @@ see {doc}`format` for the details of what gets serialized.
 
 ## Resuming Training
 
-A loaded model is meant for inference: `predict`, `transform`, `score` and the other methods
-that use the fitted model give the same results as the original.
+A loaded model gives the same results as the original for `predict`, `transform`, `score` and
+the other methods that use the fitted model, and it can continue training.
 
 Continuing to train a loaded model - `partial_fit`, or `warm_start=True` and `fit` again -
 works for every estimator that supports it, and gives the same model as continuing on the

@@ -26,13 +26,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter`, `_Scorer`,
-  `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
-  `openmodels_format_version` is now `4.1` (a number: the minor part marks new tags or keys,
-  the major part layout changes). openmodels 0.2.3 and 0.2.4 load v4.1 files with a warning,
-  but read the new values as plain JSON and sparse values as `csr_matrix`, and can't load a
-  categorical `HistGradientBoosting*` or a model with a scorer object as `scoring` (they couldn't
-  save either). A file whose format
-  version isn't a number now warns instead of failing with a `TypeError`. See `docs/format.md`
+  `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` type tags and the sparse
+  `format`/`container`/`blocksize` keys. `openmodels_format_version` is now `4.1` (a number: the
+  minor part marks new tags or keys, the major part layout changes). openmodels 0.2.3 and 0.2.4
+  load v4.1 files with a warning, but read the new values as plain JSON and sparse values as
+  `csr_matrix`, and can't load a categorical `HistGradientBoosting*` or a model with a scorer
+  object as `scoring` (they couldn't save either). A file whose format version isn't a number now
+  warns instead of failing with a `TypeError`. See `docs/format.md`
 
 ### Fixed
 
@@ -62,27 +62,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gradient boosting and GLM losses are rebuilt from the estimator's params on load, as `fit`
   builds them, and their scikit-learn 1.9 array API arguments are no longer saved, so files
   saved with scikit-learn 1.9 load on older versions
-- `MLPClassifier` and `MLPRegressor` with `warm_start=True` and `early_stopping=True` couldn't
-  continue training after loading (`AttributeError`). Their stopping counter is now saved, and their
-  best weights are linked to the current weights on load, as they are after an early-stopping fit.
-  Files saved earlier still can't resume this way: fit them again
-- `HistGradientBoostingClassifier` and `HistGradientBoostingRegressor` couldn't continue training
-  after loading (`warm_start=True` and `fit` again): the seed of their train/validation split and
-  the random generator `max_features` draws from weren't saved. They are now, and the early
-  stopping scorer is rebuilt from `scoring`, so a loaded model grows the same trees as the
-  original, with early stopping, `max_features` and categorical features. Files saved earlier
-  still can't resume: fit them again
-- `MiniBatchKMeans`, `MiniBatchNMF` and `MiniBatchDictionaryLearning` couldn't continue training
-  after loading (`partial_fit` raised `AttributeError`): their running training state (cluster
-  counts, running sums, ...) wasn't saved. It is now, so `partial_fit` on a loaded model gives the
-  same model as on the original. A file whose `MiniBatchKMeans` cluster counts don't match its
-  centers is refused at load (it would make `partial_fit` write past the end of an array). Files
-  saved earlier still can't resume: fit them again
-- `GradientBoostingClassifier` and `GradientBoostingRegressor` couldn't continue training after
-  loading (`warm_start=True` and `fit` again): their random generator wasn't saved. It is now, so
-  they grow the same trees as the original, also with `subsample` and `n_iter_no_change`. With
-  `random_state=None` they draw from NumPy's global generator, as the original does. Files saved
-  earlier can resume only with `random_state=None`; with a seed, fit them again
+- Continuing to train a loaded model (`partial_fit`, or `warm_start=True` and `fit` again) now
+  gives the same model as continuing on the original, for every estimator that supports it (for
+  MLP `partial_fit`, save with `include_training_state=True`). These couldn't, because training
+  state they need wasn't saved; it is now:
+  - `GradientBoostingClassifier`, `GradientBoostingRegressor` (`warm_start`): their random
+    generator, also with `subsample` and `n_iter_no_change`. With `random_state=None` they draw
+    from NumPy's global generator, as the original does
+  - `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` (`warm_start`): the seed of
+    the train/validation split and the generator `max_features` draws from; the early-stopping
+    scorer is rebuilt from `scoring`
+  - `MiniBatchKMeans`, `MiniBatchNMF`, `MiniBatchDictionaryLearning` (`partial_fit`, which raised
+    `AttributeError`): their running counts and sums. A file whose `MiniBatchKMeans` cluster counts
+    don't match its centers is refused at load (it would make `partial_fit` write past the end of
+    an array)
+  - `MLPClassifier`, `MLPRegressor` with `warm_start` and `early_stopping=True` (which raised
+    `AttributeError`): their stopping counter; their best weights are linked to the current weights
+    on load, as they are after an early-stopping fit
+
+  Files saved earlier don't hold this state: they load and predict the same, but resuming them
+  raises `AttributeError` (except gradient boosting with `random_state=None`), so fit them again.
+  See "Resuming Training" in `docs/supported_models.md`
 - `OneHotEncoder` and `OrdinalEncoder` with `min_frequency` or `max_categories` couldn't
   `transform` after loading: which categories are infrequent wasn't saved. Files saved earlier
   can't be repaired (that depends on the training data) and now warn on load: fit them again
