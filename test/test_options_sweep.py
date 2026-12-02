@@ -33,6 +33,7 @@ from test.test_inference_parity import (
     _assert_same,
     _construct,
     _data_for,
+    _fit as _fit_estimator,
     _has_method,
     _normalize,
 )
@@ -84,10 +85,7 @@ def _fit(name: str, param: str, value: Any) -> tuple:
     # parity test's module-level arrays, shared by every test.
     data = copy.deepcopy(_data_for(name, estimator))
     try:
-        try:
-            estimator.fit(*data.fit_args)
-        except TypeError:  # fit(X) only
-            estimator.fit(data.fit_args[0])
+        _fit_estimator(estimator, data)
     except Exception as e:
         pytest.skip(f"fit failed (backlog 0.3.4): {type(e).__name__}: {str(e)[:150]}")
     return estimator, data

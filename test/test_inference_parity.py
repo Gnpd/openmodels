@@ -197,6 +197,19 @@ def _construct(name: str) -> Any:
     return estimator
 
 
+def _fit(estimator: Any, data: SimpleNamespace) -> None:
+    """Fit on as many of data.fit_args as fit takes positionally. Decided from the signature,
+    not by retrying after a TypeError: that retry also caught TypeErrors raised inside fit
+    (e.g. a param left at None) and reported them as "missing 1 required positional argument".
+    """
+    positional = [
+        p
+        for p in inspect.signature(estimator.fit).parameters.values()
+        if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
+    ]
+    estimator.fit(*data.fit_args[: len(positional)])
+
+
 @lru_cache(maxsize=None)
 def _fitted(name: str) -> tuple:
     """The fitted estimator and its data, fitted once per module and never called on: each
@@ -204,10 +217,7 @@ def _fitted(name: str) -> tuple:
     """
     estimator = _construct(name)
     data = _data_for(name, estimator)
-    try:
-        estimator.fit(*data.fit_args)
-    except TypeError:  # fit(X) only
-        estimator.fit(data.fit_args[0])
+    _fit(estimator, data)
     return estimator, data
 
 
