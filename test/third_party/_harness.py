@@ -14,7 +14,12 @@ Each failure is meant to be triaged into ``spec.known_gaps`` with an owner:
 - ``"openmodels"``: openmodels lacks support for a value type the package legitimately uses - add a
   handler in openmodels, with a regression test in the core suite.
 
-Known gaps are strict: once one passes, the test asks for the entry to be removed.
+Known gaps are strict: once one passes, the test asks for the entry to be removed. A gap with a
+``match`` also fails the test when the check fails differently (e.g. a raw ``TypeError`` instead of
+openmodels' ``SerializationError``).
+
+The first check, ``"roundtrip"``, saves and loads the fitted estimator. When it fails, nothing
+else can be compared, so the other checks of that case don't run.
 
 The method comparison reuses ``test/test_inference_parity.py`` (``INFERENCE_CALLS``,
 ``NOT_INFERENCE`` and its comparison helpers), so third-party estimators are held to exactly the
@@ -45,11 +50,13 @@ from test.test_inference_parity import (
     _positional_args,
 )
 
-__all__ = ["FORMATS", "Gap", "PackageSpec", "Case"]
+__all__ = ["CHECKS", "FORMATS", "Gap", "PackageSpec", "Case"]
 
 Call = Callable[[Any, SimpleNamespace], Any]
-# (estimator name, check) where check is "params", "attributes" or an inference method name.
+# (estimator name, check) where check is one of CHECKS or an inference method name.
 GapKey = Tuple[str, str]
+
+CHECKS = ("roundtrip", "params", "attributes")
 
 
 @dataclass(frozen=True)
@@ -57,6 +64,9 @@ class Gap:
     reason: str
     owner: Literal["upstream", "openmodels"]
     link: Optional[str] = None
+    # A regex the failure ("ExceptionName: message") must match, so a gap can't hide a
+    # different failure of the same check.
+    match: Optional[str] = None
 
     def __str__(self) -> str:
         link = f" ({self.link})" if self.link else ""
@@ -279,28 +289,49 @@ def _check_method(
 
 def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> None:
     pristine, data = fit_case(spec, case)
-    loaded_pristine = roundtrip(spec, pristine, format_name)
     gaps = {
         check: gap for (name, check), gap in spec.known_gaps.items() if name == case.id
     }
 
-    failures, stale, compared = [], [], 0
+    failures: List[str] = []
+    stale: List[str] = []
+    compared = 0
 
     def run(check: str, fn: Callable[[], Any]) -> Any:
         try:
             result = fn()
         except Exception as e:
-            if check not in gaps:
-                detail = (
-                    str(e).strip()
-                    if isinstance(e, AssertionError)
-                    else f"{type(e).__name__}: {e}"
-                )
+            detail = (
+                str(e).strip()
+                if isinstance(e, AssertionError)
+                else f"{type(e).__name__}: {e}"
+            )
+            gap = gaps.get(check)
+            if gap is None:
                 failures.append(f"{check}: {detail[:400]}")
+            elif gap.match and not re.search(gap.match, detail):
+                failures.append(
+                    f"{check}: fails unlike its known gap {gap}: {detail[:400]}"
+                )
             return None
         if check in gaps:
             stale.append(f"{check} ({gaps[check]})")
         return result
+
+    def report() -> None:
+        assert (
+            not failures
+        ), f"{case.id} [{format_name}] differs after loading:\n  " + "\n  ".join(
+            failures
+        )
+        assert (
+            not stale
+        ), f"{case.id}: known_gaps entries now pass, remove them: {stale}"
+
+    loaded_pristine = run("roundtrip", lambda: roundtrip(spec, pristine, format_name))
+    if loaded_pristine is None:  # Saving or loading failed: nothing to compare.
+        report()
+        return
 
     run("params", lambda: _assert_same_params(loaded_pristine, pristine))
     run("attributes", lambda: _assert_same_attributes(loaded_pristine, pristine))
@@ -313,11 +344,9 @@ def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> N
             run(method, lambda: _check_method(call, method, original, loaded, data))
         )
 
-    assert (
-        not failures
-    ), f"{case.id} [{format_name}] differs after loading:\n  " + "\n  ".join(failures)
-    assert not stale, f"{case.id}: known_gaps entries now pass, remove them: {stale}"
-    has_any = any(_has_method(pristine, m) for m in spec.calls)
+    report()
+    # Methods covered by a known gap fail by design, so they don't count.
+    has_any = any(_has_method(pristine, m) and m not in gaps for m in spec.calls)
     assert (
         compared or not has_any
     ), f"{case.id}: no inference method returned a result to compare"

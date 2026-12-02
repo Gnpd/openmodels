@@ -6,12 +6,13 @@ synthetic spectra, saved and loaded in every registered format with
 ``SklearnSerializer(custom_estimators=all_estimators)``, and compared with the original: params,
 instance attributes and every inference method.
 
-Deselected by default. Run with ``task test:chemotools``, after installing chemotools into the
+Deselected by default (the ``third_party`` marker). Run with ``task test:chemotools``, after installing chemotools into the
 openmodels venv (for the local checkout: ``poetry run pip install -e ../chemotools``).
 
 Failures are triaged into ``KNOWN_GAPS`` with an owner, see ``test/third_party/_harness.py``.
 """
 
+import re
 from importlib import import_module
 from types import SimpleNamespace
 
@@ -22,6 +23,7 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 
 from test.third_party._harness import (
+    CHECKS,
     FORMATS,
     Gap,
     PackageSpec,
@@ -32,7 +34,7 @@ from test.third_party._harness import (
     unclassified_methods,
 )
 
-pytestmark = [pytest.mark.chemotools, pytest.mark.filterwarnings("ignore")]
+pytestmark = pytest.mark.filterwarnings("ignore")
 
 discovery = pytest.importorskip("chemotools.utils.discovery")
 
@@ -72,6 +74,13 @@ def _fitted_pls() -> PLSRegression:
     return PLSRegression(n_components=2).fit(X, Y)
 
 
+def _fitted_chemotools_pls() -> BaseEstimator:
+    # chemotools' own PLSRegression (ikpls backend), as its users would pass it.
+    return (
+        import_module("chemotools.regression").PLSRegression(n_components=2).fit(X, Y)
+    )
+
+
 def _fitted_pca() -> PCA:
     return PCA(n_components=2).fit(X)
 
@@ -86,12 +95,16 @@ CONSTRUCTOR_ARGS = {
     **{
         name: {
             "pls": lambda: {"model": _fitted_pls()},
+            "chemotools_pls": lambda: {"model": _fitted_chemotools_pls()},
             "pca": lambda: {"model": _fitted_pca()},
         }
         for name in _LATENT_DETECTORS
     },
     **{
-        name: {"pls": lambda: {"model": _fitted_pls()}}
+        name: {
+            "pls": lambda: {"model": _fitted_pls()},
+            "chemotools_pls": lambda: {"model": _fitted_chemotools_pls()},
+        }
         for name in _PLS_ONLY + _SELECTORS
     },
     "XAxisInterpolator": {
@@ -126,8 +139,80 @@ CALL_OVERRIDES = {
     ),
 }
 
-# (estimator case id, check) -> Gap. Check is "params", "attributes" or an inference method.
-KNOWN_GAPS: dict = {}
+# ==== known gaps (0.5 findings), the same in every format ====
+
+# 1: chemotools' PLS models subclass ikpls.sklearn.PLS, whose fit keeps an ikpls.numpy.PLS object
+# in inner_ (and a private _y_1d). Saving is refused; the outer estimator of a nested one too.
+_IKPLS_INNER = Gap(
+    "ikpls.sklearn.PLS.fit keeps an ikpls.numpy.PLS object in inner_ (and a private _y_1d)",
+    owner="upstream",
+    match=r"SerializationError: Can't serialize (PLSRegression|PLSDA)\.inner_ \(ikpls\.numpy\.PLS\)",
+)
+# 3: solver_ holds a BandedSolver object; it can be rebuilt from lam + DtD_.
+_BANDED_SOLVER = Gap(
+    "solver_ holds a BandedSolver object (rebuildable from lam and DtD_)",
+    owner="upstream",
+    match=r"SerializationError: Can't serialize \w+\.solver_ \(chemotools\.utils\._whittaker_solvers\.BandedSolver\)",
+)
+
+
+def _private_state(name: str) -> Gap:
+    """2, 4, 5: fitted state kept in a private attribute, which openmodels doesn't save."""
+    return Gap(
+        f"fit sets the private {name}, which isn't saved; fitted state belongs in public *_ "
+        "attributes",
+        owner="upstream",
+        match=re.escape(name),
+    )
+
+
+_AUGMENTERS = (
+    "AddNoise",
+    "BaselineShift",
+    "FractionalShift",
+    "GaussianBroadening",
+    "IndexShift",
+    "ScatterShift",
+    "SpectrumScale",
+)
+_WHITTAKER = ("AirPls", "ArPls", "AsLs", "WhittakerSmooth")
+_WINDOW_FILTERS = ("SavitzkyGolayFilter", "ModifiedSincFilter")
+_MFT = "MetadataFunctionTransformer-subtract_reference"
+
+# (estimator case id, check) -> Gap. Check is one of CHECKS or an inference method.
+KNOWN_GAPS: dict = {
+    **{(name, "roundtrip"): _IKPLS_INNER for name in ("PLSRegression", "PLSDA")},
+    **{
+        (f"{name}-chemotools_pls", "roundtrip"): _IKPLS_INNER
+        for name in _LATENT_DETECTORS + _PLS_ONLY + _SELECTORS
+    },
+    **{(name, "roundtrip"): _BANDED_SOLVER for name in _WHITTAKER},
+    **{
+        (name, check): _private_state("_rng")
+        for name in _AUGMENTERS
+        for check in ("attributes", "transform")
+    },
+    **{
+        (name, check): _private_state("_half_")
+        for name in _WINDOW_FILTERS
+        for check in ("attributes", "transform")
+    },
+    (_MFT, "attributes"): _private_state("_is_fitted"),
+    (_MFT, "transform"): Gap(
+        "fit sets the private _is_fitted, which transform checks; it isn't saved",
+        owner="upstream",
+        match=r"NotFittedError",
+    ),
+    # Sets _is_fitted too, but never reads it: only the attribute comparison differs.
+    ("IndexSelector", "attributes"): _private_state("_is_fitted"),
+    # 6: by design, a tuple param comes back as a list unless _parameter_constraints require a
+    # tuple. chemotools only reads `metadata`, so behaviour is the same.
+    (_MFT, "params"): Gap(
+        "tuple param `metadata` loads as a list (by design)",
+        owner="openmodels",
+        match=r"metadata: \['reference'\] != \('reference',\)",
+    ),
+}
 
 CHEMOTOOLS = PackageSpec(
     name="chemotools",
@@ -177,7 +262,7 @@ def test_every_public_method_is_classified():
 
 def test_known_gaps_are_real_cases():
     ids = {case.id for case in CASES}
-    checks = {"params", "attributes"} | set(CHEMOTOOLS.calls)
+    checks = set(CHECKS) | set(CHEMOTOOLS.calls)
     bad = [key for key in KNOWN_GAPS if key[0] not in ids or key[1] not in checks]
     assert not bad, f"KNOWN_GAPS entries that match no case/check: {bad}"
     assert all(isinstance(gap, Gap) for gap in KNOWN_GAPS.values())
