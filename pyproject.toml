@@ -80,6 +80,7 @@ ignore_missing_imports = true
 [tool.pytest.ini_options]
 markers = [
     "sweep: slow options sweep, deselected by default; run with `pytest -m sweep` (task test:sweep)",
+    "chemotools: optional chemotools round-trip suite, deselected by default; needs chemotools installed (task test:chemotools)",
 ]
 # A later -m on the command line replaces this one.
-addopts = "-m 'not sweep'"
+addopts = "-m 'not sweep and not chemotools'"

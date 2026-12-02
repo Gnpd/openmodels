@@ -1,0 +1,177 @@
+"""
+Opt-in round-trip suite for chemotools used through ``custom_estimators``.
+
+Every estimator chemotools' own ``chemotools.utils.discovery.all_estimators`` finds is fitted on
+synthetic spectra, saved and loaded in every registered format with
+``SklearnSerializer(custom_estimators=all_estimators)``, and compared with the original: params,
+instance attributes and every inference method.
+
+Deselected by default. Run with ``task test:chemotools``, after installing chemotools into the
+openmodels venv (for the local checkout: ``poetry run pip install -e ../chemotools``).
+
+Failures are triaged into ``KNOWN_GAPS`` with an owner, see ``test/third_party/_harness.py``.
+"""
+
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+from sklearn.base import BaseEstimator, is_classifier
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.decomposition import PCA
+
+from test.third_party._harness import (
+    FORMATS,
+    Gap,
+    PackageSpec,
+    check_roundtrip_parity,
+    discover_strict,
+    estimator_cases,
+    required_params,
+    unclassified_methods,
+)
+
+pytestmark = [pytest.mark.chemotools, pytest.mark.filterwarnings("ignore")]
+
+discovery = pytest.importorskip("chemotools.utils.discovery")
+
+# ==== data: smooth positive spectra on a wavenumber axis ====
+
+_rng = np.random.RandomState(0)
+N_SAMPLES, N_FEATURES = 40, 100
+X_AXIS = np.linspace(1000.0, 2000.0, N_FEATURES)
+
+
+def _spectra() -> tuple:
+    def peak(center: float, width: float) -> np.ndarray:
+        return np.exp(-0.5 * ((X_AXIS - center) / width) ** 2)
+
+    heights = _rng.uniform(0.5, 2.0, size=(N_SAMPLES, 3))
+    peaks = np.stack([peak(1250, 30), peak(1500, 50), peak(1750, 25)])
+    baseline = _rng.uniform(0.0, 0.3, (N_SAMPLES, 1)) + np.outer(
+        _rng.uniform(0.0, 1e-4, N_SAMPLES), X_AXIS - X_AXIS[0]
+    )
+    scatter = _rng.uniform(0.8, 1.2, (N_SAMPLES, 1))
+    X = scatter * (heights @ peaks) + baseline + 0.1
+    X += _rng.normal(scale=1e-3, size=X.shape)
+    y = heights[:, 0] - 0.5 * heights[:, 1]
+    return X, y
+
+
+X, Y = _spectra()
+Y_CLASS = (Y > np.median(Y)).astype(int)
+
+
+def _data(estimator: BaseEstimator) -> SimpleNamespace:
+    y = Y_CLASS if is_classifier(estimator) else Y
+    return SimpleNamespace(X=X, y=y, x_axis=X_AXIS, fit_args=(X, y))
+
+
+def _fitted_pls() -> PLSRegression:
+    return PLSRegression(n_components=2).fit(X, Y)
+
+
+def _fitted_pca() -> PCA:
+    return PCA(n_components=2).fit(X)
+
+
+# ==== spec ====
+
+_LATENT_DETECTORS = ("DModX", "HotellingT2", "QResiduals")
+_PLS_ONLY = ("Leverage", "StudentizedResiduals")
+_SELECTORS = ("SRSelector", "VIPSelector")
+
+CONSTRUCTOR_ARGS = {
+    **{
+        name: {
+            "pls": lambda: {"model": _fitted_pls()},
+            "pca": lambda: {"model": _fitted_pca()},
+        }
+        for name in _LATENT_DETECTORS
+    },
+    **{
+        name: {"pls": lambda: {"model": _fitted_pls()}}
+        for name in _PLS_ONLY + _SELECTORS
+    },
+    "XAxisInterpolator": {
+        "default": lambda: {"common_x_axis": np.linspace(1100.0, 1900.0, 50)}
+    },
+}
+
+EXTRA_CALLS = {
+    "predict_residuals": lambda e, d: e.predict_residuals(d.X, d.y),
+}
+
+EXTRA_NOT_INFERENCE = {
+    "fit_predict_residuals": "training",
+}
+
+CALL_OVERRIDES = {
+    ("StudentizedResiduals", "predict"): lambda e, d: e.predict(d.X, d.y),
+    ("XAxisInterpolator", "transform"): lambda e, d: e.transform(d.X, x_axis=d.x_axis),
+    ("XAxisInterpolator", "inverse_transform"): lambda e, d: e.inverse_transform(
+        e.transform(d.X, x_axis=d.x_axis)
+    ),
+}
+
+# (estimator case id, check) -> Gap. Check is "params", "attributes" or an inference method.
+KNOWN_GAPS: dict = {}
+
+CHEMOTOOLS = PackageSpec(
+    name="chemotools",
+    discover=discovery.all_estimators,
+    data=_data,
+    constructor_args=CONSTRUCTOR_ARGS,
+    extra_calls=EXTRA_CALLS,
+    extra_not_inference=EXTRA_NOT_INFERENCE,
+    call_overrides=CALL_OVERRIDES,
+    known_gaps=KNOWN_GAPS,
+    # inspector/plotting need matplotlib (chemotools[viz]) and hold displays, not estimators.
+    skipped_warning=r"Skipping '(?!chemotools\.(?:inspector|plotting)')[^']*' during discovery",
+)
+
+CASES = estimator_cases(CHEMOTOOLS)
+
+
+# ==== tests ====
+
+
+def test_discovery_is_complete():
+    """A chemotools submodule skipped for a missing optional dependency would silently drop its
+    estimators from every test below."""
+    estimators, skipped = discover_strict(CHEMOTOOLS)
+    assert not skipped, (
+        "chemotools discovery skipped submodules (install their dependencies):\n  "
+        + "\n  ".join(skipped)
+    )
+    assert estimators, "chemotools discovery found no estimators"
+
+
+def test_constructor_args_cover_required_params():
+    missing = {
+        name: required_params(cls)
+        for name, cls in discover_strict(CHEMOTOOLS)[0]
+        if required_params(cls) and name not in CONSTRUCTOR_ARGS
+    }
+    assert not missing, f"add these to CONSTRUCTOR_ARGS: {missing}"
+
+
+def test_every_public_method_is_classified():
+    unclassified = unclassified_methods(CHEMOTOOLS)
+    assert (
+        not unclassified
+    ), f"add these to EXTRA_CALLS or EXTRA_NOT_INFERENCE: {unclassified}"
+
+
+def test_known_gaps_are_real_cases():
+    ids = {case.id for case in CASES}
+    checks = {"params", "attributes"} | set(CHEMOTOOLS.calls)
+    bad = [key for key in KNOWN_GAPS if key[0] not in ids or key[1] not in checks]
+    assert not bad, f"KNOWN_GAPS entries that match no case/check: {bad}"
+    assert all(isinstance(gap, Gap) for gap in KNOWN_GAPS.values())
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+def test_roundtrip_parity(case, format_name):
+    check_roundtrip_parity(CHEMOTOOLS, case, format_name)
