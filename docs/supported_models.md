@@ -86,7 +86,6 @@ saved:
 
 | Estimator | Can't resume with |
 |---|---|
-| `MiniBatchKMeans`, `MiniBatchNMF`, `MiniBatchDictionaryLearning` | `partial_fit` |
 | `MLPClassifier`, `MLPRegressor` | `partial_fit` (`warm_start` works) |
 | `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` | `warm_start` |
 

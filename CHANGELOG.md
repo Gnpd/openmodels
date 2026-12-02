@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gradient boosting and GLM losses are rebuilt from the estimator's params on load, as `fit`
   builds them, and their scikit-learn 1.9 array API arguments are no longer saved, so files
   saved with scikit-learn 1.9 load on older versions
+- `MiniBatchKMeans`, `MiniBatchNMF` and `MiniBatchDictionaryLearning` couldn't continue training
+  after loading (`partial_fit` raised `AttributeError`): their running training state (cluster
+  counts, running sums, ...) wasn't saved. It is now, so `partial_fit` on a loaded model gives the
+  same model as on the original. A file whose `MiniBatchKMeans` cluster counts don't match its
+  centers is refused at load (it would make `partial_fit` write past the end of an array). Files
+  saved earlier still can't resume: fit them again
 - `GradientBoostingClassifier` and `GradientBoostingRegressor` couldn't continue training after
   loading (`warm_start=True` and `fit` again): their random generator wasn't saved. It is now, so
   they grow the same trees as the original, also with `subsample` and `n_iter_no_change`. With

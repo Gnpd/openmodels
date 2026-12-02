@@ -36,11 +36,6 @@ WARM_START_GROWN = ("max_iter", "n_estimators")
 
 _NOT_SAVED = "running training state isn't saved: "
 KNOWN_FAILURES: Dict[Tuple[str, str], str] = {
-    ("MiniBatchDictionaryLearning", "partial_fit"): _NOT_SAVED
-    + "_random_state, _A, _B, ...",
-    ("MiniBatchKMeans", "partial_fit"): _NOT_SAVED
-    + "_counts, _n_since_last_reassign, ...",
-    ("MiniBatchNMF", "partial_fit"): _NOT_SAVED + "_components_numerator, ...",
     ("MLPClassifier", "partial_fit"): _NOT_SAVED
     + "_optimizer, _no_improvement_count, ...",
     ("MLPRegressor", "partial_fit"): _NOT_SAVED

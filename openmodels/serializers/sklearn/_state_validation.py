@@ -3,8 +3,8 @@ Structural checks on non-tree fitted state loaded from a file (tree state is che
 `_tree_validation`).
 
 scikit-learn's compiled prediction code trusts the shapes of fitted arrays: libsvm sizes its reads
-from `_n_support`, Cython loops (KMeans, pairwise distances, gradient boosting's
-`predict_stages`) run with `boundscheck=False` over widths taken from one array while indexing
+from `_n_support`, Cython loops (KMeans, MiniBatchKMeans's `partial_fit`, pairwise distances,
+gradient boosting's `predict_stages`) run with `boundscheck=False` over widths taken from one array while indexing
 another. A crafted file with inconsistent shapes then makes `predict` crash the process or read
 (or, for gradient boosting, write) memory outside the arrays. These checks reject such files at
 load with `DeserializationError`.
@@ -117,7 +117,10 @@ def _validate_libsvm(model: BaseLibSVM) -> None:
 
 def _validate_kmeans(model: Any) -> None:
     """The Cython label assignment loops over `X`'s columns and indexes the centers with them
-    (and vice versa), so every center must be exactly `n_features_in_` wide."""
+    (and vice versa), so every center must be exactly `n_features_in_` wide. MiniBatchKMeans's
+    `partial_fit` also passes `_counts` to Cython as `weight_sums` and adds each sample's weight
+    at its label (a row of `cluster_centers_`), so it needs one entry per center; a shorter one
+    is written past its end. Its dtype is checked by Cython itself."""
     width = _n_features_in(model)
     name = _name(model)
     centers = np.asarray(model.cluster_centers_)
@@ -139,6 +142,13 @@ def _validate_kmeans(model: Any) -> None:
                     f"{name} tree node center has shape {center.shape}, expected ({width},)"
                 )
             stack.extend((getattr(node, "left", None), getattr(node, "right", None)))
+    counts = getattr(model, "_counts", None)
+    if isinstance(model, MiniBatchKMeans) and counts is not None:
+        counts = np.asarray(counts)
+        if counts.shape != (centers.shape[0],):
+            _fail(
+                f"{name}._counts has shape {counts.shape}, expected ({centers.shape[0]},)"
+            )
 
 
 def _validate_neighbors(model: NeighborsBase) -> None:

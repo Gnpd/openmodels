@@ -70,6 +70,12 @@ MODELS: Dict[str, tuple] = {
         X,
         "predict",
     ),
+    # partial_fit passes _counts to Cython as weight_sums, written at each sample's label.
+    "minibatch_kmeans_partial_fit": (
+        lambda: MiniBatchKMeans(3, n_init=1, random_state=0).fit(X),
+        X,
+        "partial_fit",
+    ),
     "bisecting_kmeans": (
         lambda: BisectingKMeans(3, random_state=0).fit(X),
         X,
@@ -295,6 +301,16 @@ CASES: Dict[str, tuple] = {
         "minibatch_kmeans",
         _set("cluster_centers_", lambda rows: _widen(rows, 100)),
         "cluster_centers_ has shape (3, 104)",
+    ),
+    "minibatch_kmeans_counts_short": (
+        "minibatch_kmeans_partial_fit",
+        _set("_counts", lambda v: v[:1]),
+        "_counts has shape (1,), expected (3,)",
+    ),
+    "minibatch_kmeans_counts_2d": (
+        "minibatch_kmeans_partial_fit",
+        _set("_counts", lambda v: [v]),
+        "_counts has shape (1, 3), expected (3,)",
     ),
     "bisecting_kmeans_tree_center_wide": (
         "bisecting_kmeans",
