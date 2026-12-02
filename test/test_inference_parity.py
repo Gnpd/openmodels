@@ -197,17 +197,21 @@ def _construct(name: str) -> Any:
     return estimator
 
 
-def _fit(estimator: Any, data: SimpleNamespace) -> None:
-    """Fit on as many of data.fit_args as fit takes positionally. Decided from the signature,
-    not by retrying after a TypeError: that retry also caught TypeErrors raised inside fit
-    (e.g. a param left at None) and reported them as "missing 1 required positional argument".
-    """
+def _positional_args(method: Callable, args: tuple) -> tuple:
+    """As many of `args` as `method` takes positionally (fit(X, y) vs fit(X), likewise
+    partial_fit). Decided from the signature, not by retrying after a TypeError: that retry
+    also caught TypeErrors raised inside the method (e.g. a param left at None) and reported
+    them as "missing 1 required positional argument"."""
     positional = [
         p
-        for p in inspect.signature(estimator.fit).parameters.values()
+        for p in inspect.signature(method).parameters.values()
         if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)
     ]
-    estimator.fit(*data.fit_args[: len(positional)])
+    return args[: len(positional)]
+
+
+def _fit(estimator: Any, data: SimpleNamespace) -> None:
+    estimator.fit(*_positional_args(estimator.fit, data.fit_args))
 
 
 @lru_cache(maxsize=None)

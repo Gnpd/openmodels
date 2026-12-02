@@ -84,10 +84,7 @@ def _fit(name: str, kind: str) -> Tuple[Any, SimpleNamespace]:
     if kind == "warm_start":
         estimator.set_params(warm_start=True)
     data = parity._data_for(name, estimator)
-    try:
-        estimator.fit(*data.fit_args)
-    except TypeError:  # fit(X) only
-        estimator.fit(data.fit_args[0])
+    parity._fit(estimator, data)
     return estimator, data
 
 
@@ -99,10 +96,9 @@ def _continue(estimator: Any, kind: str, data: SimpleNamespace) -> None:
             kwargs["classes"] = (
                 [np.unique(col) for col in y.T] if y.ndim == 2 else np.unique(y)
             )
-        try:
-            estimator.partial_fit(*data.fit_args, **kwargs)
-        except TypeError:  # partial_fit(X) only
-            estimator.partial_fit(data.fit_args[0])
+        estimator.partial_fit(
+            *parity._positional_args(estimator.partial_fit, data.fit_args), **kwargs
+        )
         return
     params = estimator.get_params(deep=False)
     estimator.set_params(
@@ -112,10 +108,7 @@ def _continue(estimator: Any, kind: str, data: SimpleNamespace) -> None:
             if isinstance(params.get(key), int) and not isinstance(params[key], bool)
         }
     )
-    try:
-        estimator.fit(*data.fit_args)
-    except TypeError:
-        estimator.fit(data.fit_args[0])
+    parity._fit(estimator, data)
 
 
 @pytest.mark.parametrize("format_name", parity.FORMATS)
