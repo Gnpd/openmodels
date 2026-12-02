@@ -153,7 +153,7 @@ If the type is a general NumPy, SciPy or scikit-learn type that OpenModels doesn
 [open an issue](https://github.com/Gnpd/openmodels/issues): support for it can be added to
 OpenModels, and every estimator gets it. OpenModels doesn't add handlers for a third-party
 package's own types or private state, though. If an estimator you maintain needs those, the fix
-belongs in the estimator: the changes are scikit-learn conventions, and they also help `clone`,
+belongs in the estimator: the changes are scikit-learn conventions, and they also help
 inspection and other serializers.
 
 ### chemotools
