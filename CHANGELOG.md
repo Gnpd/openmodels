@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter`, `_Scorer` and
-  `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
+- **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter`, `_Scorer`,
+  `Generator` and `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
   `openmodels_format_version` is now `4.1` (a number: the minor part marks new tags or keys,
   the major part layout changes). openmodels 0.2.3 and 0.2.4 load v4.1 files with a warning,
   but read the new values as plain JSON and sparse values as `csr_matrix`, and can't load a
@@ -84,6 +84,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Loading a model that uses a scikit-learn class the installed scikit-learn doesn't have (e.g.
   temperature calibration on scikit-learn < 1.8) now says so, instead of suggesting
   `custom_estimators`
+
+### Security
+
+- A crafted JSON, MessagePack or YAML file could set a `RandomState` (a `random_state=` param, or
+  state such as `random_state_`) to a position outside its buffer, which NumPy doesn't check:
+  drawing from it, e.g. refitting the loaded model with `clone(loaded).fit(...)`, read memory
+  outside the buffer or crashed the process. Every field of a saved `RandomState` is now checked
+  on load, and so is every field of the new `Generator` type
 
 ## [0.2.4] - 2026-12-01
 

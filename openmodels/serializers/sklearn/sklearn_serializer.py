@@ -257,8 +257,8 @@ TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 # v4.1 (openmodels 0.3.0): same layout as v4, plus new type tags and keys. Tags "partial"
 # ({"partial": {func, args, keywords}, "types", "dtypes"}), "cv_splitter" ({"cv_splitter":
 # {class, params}, "types", "dtypes"}), "_Scorer" ({"scorer": {score_func, sign, kwargs,
-# response_method}, "types", "dtypes"}), "set"/"frozenset" (a sorted list, or {"set": [types]}
-# when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
+# response_method}, "types", "dtypes"}), "Generator" ({"bit_generator", "state"}),
+# "set"/"frozenset" (a sorted list, or {"set": [types]} when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
 # BSR, "blocksize", and holds any 2-D SciPy sparse matrix or array. v4 readers warn, load the
 # new tags' values as their saved JSON, and sparse values as csr_matrix.
 OPENMODELS_FORMAT_VERSION = 4.1

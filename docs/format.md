@@ -104,7 +104,8 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `_ArrayFunctionDispatcher` | `{"numpy_function", "module"}` | the NumPy function |
 | `rv_continuous_frozen`, `rv_discrete_frozen` | `{"dist_name", "args", "kwargs"}` | frozen `scipy.stats` distribution |
 | `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` as CSR, plus `"format"` (`"csr"`, `"csc"`, `"coo"`, `"lil"`, `"bsr"`, `"dia"`, `"dok"`), `"container"` (`"matrix"` or `"array"`) and, for BSR, `"blocksize"` | any 2-D SciPy sparse matrix or array, as the same class; `csr_matrix` when `"format"`/`"container"` are absent (files before 4.1) |
-| `RandomState` | `get_state()` as a list | `np.random.RandomState` |
+| `RandomState` | `get_state()` as a list: `["MT19937", key, pos, has_gauss, cached_gaussian]` | `np.random.RandomState`; every field is checked (624 32-bit keys, `pos` 0-624) |
+| `Generator` | `{"bit_generator", "state"}`: NumPy's state dict without its `bit_generator` key; integers too wide for 64 bits (PCG64's `state` and `inc`) as decimal text | `np.random.Generator`; `bit_generator` must be `MT19937`, `PCG64`, `PCG64DXSM`, `Philox` or `SFC64`, and every field is checked |
 | `make_column_selector` | `{"pattern", "dtype_include", "dtype_exclude"}` | `make_column_selector` |
 | a kernel name, e.g. `"RBF"` | `{"kernel_type", "params"}` | Gaussian-process kernel |
 | a loss name, e.g. `"HalfSquaredError"` | `{"params"}` | the loss |
@@ -172,7 +173,7 @@ appear. A reader warns on any version newer than its own.
 | Version | Written by openmodels | Differences |
 |---|---|---|
 | 4.1 | 0.3.0 | Current. |
-| 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. |
+| 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer`, `Generator` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. |
 | 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
 | 1 | 0.1.0 and its alphas | As 2, plus: no `metadata`, its fields are top-level keys of every node. No `openmodels_format_version` (alphas) means version 1. |

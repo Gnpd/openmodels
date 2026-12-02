@@ -60,7 +60,7 @@ default, it's human-readable, and it doesn't carry this risk.
 ### Fitted state
 
 scikit-learn's compiled code uses fitted state (tree nodes, support vectors, cluster centers,
-sparse matrices) without bounds checks. Loading checks that this state is consistent and
+sparse matrices) and NumPy uses random generator states without bounds checks. Loading checks that this state is consistent and
 raises `DeserializationError` if it isn't. If you find a file that loads and then crashes or
 hangs a model, please report it as a vulnerability.
 
