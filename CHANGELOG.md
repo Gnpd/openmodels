@@ -11,9 +11,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - `SklearnSerializer(include_training_state=True)` also saves training state that's too large to
   save by default and only needed to continue training a loaded model (`partial_fit`,
-  `warm_start`) exactly as the original would: an `MLPClassifier`/`MLPRegressor`'s best-weights
-  copies, kept with `early_stopping=True`. Off by default, so files only for prediction stay the
-  same size. Other estimators' training state is small and always saved
+  `warm_start`) exactly as the original would: an `MLPClassifier`/`MLPRegressor`'s optimizer
+  (Adam's moment arrays or SGD's velocities, one or two more copies of the weights). With it,
+  `partial_fit` on a loaded MLP continues exactly like the original; without it, it starts a fresh
+  optimizer. Off by default, so files only for prediction stay the same size. Other estimators'
+  training state is small and always saved
 - Options sweep (`task test:sweep`, or `pytest -m sweep`): every estimator's string options and
   flipped booleans, one at a time, through save and load on every format, with the same output
   comparison as the inference parity test. Slow, so it's deselected by default and runs in the
@@ -22,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter`, `_Scorer`,
-  `Generator` and `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
+  `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` type tags and the sparse `format`/`container`/`blocksize` keys.
   `openmodels_format_version` is now `4.1` (a number: the minor part marks new tags or keys,
   the major part layout changes). openmodels 0.2.3 and 0.2.4 load v4.1 files with a warning,
   but read the new values as plain JSON and sparse values as `csr_matrix`, and can't load a
@@ -58,6 +60,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Gradient boosting and GLM losses are rebuilt from the estimator's params on load, as `fit`
   builds them, and their scikit-learn 1.9 array API arguments are no longer saved, so files
   saved with scikit-learn 1.9 load on older versions
+- `MLPClassifier` and `MLPRegressor` with `warm_start=True` and `early_stopping=True` couldn't
+  continue training after loading (`AttributeError`). Their stopping counter is now saved, and their
+  best weights are linked to the current weights on load, as they are after an early-stopping fit
 - `HistGradientBoostingClassifier` and `HistGradientBoostingRegressor` couldn't continue training
   after loading (`warm_start=True` and `fit` again): the seed of their train/validation split and
   the random generator `max_features` draws from weren't saved. They are now, and the early

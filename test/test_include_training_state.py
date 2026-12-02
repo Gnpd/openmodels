@@ -1,8 +1,12 @@
 """
 `SklearnSerializer(include_training_state=True)`: training state too large to save by default,
-only needed to resume training (backlog 0.4). Today that's the MLP's weights-sized state: its
-best-weights copies (with early stopping) and, from step 6, its optimizer. Every other
+only needed to resume training (backlog 0.4). Today that's the MLP's optimizer (Adam's two
+moment arrays, SGD's velocities: one or two more copies of the weights). Every other
 estimator's training state is small and always saved, whatever the option.
+
+An MLP's best-weights copies are never saved: after an early-stopping fit scikit-learn makes
+`_best_coefs` the very list `coefs_` is, and training updates both in place, so they're linked
+again on load instead.
 """
 
 import numpy as np
@@ -35,47 +39,55 @@ def test_default_is_off():
     assert SklearnSerializer()._include_training_state is False
 
 
+@pytest.mark.parametrize("solver", ["adam", "sgd"])
 @pytest.mark.parametrize("cls", [MLPClassifier, MLPRegressor])
-def test_best_weights_not_saved_by_default(cls):
-    attributes = SklearnSerializer().serialize(_mlp(cls, early_stopping=True))[
+def test_optimizer_saved_only_with_the_option(cls, solver):
+    model = _mlp(cls, solver=solver)
+    default = SklearnSerializer().serialize(model)["attributes"]
+    with_option = SklearnSerializer(include_training_state=True).serialize(model)[
         "attributes"
     ]
+    assert "_optimizer" not in default
+    assert "_optimizer" in with_option
+
+
+def test_lbfgs_has_no_optimizer_to_save():
+    model = _mlp(solver="lbfgs")
+    attributes = SklearnSerializer(include_training_state=True).serialize(model)[
+        "attributes"
+    ]
+    assert "_optimizer" not in attributes
+
+
+@pytest.mark.parametrize("option", [False, True])
+@pytest.mark.parametrize("early_stopping", [False, True])
+def test_best_weights_never_saved(early_stopping, option):
+    attributes = SklearnSerializer(include_training_state=option).serialize(
+        _mlp(early_stopping=early_stopping)
+    )["attributes"]
     assert not set(BEST) & set(attributes)
 
 
 @pytest.mark.parametrize("format_name", FORMATS)
 @pytest.mark.parametrize("cls", [MLPClassifier, MLPRegressor])
-def test_best_weights_saved_with_the_option(cls, format_name):
+def test_best_weights_linked_to_the_weights_on_load(cls, format_name):
     model = _mlp(cls, early_stopping=True)
-    serializer = SklearnSerializer(include_training_state=True)
-    assert set(BEST) <= set(serializer.serialize(model)["attributes"])
-    manager = SerializationManager(serializer)
+    assert model._best_coefs is model.coefs_  # what scikit-learn leaves after fit
+    manager = SerializationManager(SklearnSerializer())
     loaded = manager.deserialize(manager.serialize(model, format_name), format_name)
-    for attr in BEST:
-        for saved, original in zip(getattr(loaded, attr), getattr(model, attr)):
-            assert saved.dtype == original.dtype
-            np.testing.assert_array_equal(saved, original)
-
-
-def test_best_weights_not_saved_without_early_stopping():
-    """scikit-learn only reads them when early_stopping=True (it restores them at the end)."""
-    attributes = SklearnSerializer(include_training_state=True).serialize(
-        _mlp(early_stopping=False)
-    )["attributes"]
-    assert not set(BEST) & set(attributes)
+    assert loaded._best_coefs is loaded.coefs_
+    assert loaded._best_intercepts is loaded.intercepts_
 
 
 def test_option_applies_to_nested_estimators():
     pipe = make_pipeline(
-        StandardScaler(),
-        MLPClassifier((5,), early_stopping=True, random_state=0, max_iter=30),
+        StandardScaler(), MLPClassifier((5,), random_state=0, max_iter=30)
     )
     pipe.fit(X, y)
     for option in (False, True):
         data = SklearnSerializer(include_training_state=option).serialize(pipe)
         mlp_attributes = set(data["params"]["steps"][1][1]["attributes"])
-        assert (set(BEST) <= mlp_attributes) is option
-        assert bool(set(BEST) & mlp_attributes) is option
+        assert ("_optimizer" in mlp_attributes) is option
 
 
 ALWAYS_SAVED = [

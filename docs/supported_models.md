@@ -80,16 +80,24 @@ A loaded model is meant for inference: `predict`, `transform`, `score` and the o
 that use the fitted model give the same results as the original.
 
 Continuing to train a loaded model - `partial_fit`, or `warm_start=True` and `fit` again -
-works for most estimators that support it, and gives the same model as continuing on the
-original. These estimators can't resume yet, because state they only use while training isn't
-saved:
+works for every estimator that supports it, and gives the same model as continuing on the
+original.
 
-| Estimator | Can't resume with |
-|---|---|
-| `MLPClassifier`, `MLPRegressor` | `partial_fit` (`warm_start` works) |
+One exception by default: `MLPClassifier` and `MLPRegressor` with `partial_fit`. Their optimizer
+state (Adam's two moment arrays, or SGD's velocities) is one or two more copies of the weights,
+so it's only saved when you ask for it:
 
-For these, fit a new model on all the data instead. Support for resuming training on every
-estimator is planned for openmodels 0.3.
+```python
+serializer = SklearnSerializer(include_training_state=True)
+SerializationManager(serializer).save(mlp, "mlp.json")
+```
+
+Without it, `partial_fit` on a loaded MLP still works, but starts a fresh optimizer, so it
+continues differently from the original, with no warning. `warm_start` isn't affected: it starts
+a fresh optimizer on every fit anyway.
+
+Files saved before openmodels 0.3.0 don't hold this training state: to continue training,
+fit the model again.
 
 ## Parameter values
 

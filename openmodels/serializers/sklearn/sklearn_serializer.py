@@ -90,6 +90,7 @@ from sklearn.neighbors._base import NeighborsBase
 # TESTED_VERSIONS; see _rebuild_derived_attributes.
 from sklearn.model_selection._search import BaseSearchCV
 from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptron
+from sklearn.neural_network._stochastic_optimizers import AdamOptimizer, SGDOptimizer
 from sklearn.model_selection import TunedThresholdClassifierCV
 from sklearn import model_selection as _model_selection
 from sklearn.model_selection._split import (
@@ -173,12 +174,74 @@ _SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
 def _large_training_state(estimator: Any) -> List[str]:
     """
     Training state saved only with `include_training_state=True`: weights-sized, and only
-    needed to resume training. An MLP's best-weights copies, which scikit-learn only reads
-    (to restore them at the end of training) with early_stopping=True.
+    needed to resume training. An MLP's optimizer (sgd and adam solvers; lbfgs has none):
+    Adam's two moment arrays, or SGD's velocities, per weight and bias.
     """
-    if isinstance(estimator, BaseMultilayerPerceptron) and estimator.early_stopping:
-        return ["_best_coefs", "_best_intercepts"]
+    if isinstance(estimator, BaseMultilayerPerceptron) and hasattr(
+        estimator, "_optimizer"
+    ):
+        return ["_optimizer"]
     return []
+
+
+# An MLP optimizer's fields, by class: what `vars()` holds on scikit-learn 1.6.1-1.9.1. "number"
+# is a finite real number, "count" an integer >= 0, "arrays" a list of float arrays (one per
+# weight and bias, checked against the model in `_check_mlp_optimizer`). `init` are the
+# constructor's arguments; the rest are set after construction.
+_OPTIMIZER_FIELDS: Dict[type, Dict[str, str]] = {
+    SGDOptimizer: {
+        "learning_rate_init": "number",
+        "learning_rate": "number",
+        "lr_schedule": "schedule",
+        "momentum": "number",
+        "nesterov": "bool",
+        "power_t": "number",
+        "velocities": "arrays",
+    },
+    AdamOptimizer: {
+        "learning_rate_init": "number",
+        "learning_rate": "number",
+        "beta_1": "number",
+        "beta_2": "number",
+        "epsilon": "number",
+        "t": "count",
+        "ms": "arrays",
+        "vs": "arrays",
+    },
+}
+_OPTIMIZER_INIT = {
+    SGDOptimizer: [
+        "learning_rate_init",
+        "lr_schedule",
+        "momentum",
+        "nesterov",
+        "power_t",
+    ],
+    AdamOptimizer: ["learning_rate_init", "beta_1", "beta_2", "epsilon"],
+}
+_LR_SCHEDULES = {"constant", "invscaling", "adaptive"}
+
+
+def _valid_optimizer_field(value: Any, kind: str) -> bool:
+    if kind == "number":
+        return (
+            isinstance(value, (int, float, np.integer, np.floating))
+            and not isinstance(value, (bool, np.bool_))
+            and bool(np.isfinite(value))
+        )
+    if kind == "count":
+        return (
+            isinstance(value, (int, np.integer))
+            and not isinstance(value, (bool, np.bool_))
+            and bool(value >= 0)
+        )
+    if kind == "bool":
+        return isinstance(value, bool)
+    if kind == "schedule":
+        return isinstance(value, str) and value in _LR_SCHEDULES
+    return isinstance(value, list) and all(
+        isinstance(a, np.ndarray) and np.issubdtype(a.dtype, np.floating) for a in value
+    )
 
 
 def _same_random_state(a: np.random.RandomState, b: np.random.RandomState) -> bool:
@@ -276,6 +339,7 @@ TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 # ({"partial": {func, args, keywords}, "types", "dtypes"}), "cv_splitter" ({"cv_splitter":
 # {class, params}, "types", "dtypes"}), "_Scorer" ({"scorer": {score_func, sign, kwargs,
 # response_method}, "types", "dtypes"}), "Generator" ({"bit_generator", "state"}),
+# "SGDOptimizer"/"AdamOptimizer" ({"optimizer": {fields}, "types", "dtypes"}),
 # "set"/"frozenset" (a sorted list, or {"set": [types]} when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
 # BSR, "blocksize", and holds any 2-D SciPy sparse matrix or array. v4 readers warn, load the
 # new tags' values as their saved JSON, and sparse values as csr_matrix.
@@ -400,7 +464,10 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
         "_feature_subsample_rng",
     ],
     "GradientBoostingClassifier": ["_loss", "_rng"],
-    "MLPClassifier": ["_label_binarizer"],
+    # _no_improvement_count is training state (stopping and the adaptive learning rate), small,
+    # so always saved; the large part is in _large_training_state.
+    "MLPClassifier": ["_label_binarizer", "_no_improvement_count"],
+    "MLPRegressor": ["_no_improvement_count"],
     "NuSVC": [
         "_sparse",
         "_n_support",
@@ -1145,6 +1212,7 @@ class SklearnSerializer(
             (functools.partial, self._serialize_partial),
             (_SPLITTER_BASES, self._serialize_cv_splitter),
             (DistanceMetric, self._refuse_distance_metric),
+            ((SGDOptimizer, AdamOptimizer), self._serialize_mlp_optimizer),
         ] + super()._get_serializer_handlers()
 
     def _get_deserializer_handlers(self):
@@ -1169,6 +1237,14 @@ class SklearnSerializer(
                 ("make_column_selector", self._deserialize_column_selector),
                 ("partial", self._deserialize_partial),
                 ("cv_splitter", self._deserialize_cv_splitter),
+                (
+                    "SGDOptimizer",
+                    lambda v: self._deserialize_mlp_optimizer(v, SGDOptimizer),
+                ),
+                (
+                    "AdamOptimizer",
+                    lambda v: self._deserialize_mlp_optimizer(v, AdamOptimizer),
+                ),
                 ("MaskedArray", self._deserialize_masked_array),
             ]
             + loss_handlers
@@ -1700,6 +1776,11 @@ class SklearnSerializer(
           when `random_state` is None (never stored), and the `random_state` object itself when
           that's a RandomState (see `_restore_gradient_boosting_rng`).
         - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
+        - An MLP's `_best_coefs`/`_best_intercepts` (never saved): the very lists `coefs_` and
+          `intercepts_` are. That's what scikit-learn leaves after an early-stopping fit, and
+          training updates both in place, so a warm_start fit that doesn't improve restores
+          the current weights. (After a fit without early stopping they're scikit-learn's
+          initial weights, which it never reads unless early stopping is turned on later.)
         - `HistGradientBoosting*._scorer`, which `warm_start` scores early stopping with when
           `scoring` isn't "loss": built from `scoring` by `check_scoring`, as the first `fit` does.
         - `LabelPropagation`/`LabelSpreading` with `kernel="knn"`: `nn_fit`, set to None, which
@@ -1729,6 +1810,10 @@ class SklearnSerializer(
                 and not (isinstance(model.scoring, str) and model.scoring == "loss")
                 else None
             )
+        if isinstance(model, BaseMultilayerPerceptron) and hasattr(model, "coefs_"):
+            if model.early_stopping or not hasattr(model, "_best_coefs"):
+                model._best_coefs = model.coefs_
+                model._best_intercepts = model.intercepts_
         if isinstance(model, BaseGradientBoosting) and hasattr(model, "estimators_"):
             model._loss = model._get_loss(sample_weight=None)
             self._restore_gradient_boosting_rng(model)
@@ -1963,9 +2048,15 @@ class SklearnSerializer(
         """Inverse of `_to_typed_payload`: the restored parts dict."""
         if not isinstance(value, dict) or not isinstance(value.get(key), dict):
             raise DeserializationError(f"Invalid {key} in the model file")
-        parts = self.convert_from_serializable(
-            value[key], value.get("types", "dict"), value.get("dtypes")
-        )
+        try:
+            parts = self.convert_from_serializable(
+                value[key], value.get("types", "dict"), value.get("dtypes")
+            )
+        except DeserializationError:
+            raise
+        except (TypeError, ValueError, OverflowError) as e:
+            # A value that doesn't fit its own type entry (e.g. null typed as float).
+            raise DeserializationError(f"Invalid {key} in the model file: {e}") from e
         if not isinstance(parts, dict):
             raise DeserializationError(f"Invalid {key} in the model file")
         return parts
@@ -2041,6 +2132,76 @@ class SklearnSerializer(
         raise SerializationError(
             f"Can't serialize a DistanceMetric object ({type(value).__name__}): {hint} instead"
         )
+
+    def _serialize_mlp_optimizer(self, value: Any) -> Dict[str, Any]:
+        """
+        An MLP's optimizer (`SGDOptimizer`/`AdamOptimizer`), saved only with
+        `include_training_state=True`: its fields as a typed dict, so the moment and velocity
+        arrays keep their dtype. Refused if it holds fields this version doesn't know (a
+        scikit-learn version that changed the class), rather than saving it incompletely.
+        """
+        cls = type(value)
+        fields = _OPTIMIZER_FIELDS.get(cls)
+        if fields is None or set(vars(value)) != set(fields):
+            raise SerializationError(
+                f"Can't serialize the MLP optimizer {cls.__qualname__} with fields "
+                f"{sorted(vars(value))}"
+            )
+        return self._to_typed_payload(
+            "optimizer", {key: getattr(value, key) for key in fields}
+        )
+
+    def _deserialize_mlp_optimizer(self, value: Any, cls: type) -> Any:
+        """
+        Inverse of `_serialize_mlp_optimizer`: exactly the class's fields, each checked
+        (`_OPTIMIZER_FIELDS`), then built through the constructor (with no params) and its
+        running state set. Whether the arrays fit the model is checked once the model is
+        complete (`_check_mlp_optimizer`).
+        """
+        name = cls.__name__
+        parts = self._from_typed_payload("optimizer", value)
+        fields = _OPTIMIZER_FIELDS[cls]
+        if set(parts) != set(fields):
+            raise DeserializationError(
+                f"Invalid {name} in the model file: expected the fields {sorted(fields)}"
+            )
+        for key, kind in fields.items():
+            if not _valid_optimizer_field(parts[key], kind):
+                raise DeserializationError(
+                    f"Invalid {name} in the model file: bad {key} {parts[key]!r}"[:200]
+                )
+        optimizer = cls([], **{key: parts[key] for key in _OPTIMIZER_INIT[cls]})
+        for key in fields:
+            if key not in _OPTIMIZER_INIT[cls]:
+                setattr(optimizer, key, parts[key])
+        return optimizer
+
+    @staticmethod
+    def _check_mlp_optimizer(model: BaseEstimator) -> None:
+        """
+        An MLP optimizer updates `coefs_ + intercepts_` pairwise with its arrays (`zip`), so
+        a missing, extra or differently shaped array would make NumPy skip or broadcast an
+        update and train a wrong model without an error. One array per parameter, in order,
+        each its parameter's shape.
+        """
+        optimizer = getattr(model, "_optimizer", None)
+        if not isinstance(model, BaseMultilayerPerceptron) or optimizer is None:
+            return
+        params = list(getattr(model, "coefs_", [])) + list(
+            getattr(model, "intercepts_", [])
+        )
+        expected = [np.shape(p) for p in params]
+        names = (
+            ("ms", "vs") if isinstance(optimizer, AdamOptimizer) else ("velocities",)
+        )
+        for name in names:
+            shapes = [np.shape(a) for a in getattr(optimizer, name)]
+            if shapes != expected:
+                raise DeserializationError(
+                    f"{type(model).__name__}._optimizer.{name} has shapes {shapes}, "
+                    f"expected the weights' and biases' {expected}; the file is corrupt or "
+                    "was crafted."
+                )
 
     def _serialize_cv_splitter(self, value: Any) -> Dict[str, Any]:
         """
@@ -2552,6 +2713,7 @@ class SklearnSerializer(
         self._rebuild_derived_attributes(model)
         # After the rebuild: the gradient boosting check runs the init step, which needs _loss.
         validate_fitted_state(model)
+        self._check_mlp_optimizer(model)
         self._warn_unrecoverable_state(model, data["attributes"])
 
         return model

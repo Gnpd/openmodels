@@ -35,12 +35,16 @@ pytestmark = pytest.mark.filterwarnings("ignore")
 # Params grown between the two fits of a warm start, so the second fit does more work.
 WARM_START_GROWN = ("max_iter", "n_estimators")
 
-_NOT_SAVED = "running training state isn't saved: "
+# With the default serializer, an MLP's optimizer isn't saved (it's one or two more copies of the
+# weights; see SklearnSerializer's include_training_state), so partial_fit on a loaded MLP starts
+# a fresh optimizer and continues differently. test_resume_mlp_with_training_state covers it
+# with the option on.
+_OPTIMIZER_NOT_SAVED = (
+    "the MLP optimizer is only saved with include_training_state=True"
+)
 KNOWN_FAILURES: Dict[Tuple[str, str], str] = {
-    ("MLPClassifier", "partial_fit"): _NOT_SAVED
-    + "_optimizer, _no_improvement_count, ...",
-    ("MLPRegressor", "partial_fit"): _NOT_SAVED
-    + "_optimizer, _no_improvement_count, ...",
+    ("MLPClassifier", "partial_fit"): _OPTIMIZER_NOT_SAVED,
+    ("MLPRegressor", "partial_fit"): _OPTIMIZER_NOT_SAVED,
 }
 
 
@@ -275,6 +279,78 @@ def test_resume_hist_gradient_boosting_options(name, config, format_name):
     _continue(loaded, "warm_start", data)
     assert loaded.n_iter_ == original.n_iter_
     _same_after_resuming(original, loaded, data, f"{name} [{config}, {format_name}]")
+
+
+MLP_CONFIGS = {
+    "adam": dict(solver="adam"),
+    "sgd_nesterov": dict(solver="sgd", momentum=0.9, nesterovs_momentum=True),
+    "sgd_plain_momentum": dict(solver="sgd", momentum=0.5, nesterovs_momentum=False),
+    "sgd_invscaling": dict(solver="sgd", learning_rate="invscaling"),
+    "sgd_adaptive": dict(solver="sgd", learning_rate="adaptive", n_iter_no_change=1),
+}
+
+
+def _mlp_data(name):
+    data = parity._data_for(name, _construct(name))
+    return data
+
+
+@pytest.mark.parametrize("format_name", parity.FORMATS)
+@pytest.mark.parametrize("config", MLP_CONFIGS)
+@pytest.mark.parametrize("name", ["MLPClassifier", "MLPRegressor"])
+def test_resume_mlp_with_training_state(name, config, format_name):
+    """With include_training_state=True, partial_fit on a loaded MLP continues exactly like the
+    original, across several save -> load -> partial_fit cycles."""
+
+    def fit():
+        estimator = _construct(name)
+        estimator.set_params(max_iter=5, **MLP_CONFIGS[config])
+        data = _mlp_data(name)
+        parity._fit(estimator, data)
+        return estimator, data
+
+    original, data = fit()
+    loaded, _ = fit()
+    manager = SerializationManager(SklearnSerializer(include_training_state=True))
+    for _ in range(3):
+        loaded = manager.deserialize(
+            manager.serialize(loaded, format_name), format_name
+        )
+        _continue(original, "partial_fit", data)
+        _continue(loaded, "partial_fit", data)
+    _same_after_resuming(original, loaded, data, f"{name} [{config}, {format_name}]")
+
+
+@pytest.mark.parametrize("format_name", parity.FORMATS)
+@pytest.mark.parametrize("name", ["MLPClassifier", "MLPRegressor"])
+def test_resume_mlp_warm_start_with_early_stopping(name, format_name):
+    """warm_start with early_stopping restores the best weights at the end of each fit. After
+    an early-stopping fit they're the very arrays of coefs_ (training updates both), and needs
+    _no_improvement_count: both work with the default serializer."""
+
+    def fit(seed):
+        estimator = _construct(name)
+        estimator.set_params(
+            warm_start=True,
+            early_stopping=True,
+            n_iter_no_change=3,
+            max_iter=20,
+            random_state=seed,
+        )
+        data = _mlp_data(name)
+        parity._fit(estimator, data)
+        return estimator, data
+
+    for seed in range(4):
+        original, data = fit(seed)
+        to_save, _ = fit(seed)
+        manager = SerializationManager(SklearnSerializer())
+        loaded = manager.deserialize(
+            manager.serialize(to_save, format_name), format_name
+        )
+        _continue(original, "warm_start", data)
+        _continue(loaded, "warm_start", data)
+        _same_after_resuming(original, loaded, data, f"{name} [seed {seed}]")
 
 
 def test_known_failures_are_real_cases():
