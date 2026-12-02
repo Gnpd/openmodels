@@ -9,6 +9,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `SklearnSerializer(include_training_state=True)` also saves training state that's too large to
+  save by default and only needed to continue training a loaded model (`partial_fit`,
+  `warm_start`) exactly as the original would: an `MLPClassifier`/`MLPRegressor`'s best-weights
+  copies, kept with `early_stopping=True`. Off by default, so files only for prediction stay the
+  same size. Other estimators' training state is small and always saved
 - Options sweep (`task test:sweep`, or `pytest -m sweep`): every estimator's string options and
   flipped booleans, one at a time, through save and load on every format, with the same output
   comparison as the inference parity test. Slow, so it's deselected by default and runs in the

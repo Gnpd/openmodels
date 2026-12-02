@@ -89,6 +89,7 @@ from sklearn.neighbors._base import NeighborsBase
 # Private, but `_get_scorers` (how fit builds scorer_ from `scoring`) is identical across
 # TESTED_VERSIONS; see _rebuild_derived_attributes.
 from sklearn.model_selection._search import BaseSearchCV
+from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptron
 from sklearn.model_selection import TunedThresholdClassifierCV
 from sklearn import model_selection as _model_selection
 from sklearn.model_selection._split import (
@@ -167,6 +168,17 @@ _SCORER_IGNORED_STATE = {"_deprecation_msg"}
 # Cross-validation splitters (KFold, ShuffleSplit, RepeatedKFold, ...) all derive from one of
 # these; they aren't estimators, so they get their own tag, "cv_splitter".
 _SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
+
+
+def _large_training_state(estimator: Any) -> List[str]:
+    """
+    Training state saved only with `include_training_state=True`: weights-sized, and only
+    needed to resume training. An MLP's best-weights copies, which scikit-learn only reads
+    (to restore them at the end of training) with early_stopping=True.
+    """
+    if isinstance(estimator, BaseMultilayerPerceptron) and estimator.early_stopping:
+        return ["_best_coefs", "_best_intercepts"]
+    return []
 
 
 def _same_random_state(a: np.random.RandomState, b: np.random.RandomState) -> bool:
@@ -571,6 +583,14 @@ class SklearnSerializer(
         Trusting ``"builtins"`` (e.g. for ``func=abs``) makes every builtin loadable,
         including ``eval``, ``exec`` and ``open``.
 
+    include_training_state : bool, default=False
+        Also save training state too large to save by default, which a loaded model only
+        needs to continue training with ``partial_fit`` or ``warm_start`` exactly as the
+        original would. Today that's ``MLPClassifier``/``MLPRegressor``'s best-weights copies
+        (kept with ``early_stopping=True``), one more copy of the weights. Without it, such a
+        model still loads and predicts the same. Other estimators' training state is small
+        and always saved. Applies to nested estimators too (e.g. an MLP in a ``Pipeline``).
+
     References
     ----------
     .. [1] scikit-learn developer guide:
@@ -608,7 +628,14 @@ class SklearnSerializer(
             ]
         ] = None,
         trusted_function_modules: Iterable[str] = (),
+        include_training_state: bool = False,
     ):
+        if not isinstance(include_training_state, bool):
+            raise TypeError(
+                "include_training_state must be True or False, got "
+                f"{include_training_state!r}"
+            )
+        self._include_training_state = include_training_state
         custom_pairs = (
             list(iter_custom_estimators(custom_estimators)) if custom_estimators else []
         )
@@ -1023,6 +1050,8 @@ class SklearnSerializer(
         attribute_keys += [
             key for key in GENERIC_PRIVATE_ATTRIBUTES if key in vars(estimator)
         ]
+        if self._include_training_state:
+            attribute_keys += _large_training_state(estimator)
 
         # Prevents attribute exceptions introduced in newer scikit-learn versions from breaking older versions of the serializer
         attributes = {
