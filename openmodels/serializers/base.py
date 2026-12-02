@@ -620,21 +620,77 @@ class NumpySerializerMixin(SerializerMixin):
     def _serialize_ndarray(self, value: np.ndarray):
         return self.convert_to_serializable(value.tolist())
 
+    @staticmethod
+    def _empty_ndarray_form(value: np.ndarray) -> Optional[Dict[str, Any]]:
+        """
+        `{"shape", "dtype"}` for an empty array its nested lists can't rebuild: they lose
+        every dimension after the first 0, so (0, 5) is [], which loads as (0,). None for
+        any other array, including the empty ones the lists do rebuild, (0,) or (2, 0).
+
+        Only written where the reader decodes the value by its `ndarray` tag (see
+        `SklearnSerializer._keep_empty_array_shapes`); handlers that rebuild their own
+        arrays (Tree, TreePredictor, ...) keep getting lists.
+        """
+        if value.size == 0 and np.shape(value.tolist()) != value.shape:
+            return {"shape": list(value.shape), "dtype": str(value.dtype)}
+        return None
+
+    @staticmethod
+    def _parse_dtype(text: str) -> np.dtype:
+        """
+        A dtype from its `str(dtype)`. A structured dtype (e.g. HDBSCAN's
+        `_single_linkage_tree_`) is written as a list of `(name, type)` tuples, which is a
+        plain literal: it's parsed with `ast.literal_eval`, never `eval`.
+        """
+        structured = text.startswith("[")
+        try:
+            return np.dtype(ast.literal_eval(text) if structured else text)
+        except (ValueError, TypeError, SyntaxError) as e:
+            kind = "structured dtype" if structured else "dtype"
+            raise DeserializationError(f"Invalid {kind} {text!r}: {e}") from e
+
+    def _deserialize_empty_ndarray(self, value: dict) -> np.ndarray:
+        """Inverse of the `{"shape", "dtype"}` form `_serialize_ndarray` writes for an empty
+        array whose nested lists can't keep its shape."""
+        if set(value) != {"shape", "dtype"}:
+            raise DeserializationError(
+                f"Invalid empty array in the model file: expected the keys "
+                f"['dtype', 'shape'], got {sorted(map(str, value))}"
+            )
+        shape, dtype = value["shape"], value["dtype"]
+        if (
+            not isinstance(shape, (list, tuple))
+            or not all(_is_int(n) and n >= 0 for n in shape)
+            or 0 not in shape
+        ):
+            raise DeserializationError(
+                f"Invalid empty array in the model file: shape {shape!r} must be a list of "
+                "non-negative integers with at least one 0"
+            )
+        if not isinstance(dtype, str):
+            raise DeserializationError(
+                f"Invalid empty array in the model file: dtype {dtype!r} isn't text"
+            )
+        parsed = self._parse_dtype(dtype)
+        try:
+            return np.empty(tuple(int(n) for n in shape), dtype=parsed)
+        except (ValueError, TypeError, OverflowError) as e:
+            # More dimensions than NumPy supports, or a dimension wider than intp.
+            raise DeserializationError(
+                f"Invalid empty array in the model file: shape {shape!r}: {e}"
+            ) from e
+
     def _deserialize_ndarray(self, value, value_dtype=None):
         """
-        Rebuild an array from its nested lists and the `str(dtype)` written next to it. A
-        structured dtype (e.g. HDBSCAN's `_single_linkage_tree_`) is written as a list of
-        `(name, type)` tuples, which is a plain literal: it's parsed with `ast.literal_eval`
-        (never `eval`), and each row goes back to a tuple, as NumPy requires for records.
-        Only 1-D structured arrays are supported, which is what scikit-learn stores.
+        Rebuild an array from its nested lists and the `str(dtype)` written next to it, or an
+        empty array from its `{"shape", "dtype"}`. A structured array's rows go back to
+        tuples, as NumPy requires for records. Only 1-D structured arrays are supported, which
+        is what scikit-learn stores.
         """
+        if isinstance(value, dict):
+            return self._deserialize_empty_ndarray(value)
         if value_dtype and value_dtype.startswith("["):
-            try:
-                dtype = np.dtype(ast.literal_eval(value_dtype))
-            except (ValueError, TypeError, SyntaxError) as e:
-                raise DeserializationError(
-                    f"Invalid structured dtype {value_dtype!r}: {e}"
-                ) from e
+            dtype = self._parse_dtype(value_dtype)
             return np.array([tuple(row) for row in value], dtype=dtype)
         return np.array(value, dtype=(value_dtype or None))
 

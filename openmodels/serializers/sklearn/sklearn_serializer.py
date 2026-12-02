@@ -1065,6 +1065,42 @@ class SklearnSerializer(
             return dtypes_list if any(d is not None for d in dtypes_list) else None
         return None
 
+    def _serialize_values(self, values: dict, types_map: dict) -> dict:
+        """An estimator's params or attributes, serialized (see `_keep_empty_array_shapes`)."""
+        return self._keep_empty_array_shapes(
+            values, self.convert_to_serializable(values), {"dict": types_map}
+        )
+
+    def _keep_empty_array_shapes(
+        self, value: Any, serialized: Any, value_type: Any
+    ) -> Any:
+        """
+        Swap in `_empty_ndarray_form` for each empty array whose nested lists would lose its
+        shape. It follows the type map through lists, tuples and typed dicts, so the form
+        appears only where loading decodes the value by its `ndarray` tag; what handlers
+        write (trees, kernels, ...) keeps its lists, which they rebuild themselves.
+        """
+        if isinstance(value, np.ndarray) and value_type == "ndarray":
+            return self._empty_ndarray_form(value) or serialized
+        if isinstance(value_type, dict) and "tuple" in value_type:
+            value_type = value_type["tuple"]
+        if isinstance(value, (list, tuple)) and isinstance(value_type, (list, tuple)):
+            return [
+                self._keep_empty_array_shapes(v, s, t)
+                for v, s, t in zip(value, serialized, value_type)
+            ]
+        if (
+            isinstance(value, dict)
+            and isinstance(value_type, dict)
+            and "dict" in value_type
+        ):
+            # Keys are saved as text, in the same order (see `_get_dict_types`).
+            return {
+                key: self._keep_empty_array_shapes(v, s, value_type["dict"][key])
+                for (key, s), v in zip(serialized.items(), value.values())
+            }
+        return serialized
+
     def _get_type_maps(self, values_dict: dict) -> tuple[dict, dict]:
         """
         Given a dict of raw values (e.g. model attributes or params),
@@ -2448,7 +2484,7 @@ class SklearnSerializer(
         serialized_estimator = {
             "estimator_class": model.__class__.__name__,
             "estimator_package": _package_of(type(model)),
-            "params": self.convert_to_serializable(params),
+            "params": self._serialize_values(params, param_types),
             "param_types": param_types,
             "param_dtypes": param_dtypes,
         }
@@ -2462,7 +2498,7 @@ class SklearnSerializer(
         attributes = self._extract_estimator_attributes(model)
         attribute_types, attribute_dtypes = self._get_type_maps(attributes)
 
-        serializable_attributes = self.convert_to_serializable(attributes)
+        serializable_attributes = self._serialize_values(attributes, attribute_types)
 
         return {
             **serialized_estimator,
