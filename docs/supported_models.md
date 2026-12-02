@@ -96,8 +96,11 @@ Without it, `partial_fit` on a loaded MLP still works, but starts a fresh optimi
 continues differently from the original, with no warning. `warm_start` isn't affected: it starts
 a fresh optimizer on every fit anyway.
 
-Files saved before openmodels 0.3.0 don't hold this training state: to continue training,
-fit the model again.
+Files saved before openmodels 0.3.0 don't hold the training state of `MiniBatchKMeans`,
+`MiniBatchNMF`, `MiniBatchDictionaryLearning`, `GradientBoosting*`, `HistGradientBoosting*`
+and MLPs with early stopping: they still load and predict the same, but resuming raises
+`AttributeError`, so fit the model again. See "Format versions" in
+[the format reference](format.md) for the exact cases.
 
 ## Parameter values
 
@@ -109,7 +112,7 @@ A few kinds of objects can't be saved; saving one raises `SerializationError`:
 | A `DistanceMetric` object, e.g. `metric=DistanceMetric.get_metric("minkowski", p=3)` | The metric's name with its parameters: `metric="minkowski", p=3`, or `metric="mahalanobis", metric_params={"VI": ...}`. Same model, and it saves |
 | A scorer class of your own, or a scorer with a metadata request (`set_score_request`) | A scorer from `make_scorer(...)` or `get_scorer(name)`, which saves; request the metadata again after loading |
 | A cross-validation splitter class of your own | A `sklearn.model_selection` splitter, or `cv=` a list of `(train, test)` index arrays |
-| A function from a module that isn't trusted | See [Functions](format.md#functions) |
+| A function from a module that isn't trusted | See "Functions" in [the format reference](format.md) |
 
 ## Custom & Third-Party Estimators
 

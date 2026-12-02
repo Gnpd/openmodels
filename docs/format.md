@@ -189,6 +189,18 @@ stored. Saving such a model again doesn't restore it; fit it again.
 | `ColumnTransformer` | Warns. `transform` on arrays works; `transform` on DataFrames, `get_feature_names_out` and `set_output(transform="pandas")` fail. |
 | A NumPy function from a submodule (e.g. `np.linalg.norm`) as a param | Raises `DeserializationError`: the file holds the name without its module. |
 
+Files from versions 1-4 don't hold the state some estimators need to continue training
+(`partial_fit`, or `warm_start=True` and `fit` again). They load and predict the same as before;
+only resuming is affected, with no warning at load:
+
+| Model | Resuming from a version 1-4 file |
+|---|---|
+| `MiniBatchKMeans`, `MiniBatchNMF`, `MiniBatchDictionaryLearning` (`partial_fit`) | Raises `AttributeError`. |
+| `GradientBoosting*` (`warm_start`) | Raises `AttributeError`, except with `random_state=None`: then it resumes, drawing from NumPy's global generator, as the original does. |
+| `HistGradientBoosting*` (`warm_start`) | Raises `AttributeError`. |
+| `MLPClassifier`, `MLPRegressor` with `warm_start` and `early_stopping=True` | Raises `AttributeError`. Without early stopping, `warm_start` resumes the same as the original. |
+| `MLPClassifier`, `MLPRegressor` (`partial_fit`) | Works, but starts a fresh optimizer, so it continues differently from the original. The same happens for version 4.1 files saved without `include_training_state=True`. |
+
 openmodels 0.2.3 and 0.2.4 read version 4.1 files with a warning, but load the new tags' values as
 their saved JSON (a set as a list, a splitter as a dict) and every sparse value as a
 `csr_matrix`. A model holding a `partial` (categorical `HistGradientBoosting*`) or a scorer object

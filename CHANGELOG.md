@@ -62,7 +62,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   saved with scikit-learn 1.9 load on older versions
 - `MLPClassifier` and `MLPRegressor` with `warm_start=True` and `early_stopping=True` couldn't
   continue training after loading (`AttributeError`). Their stopping counter is now saved, and their
-  best weights are linked to the current weights on load, as they are after an early-stopping fit
+  best weights are linked to the current weights on load, as they are after an early-stopping fit.
+  Files saved earlier still can't resume this way: fit them again
 - `HistGradientBoostingClassifier` and `HistGradientBoostingRegressor` couldn't continue training
   after loading (`warm_start=True` and `fit` again): the seed of their train/validation split and
   the random generator `max_features` draws from weren't saved. They are now, and the early
