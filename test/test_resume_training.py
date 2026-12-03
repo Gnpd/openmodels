@@ -127,9 +127,9 @@ def test_resume_training(name, kind, format_name, request):
     _continue(loaded, kind, data)
 
     failures, compared = [], 0
-    for method in parity.INFERENCE_CALLS:
+    for method, call in parity.INFERENCE_CALLS.items():
         try:
-            compared += parity._check_method(method, original, loaded, data)
+            compared += parity._check_method(call, method, original, loaded, data)
         except Exception as e:
             failures.append(f"{method}: {type(e).__name__}: {str(e)[:300]}")
     assert (
@@ -142,9 +142,9 @@ def test_resume_training(name, kind, format_name, request):
 
 def _same_after_resuming(original, loaded, data, label):
     failures, compared = [], 0
-    for method in parity.INFERENCE_CALLS:
+    for method, call in parity.INFERENCE_CALLS.items():
         try:
-            compared += parity._check_method(method, original, loaded, data)
+            compared += parity._check_method(call, method, original, loaded, data)
         except Exception as e:
             failures.append(f"{method}: {type(e).__name__}: {str(e)[:300]}")
     assert not failures, f"{label} differs after resuming:\n  " + "\n  ".join(failures)
