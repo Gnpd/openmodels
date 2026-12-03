@@ -144,7 +144,11 @@ def _assert_same(got: Any, expected: Any) -> None:
         ), f"dtype {got_arr.dtype} != {expected_arr.dtype}"
         if np.issubdtype(expected_arr.dtype, np.inexact):
             np.testing.assert_allclose(
-                got_arr, expected_arr, rtol=1e-12, atol=0, equal_nan=True
+                got_arr,
+                expected_arr,
+                rtol=1e-12,
+                atol=_rounding_atol(expected_arr),
+                equal_nan=True,
             )
         else:
             np.testing.assert_array_equal(got_arr, expected_arr)
@@ -155,6 +159,16 @@ def _assert_same(got: Any, expected: Any) -> None:
         ), f"{got!r} != {expected!r}"
         return
     assert got == expected, f"{got!r} != {expected!r}"
+
+
+def _rounding_atol(expected: np.ndarray, rtol: float = 1e-12) -> float:
+    """An absolute tolerance of `rtol` times the array's largest finite magnitude. Rounding
+    error scales with the values a result is computed from, not with each element: an element
+    near zero after cancellation can differ by a few ulp of the array's scale (e.g. a BLAS
+    product summed in another order for another memory layout, which a loaded array can have).
+    """
+    finite = np.abs(expected[np.isfinite(expected)])
+    return float(rtol * finite.max()) if finite.size else 0.0
 
 
 def _has_method(estimator: Any, method: str) -> bool:

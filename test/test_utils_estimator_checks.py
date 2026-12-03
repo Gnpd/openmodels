@@ -25,6 +25,7 @@ from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.discovery import all_estimators
 
+import openmodels.utils._inference as _inference_module
 import openmodels.utils._public_state as public_state_module
 from openmodels.format_registry import FormatRegistry
 from openmodels.serializers.sklearn.sklearn_serializer import (
@@ -636,3 +637,22 @@ def test_runner_warnings_dont_leak():
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         om.check_estimator(CenterTransformer(), formats=["json"])
+
+
+@pytest.mark.parametrize(
+    "assert_same",
+    [_inference_module._assert_same, public_state_module._assert_same_result],
+    ids=["inference", "public_state"],
+)
+def test_comparison_allows_rounding_at_the_arrays_scale(assert_same):
+    """Isomap's transform on Linux OpenBLAS: the loaded copy's eigenvectors_ is C-ordered, the
+    original's Fortran-ordered, so BLAS sums in another order and elements near zero differ in
+    the last bits of the array's scale. That passes; a real difference doesn't."""
+    expected = np.array([[0.5, 2.2084071748911487e-05], [-0.4, -5.124017320872643e-05]])
+    got = expected.copy()
+    got[:, 1] = [2.20840717488624e-05, -5.1240173208289e-05]
+    assert_same(got, expected)
+
+    got[0, 1] += 1e-11
+    with pytest.raises(AssertionError):
+        assert_same(got, expected)
