@@ -14,23 +14,40 @@ already uses scikit-learn's checks::
 - ``check_inference_state_is_public``: inference needs only params and public fitted attributes
   ending in ``_``, the convention openmodels relies on. It involves no openmodels code, and
   explains the most common reason the first check fails.
+- ``check_inference_methods_known``: every public method is either compared by the checks above
+  or declared not to be inference, so a package's own inference method can't go untested.
+
+The checks that call inference methods take ``extra_calls``, ``{method: call(estimator, X, y)}``,
+for methods they don't call by default or that take other arguments.
 
 A check that can't run for an estimator (e.g. one that doesn't take 2D arrays) raises
 ``unittest.SkipTest``, which pytest reports as skipped.
 """
 
 import copy
+import inspect
 from types import SimpleNamespace
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Set, Tuple
+from unittest import SkipTest
 
 from sklearn.base import BaseEstimator
+from sklearn.utils import get_tags
 
 from ..core import SerializationManager
 from ..serializers.sklearn.sklearn_serializer import SklearnSerializer
-from ._inference import INFERENCE_CALLS, _check_method
-from ._public_state import _fit_on_check_data, check_inference_state_is_public
+from ._inference import INFERENCE_CALLS, NOT_INFERENCE, _check_method, _has_method
+from ._public_state import (
+    Call,
+    _fit_on_check_data,
+    _nothing_compared,
+    check_inference_state_is_public,
+)
 
-__all__ = ["check_estimators_openmodels", "check_inference_state_is_public"]
+__all__ = [
+    "check_estimators_openmodels",
+    "check_inference_methods_known",
+    "check_inference_state_is_public",
+]
 
 
 def check_estimators_openmodels(
@@ -38,6 +55,8 @@ def check_estimators_openmodels(
     estimator_orig: BaseEstimator,
     format_name: str = "json",
     custom_estimators: Any = None,
+    *,
+    extra_calls: Optional[Mapping[str, Call]] = None,
 ) -> None:
     """Test that a fitted estimator survives an openmodels save and load.
 
@@ -59,6 +78,10 @@ def check_estimators_openmodels(
         Passed to ``SklearnSerializer(custom_estimators=...)``. By default, the classes of the
         fitted estimator and of every estimator found in its params and fitted attributes,
         skipping scikit-learn's, which openmodels supports already.
+    extra_calls : dict of str to callable, default=None
+        Inference methods to compare besides openmodels' list (``INFERENCE_CALLS``), as
+        ``{method: call(estimator, X, y)}``. A listed method's entry replaces how it's called,
+        e.g. ``{"predict": lambda e, X, y: e.predict(X, y)}``.
 
     Raises
     ------
@@ -66,7 +89,8 @@ def check_estimators_openmodels(
         If the fitted estimator can't be saved or loaded, or the loaded model differs. The
         message names the cause: the param or attribute and the type openmodels has no
         handler for, or the attributes the original has and the loaded model lacks
-        (openmodels saves params and public attributes ending in ``_``).
+        (openmodels saves params and public attributes ending in ``_``). Also if the
+        estimator has inference methods but none returned a result to compare.
     SkipTest
         If the estimator doesn't take 2D arrays (``input_tags.two_d_array=False``).
     """
@@ -93,14 +117,20 @@ def check_estimators_openmodels(
         ) from e
 
     data = SimpleNamespace(X=X, y=y)
-    failures = []
-    for method, call in INFERENCE_CALLS.items():
+    calls = {**INFERENCE_CALLS, **_as_data_calls(extra_calls)}
+    failures: List[str] = []
+    raised_on_both: List[str] = []
+    compared = 0
+    for method, call in calls.items():
         # A fresh pair per method: a method that changes state (seeded sampling, or caching
         # missing private state) must not affect the next one.
         try:
-            _check_method(
+            if _check_method(
                 call, method, copy.deepcopy(estimator), copy.deepcopy(loaded), data
-            )
+            ):
+                compared += 1
+            elif _has_method(estimator, method):
+                raised_on_both.append(_error_of(call, estimator, data, method))
         except AssertionError as e:
             failures.append(f"{method}: {str(e).strip()[:300]}")
         except Exception as e:
@@ -118,6 +148,89 @@ def check_estimators_openmodels(
                 f"ending in '_'): {', '.join(missing)}"
             )
         raise AssertionError(message)
+    if raised_on_both and not compared:
+        raise AssertionError(_nothing_compared(name, raised_on_both))
+
+
+def check_inference_methods_known(
+    name: str,
+    estimator_orig: BaseEstimator,
+    *,
+    extra_calls: Optional[Mapping[str, Call]] = None,
+    not_inference: Iterable[str] = (),
+) -> None:
+    """Test that every public method is compared or declared not to be inference.
+
+    ``check_estimators_openmodels`` compares the inference methods it knows (openmodels'
+    ``INFERENCE_CALLS`` plus ``extra_calls``). A method of the package's own that isn't among
+    them is never called, so state only it needs could go unsaved unnoticed. This check lists
+    such methods, so each is either passed in ``extra_calls`` (to the other checks too) or
+    declared in ``not_inference`` (training, configuration, ...). openmodels' own list of
+    non-inference methods (``NOT_INFERENCE``: ``fit``, ``get_params``, ``set_output``, ...)
+    counts already.
+
+    Parameters
+    ----------
+    name : str
+        Name of the estimator, used in messages.
+    estimator_orig : estimator object
+        Estimator instance; only its class is inspected.
+    extra_calls : dict of str to callable, default=None
+        The same ``extra_calls`` passed to the other checks.
+    not_inference : iterable of str, default=()
+        Public methods that aren't inference: they train, configure, or don't read the fitted
+        state.
+
+    Raises
+    ------
+    AssertionError
+        If a public method is neither known inference nor declared not inference.
+    SkipTest
+        If the estimator doesn't take 2D arrays (``input_tags.two_d_array=False``), as the
+        other checks skip it.
+    """
+    if not get_tags(estimator_orig).input_tags.two_d_array:
+        raise SkipTest(f"{name} doesn't take 2D arrays (input_tags.two_d_array=False)")
+    known = (
+        set(INFERENCE_CALLS)
+        | set(NOT_INFERENCE)
+        | set(extra_calls or {})
+        | set(not_inference)
+    )
+    cls = type(estimator_orig)
+    unknown = sorted(
+        method
+        for method in dir(cls)
+        if not method.startswith("_")
+        and method not in known
+        and not isinstance(inspect.getattr_static(cls, method), property)
+        and callable(getattr(cls, method, None))
+    )
+    assert not unknown, (
+        f"{name} has public methods the checks don't call: {', '.join(unknown)}. Pass the "
+        "inference ones in `extra_calls`, e.g. "
+        f"{{'{unknown[0]}': lambda e, X, y: e.{unknown[0]}(X)}}, and list the others in "
+        "`not_inference`."
+    )
+
+
+def _as_data_calls(extra_calls: Optional[Mapping[str, Call]]) -> Dict[str, Any]:
+    """`extra_calls` (call(estimator, X, y)) in INFERENCE_CALLS' form, call(estimator, data)."""
+    return {
+        method: (lambda e, d, call=call: call(e, d.X, d.y))
+        for method, call in (extra_calls or {}).items()
+    }
+
+
+def _error_of(call: Any, estimator: Any, data: SimpleNamespace, method: str) -> str:
+    """The error `method` raised (on both copies), for the "nothing compared" message."""
+    try:
+        call(copy.deepcopy(estimator), data)
+    except Exception as e:
+        return f"{method}: {type(e).__name__}: {str(e)[:200]}"
+    return (
+        f"{method}: raised on both copies"  # pragma: no cover (it raised just before)
+    )
 
 
 def _custom_estimators(estimator: BaseEstimator) -> List[Tuple[str, type]]:

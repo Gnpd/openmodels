@@ -31,6 +31,7 @@ from openmodels.serializers.sklearn.sklearn_serializer import (
 )
 from openmodels.utils.estimator_checks import (
     check_estimators_openmodels,
+    check_inference_methods_known,
     check_inference_state_is_public,
 )
 from test._estimator_construction import NOT_CHECKED, construct
@@ -327,7 +328,11 @@ def test_public_state_module_imports_nothing_from_openmodels():
 
 # ==== both checks ====
 
-CHECKS = [check_estimators_openmodels, check_inference_state_is_public]
+CHECKS = [
+    check_estimators_openmodels,
+    check_inference_state_is_public,
+    check_inference_methods_known,
+]
 
 
 @pytest.mark.parametrize("check", CHECKS)
@@ -341,3 +346,120 @@ def test_estimator_is_cloned_not_fitted(check):
     estimator = CenterTransformer()
     check("CenterTransformer", estimator)
     assert not hasattr(estimator, "mean_")
+
+
+# ==== methods the checks don't call by default (extra_calls, check_inference_methods_known) ====
+
+
+class ShiftTransformer(CenterTransformer):
+    """Has an inference method of its own, `shift`, which alone needs private state."""
+
+    def fit(self, X, y=None):
+        super().fit(X)
+        self._shift = 2.0
+        return self
+
+    def shift(self, X):
+        return self.transform(X) + self._shift
+
+
+class TargetAwarePredictor(BaseEstimator):
+    """predict takes y too, so the checks' default predict(X) raises on both copies."""
+
+    def fit(self, X, y=None):
+        self.mean_ = np.asarray(X).mean(axis=0)
+        self._bias = 1.0
+        return self
+
+    def predict(self, X, y):
+        return (np.asarray(X) - self.mean_).sum(axis=1) + np.asarray(y) * self._bias
+
+
+SHIFT_CALLS = {"shift": lambda e, X, y: e.shift(X)}
+PREDICT_WITH_Y = {"predict": lambda e, X, y: e.predict(X, y)}
+BOTH_CHECKS = [check_estimators_openmodels, check_inference_state_is_public]
+
+
+@pytest.mark.parametrize("check", BOTH_CHECKS)
+def test_extra_calls_compares_a_method_of_the_package(check):
+    # Without extra_calls, `shift` is never called, so its private state goes unnoticed.
+    check("ShiftTransformer", ShiftTransformer())
+    with pytest.raises(AssertionError, match=r"(?s)shift: AttributeError.*_shift"):
+        check("ShiftTransformer", ShiftTransformer(), extra_calls=SHIFT_CALLS)
+
+
+@pytest.mark.parametrize("check", BOTH_CHECKS)
+def test_nothing_compared_fails(check):
+    with pytest.raises(
+        AssertionError,
+        match=r"(?s)no inference method returned a result to compare.*predict: TypeError"
+        r".*extra_calls",
+    ):
+        check("TargetAwarePredictor", TargetAwarePredictor())
+
+
+@pytest.mark.parametrize("check", BOTH_CHECKS)
+def test_extra_calls_replaces_how_a_listed_method_is_called(check):
+    with pytest.raises(AssertionError, match=r"(?s)predict: AttributeError.*_bias"):
+        check(
+            "TargetAwarePredictor", TargetAwarePredictor(), extra_calls=PREDICT_WITH_Y
+        )
+
+
+def test_estimator_without_inference_methods_passes():
+    class Fitter(BaseEstimator):
+        def fit(self, X, y=None):
+            self.mean_ = np.asarray(X).mean(axis=0)
+            return self
+
+    check_inference_state_is_public("Fitter", Fitter())
+
+
+class FlaggedTransformer(CenterTransformer):
+    """transform raises ValueError on the original, but AttributeError on a copy that lacks
+    the private flag: a different error is a failure, not a match."""
+
+    def fit(self, X, y=None):
+        super().fit(X)
+        self._refuse = True
+        return self
+
+    def transform(self, X):
+        if self._refuse:
+            raise ValueError("refused")
+        return super().transform(X)  # pragma: no cover
+
+
+def test_different_error_on_rebuilt_copy_fails():
+    with pytest.raises(
+        AssertionError,
+        match=r"transform: original raises ValueError, rebuilt raises AttributeError",
+    ):
+        check_inference_state_is_public("FlaggedTransformer", FlaggedTransformer())
+
+
+@pytest.mark.parametrize("name, cls", SKLEARN_ESTIMATORS, ids=SKLEARN_IDS)
+def test_sklearn_estimators_methods_are_known(name, cls):
+    if name in ONE_D_OR_TEXT:
+        with pytest.raises(SkipTest):
+            check_inference_methods_known(name, construct(cls))
+        return
+    check_inference_methods_known(name, construct(cls))
+
+
+def test_unknown_method_is_named():
+    with pytest.raises(
+        AssertionError,
+        match=r"ShiftTransformer has public methods the checks don't call: shift\. "
+        r"Pass the inference ones in `extra_calls`",
+    ):
+        check_inference_methods_known("ShiftTransformer", ShiftTransformer())
+
+
+@pytest.mark.parametrize(
+    "kwargs",
+    [{"extra_calls": SHIFT_CALLS}, {"not_inference": ["shift"]}],
+    ids=["extra_calls", "not_inference"],
+)
+def test_declared_method_is_known(kwargs):
+    check_inference_methods_known("ShiftTransformer", ShiftTransformer(), **kwargs)
