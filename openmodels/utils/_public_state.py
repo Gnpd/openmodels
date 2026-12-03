@@ -20,7 +20,6 @@ from sklearn.base import BaseEstimator, clone
 from sklearn.datasets import make_blobs
 from sklearn.metrics.pairwise import linear_kernel, pairwise_distances, rbf_kernel
 from sklearn.utils import get_tags
-from sklearn.utils.estimator_checks import set_random_state
 
 # A call to make on the fitted estimator: call(estimator, X, y) -> result.
 Call = Callable[[Any, Any, Any], Any]
@@ -205,6 +204,16 @@ def _fit_on_check_data(
     set_random_state(estimator)
     estimator.fit(X, y)
     return estimator, X, y
+
+
+# ==== copied from sklearn/utils/_testing.py (scikit-learn afe5bcd80) ====
+# sklearn.utils.estimator_checks only re-imports it, so it's private too.
+
+
+def set_random_state(estimator: Any, random_state: Any = 0) -> None:
+    """Set random state of an estimator if it has the `random_state` param."""
+    if "random_state" in estimator.get_params():
+        estimator.set_params(random_state=random_state)
 
 
 # ==== copied from sklearn/utils/estimator_checks.py (scikit-learn afe5bcd80) ====

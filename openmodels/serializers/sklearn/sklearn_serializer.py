@@ -597,6 +597,27 @@ def _attribute_exceptions(cls: type) -> List[str]:
 # projections, ...) tell in get_feature_names_out that they're fitted.
 GENERIC_PRIVATE_ATTRIBUTES: List[str] = ["_n_features_out"]
 
+# Private state inference needs that isn't saved but rebuilt on load, by
+# `SklearnSerializer._rebuild_neighbors_tree`. Not used by loading itself: it tells
+# `openmodels.utils.estimator_checks.check_inference_state_is_public` which private state
+# survives a round trip, besides `ATTRIBUTE_EXCEPTIONS` and `GENERIC_PRIVATE_ATTRIBUTES`. Keyed
+# like `ATTRIBUTE_EXCEPTIONS` (see `_restored_on_load`); a test checks every entry is needed.
+RESTORED_ON_LOAD: Dict[str, List[str]] = {
+    "HistGradientBoostingClassifier": ["_loss"],
+    "KNeighborsRegressor": ["_tree"],
+    "LinearDiscriminantAnalysis": ["_max_components"],
+    "RadiusNeighborsRegressor": ["_tree"],
+}
+
+
+def _restored_on_load(cls: type) -> List[str]:
+    """The `RESTORED_ON_LOAD` list of the first scikit-learn class in `cls`'s MRO, as
+    `_attribute_exceptions` does."""
+    for base in cls.__mro__:
+        if _package_of(base) == "sklearn" and base.__name__ in RESTORED_ON_LOAD:
+            return RESTORED_ON_LOAD[base.__name__]
+    return []
+
 
 def _restore_tuple_param(estimator_cls: type, name: str, value: Any) -> Any:
     """

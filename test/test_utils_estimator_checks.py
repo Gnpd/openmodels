@@ -2,22 +2,25 @@
 Tests for openmodels.utils.estimator_checks, the checks package authors run on their own
 estimators (backlog 1.5).
 
-- Every scikit-learn estimator openmodels supports passes check_estimators_openmodels, in every
-  format, and passes check_inference_state_is_public once given the private state openmodels
-  saves or rebuilds for it.
+- Every scikit-learn estimator openmodels supports passes every check, run through
+  om.parametrize_with_checks as a package author would.
 - Small third-party-style estimators that break the contract fail, with the cause named: state
-  inference needs that isn't a param or a public `*_` attribute, or a value openmodels has no
-  handler for.
+  inference needs that isn't a param or a public `*_` attribute, a value openmodels has no
+  handler for, or a public method the checks don't call.
+- The runner (estimator_checks_generator, check_estimator, parametrize_with_checks) behaves as
+  scikit-learn's.
 """
 
 import ast
 import inspect
-from typing import Dict, List
+import warnings
+from functools import partial
 from unittest import SkipTest
 
 import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.exceptions import EstimatorCheckFailedWarning, SkipTestWarning
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.discovery import all_estimators
@@ -25,11 +28,14 @@ from sklearn.utils.discovery import all_estimators
 import openmodels.utils._public_state as public_state_module
 from openmodels.format_registry import FormatRegistry
 from openmodels.serializers.sklearn.sklearn_serializer import (
-    GENERIC_PRIVATE_ATTRIBUTES,
     NOT_SUPPORTED_ESTIMATORS,
-    _attribute_exceptions,
+    RESTORED_ON_LOAD,
 )
+from openmodels.utils import estimator_checks as om
 from openmodels.utils.estimator_checks import (
+    _get_check_ids,
+    _installed_formats,
+    _openmodels_allowed_private,
     check_estimators_openmodels,
     check_inference_methods_known,
     check_inference_state_is_public,
@@ -45,28 +51,9 @@ SKLEARN_ESTIMATORS = [
     for name, cls in all_estimators()
     if name not in NOT_SUPPORTED_ESTIMATORS and name not in NOT_CHECKED
 ]
-SKLEARN_IDS = [name for name, _ in SKLEARN_ESTIMATORS]
 
-# Estimators that don't take 2D arrays: skipped, as scikit-learn's own checks skip them.
+# Estimators that don't take 2D arrays: no checks, as scikit-learn's own checks skip them.
 ONE_D_OR_TEXT = {"CountVectorizer", "IsotonicRegression", "TfidfVectorizer"}
-
-# Private state inference needs that openmodels doesn't save but rebuilds on load
-# (SklearnSerializer._rebuild_neighbors_tree): the third way, after ATTRIBUTE_EXCEPTIONS and
-# GENERIC_PRIVATE_ATTRIBUTES, that a scikit-learn estimator's private state survives loading.
-RESTORED_ON_LOAD: Dict[str, List[str]] = {
-    "HistGradientBoostingClassifier": ["_loss"],
-    "KNeighborsRegressor": ["_tree"],
-    "LinearDiscriminantAnalysis": ["_max_components"],
-    "RadiusNeighborsRegressor": ["_tree"],
-}
-
-
-def _allowed_private(name: str, cls: type) -> List[str]:
-    return (
-        _attribute_exceptions(cls)
-        + GENERIC_PRIVATE_ATTRIBUTES
-        + RESTORED_ON_LOAD.get(name, [])
-    )
 
 
 # ==== third-party-style estimators ====
@@ -146,22 +133,41 @@ class TextOnlyTransformer(CenterTransformer):
         return tags
 
 
-# ==== check_estimators_openmodels: scikit-learn's own estimators ====
+# ==== scikit-learn's own estimators, as a package author would run the checks ====
+
+
+@om.parametrize_with_checks([construct(cls) for _, cls in SKLEARN_ESTIMATORS])
+def test_sklearn_estimators(estimator, check):
+    """Every check passes on every supported estimator, in every installed format. The
+    generator gives check_inference_state_is_public the private state openmodels saves or
+    rebuilds (ATTRIBUTE_EXCEPTIONS, GENERIC_PRIVATE_ATTRIBUTES, RESTORED_ON_LOAD): a failure
+    there is private state openmodels doesn't know about."""
+    check(estimator)
+
+
+# Tagged _skip_test by scikit-learn, so the runner gives them no checks, as scikit-learn's
+# does. They work with openmodels' checks, so they're checked directly, not to lose coverage.
+SKIP_TEST_TAGGED = {"ClassifierChain", "MultiOutputClassifier"}
 
 
 @pytest.mark.parametrize("format_name", FORMATS)
-@pytest.mark.parametrize("name, cls", SKLEARN_ESTIMATORS, ids=SKLEARN_IDS)
-def test_sklearn_estimators_pass(name, cls, format_name):
-    if name in ONE_D_OR_TEXT:
-        with pytest.raises(SkipTest):
-            check_estimators_openmodels(name, construct(cls), format_name)
-        return
+@pytest.mark.parametrize("name", sorted(SKIP_TEST_TAGGED))
+def test_skip_test_tagged_estimators_pass_when_called_directly(name, format_name):
+    cls = dict(SKLEARN_ESTIMATORS)[name]
+    with pytest.warns(SkipTestWarning, match="_skip_test"):
+        assert list(om.estimator_checks_generator(construct(cls))) == []
+    check_inference_methods_known(name, construct(cls))
+    check_inference_state_is_public(
+        name, construct(cls), allowed_private=_openmodels_allowed_private(cls)
+    )
     check_estimators_openmodels(name, construct(cls), format_name)
 
 
-def test_skipped_set_is_current():
-    names = {name for name, _ in SKLEARN_ESTIMATORS}
-    assert ONE_D_OR_TEXT <= names, f"not supported anymore: {ONE_D_OR_TEXT - names}"
+@pytest.mark.parametrize("name", sorted(ONE_D_OR_TEXT))
+def test_estimators_without_2d_input_get_no_checks(name):
+    estimator = construct(dict(SKLEARN_ESTIMATORS)[name])
+    with pytest.warns(SkipTestWarning, match=f"Can't test estimator {name}"):
+        assert list(om.estimator_checks_generator(estimator)) == []
 
 
 # ==== check_estimators_openmodels: third-party-style estimators ====
@@ -244,25 +250,11 @@ def test_custom_estimators_argument_is_used():
 # ==== check_inference_state_is_public ====
 
 
-@pytest.mark.parametrize("name, cls", SKLEARN_ESTIMATORS, ids=SKLEARN_IDS)
-def test_sklearn_estimators_state_is_public_given_openmodels_exceptions(name, cls):
-    """With the private state openmodels saves or rebuilds for it, every supported
-    scikit-learn estimator passes. A failure here is private state openmodels doesn't know
-    about: a missing ATTRIBUTE_EXCEPTIONS entry, or a RESTORED_ON_LOAD entry to add."""
-    if name in ONE_D_OR_TEXT:
-        with pytest.raises(SkipTest):
-            check_inference_state_is_public(name, construct(cls))
-        return
-    check_inference_state_is_public(
-        name, construct(cls), allowed_private=_allowed_private(name, cls)
-    )
-
-
 def test_restored_on_load_entries_are_needed():
     """Each RESTORED_ON_LOAD entry is still needed: without it, the estimator fails."""
     for name, attributes in RESTORED_ON_LOAD.items():
         cls = dict(SKLEARN_ESTIMATORS)[name]
-        allowed = [a for a in _allowed_private(name, cls) if a not in attributes]
+        allowed = [a for a in _openmodels_allowed_private(cls) if a not in attributes]
         with pytest.raises(AssertionError, match=attributes[0]):
             check_inference_state_is_public(
                 name, construct(cls), allowed_private=allowed
@@ -438,15 +430,6 @@ def test_different_error_on_rebuilt_copy_fails():
         check_inference_state_is_public("FlaggedTransformer", FlaggedTransformer())
 
 
-@pytest.mark.parametrize("name, cls", SKLEARN_ESTIMATORS, ids=SKLEARN_IDS)
-def test_sklearn_estimators_methods_are_known(name, cls):
-    if name in ONE_D_OR_TEXT:
-        with pytest.raises(SkipTest):
-            check_inference_methods_known(name, construct(cls))
-        return
-    check_inference_methods_known(name, construct(cls))
-
-
 def test_unknown_method_is_named():
     with pytest.raises(
         AssertionError,
@@ -463,3 +446,193 @@ def test_unknown_method_is_named():
 )
 def test_declared_method_is_known(kwargs):
     check_inference_methods_known("ShiftTransformer", ShiftTransformer(), **kwargs)
+
+
+# ==== the runner: estimator_checks_generator, check_estimator, parametrize_with_checks ====
+
+ROUNDTRIP = "check_estimators_openmodels"
+STATE = "check_inference_state_is_public"
+METHODS = "check_inference_methods_known"
+
+
+def _statuses(results):
+    return [(r["check_name"], r["status"]) for r in results]
+
+
+def test_check_estimator_runs_convention_checks_then_each_format():
+    results = om.check_estimator(CenterTransformer())
+    assert _statuses(results) == [(METHODS, "passed"), (STATE, "passed")] + [
+        (ROUNDTRIP, "passed") for _ in _installed_formats()
+    ]
+    assert set(results[0]) == {
+        "estimator",
+        "check_name",
+        "exception",
+        "status",
+        "expected_to_fail",
+        "expected_to_fail_reason",
+    }
+
+
+def test_installed_formats_are_the_default():
+    assert {"json", "pickle"} <= set(_installed_formats()) <= set(FORMATS)
+
+
+def test_formats_option():
+    results = om.check_estimator(CenterTransformer(), formats=["json"])
+    assert [r["check_name"] for r in results] == [METHODS, STATE, ROUNDTRIP]
+
+
+def test_check_estimator_raises_the_cause_first():
+    # The convention check runs before the round trip, so the first failure raised is the
+    # cause (private state), not its symptom (an AttributeError after loading).
+    with pytest.raises(AssertionError, match="needs state beyond its params"):
+        om.check_estimator(PrivateScaleTransformer())
+
+
+def test_check_estimator_on_fail_none_reports_every_check():
+    results = om.check_estimator(PrivateScaleTransformer(), on_fail=None)
+    statuses = dict(_statuses(results)[:2])
+    assert statuses == {METHODS: "passed", STATE: "failed"}
+    assert {status for name, status in _statuses(results)[2:]} == {"failed"}
+    assert isinstance(results[1]["exception"], AssertionError)
+
+
+def test_check_estimator_on_fail_warn():
+    with pytest.warns(EstimatorCheckFailedWarning):
+        om.check_estimator(PrivateScaleTransformer(), on_fail="warn", formats=["json"])
+
+
+def test_check_estimator_expected_failures_are_xfail():
+    results = om.check_estimator(
+        PrivateScaleTransformer(),
+        expected_failed_checks={STATE: "keeps _scale", ROUNDTRIP: "keeps _scale"},
+        formats=["json"],
+    )
+    assert _statuses(results) == [
+        (METHODS, "passed"),
+        (STATE, "xfail"),
+        (ROUNDTRIP, "xfail"),
+    ]
+    assert results[1]["expected_to_fail_reason"] == "keeps _scale"
+
+
+def test_check_estimator_callback():
+    seen = []
+    om.check_estimator(
+        CenterTransformer(),
+        on_fail=None,
+        callback=lambda **result: seen.append(result["check_name"]),
+        formats=["json"],
+    )
+    assert seen == [METHODS, STATE, ROUNDTRIP]
+    with pytest.raises(ValueError, match="callback"):
+        om.check_estimator(CenterTransformer(), callback=print)
+
+
+def test_check_estimator_refuses_a_class():
+    with pytest.raises(TypeError, match="instance"):
+        om.check_estimator(CenterTransformer)
+
+
+def test_options_reach_the_checks():
+    with pytest.raises(AssertionError, match="public methods the checks don't call"):
+        om.check_estimator(ShiftTransformer())
+    # extra_calls reaches every check: `shift` is then compared, and its private state found.
+    results = om.check_estimator(
+        ShiftTransformer(), extra_calls=SHIFT_CALLS, on_fail=None, formats=["json"]
+    )
+    assert _statuses(results) == [
+        (METHODS, "passed"),
+        (STATE, "failed"),
+        (ROUNDTRIP, "failed"),
+    ]
+    results = om.check_estimator(
+        ShiftTransformer(), not_inference=["shift"], formats=["json"]
+    )
+    assert {status for _, status in _statuses(results)} == {"passed"}
+
+
+def test_custom_estimators_option_reaches_the_round_trip():
+    results = om.check_estimator(
+        CenterTransformer(),
+        custom_estimators=[("StandardScaler", StandardScaler)],
+        on_fail=None,
+        formats=["json"],
+    )
+    assert results[2]["status"] == "failed"
+    assert "not registered" in str(results[2]["exception"])
+
+
+def test_generator_skip_mark_wraps_expected_failures():
+    checks = list(
+        om.estimator_checks_generator(
+            PrivateScaleTransformer(),
+            expected_failed_checks={STATE: "keeps _scale"},
+            mark="skip",
+            formats=["json"],
+        )
+    )
+    estimator, state_check = checks[1]
+    with pytest.raises(SkipTest, match="keeps _scale"):
+        state_check(estimator)
+
+
+def test_estimator_with_skip_test_tag_gets_no_checks():
+    class Skipped(CenterTransformer):
+        def __sklearn_tags__(self):
+            tags = super().__sklearn_tags__()
+            tags._skip_test = True
+            return tags
+
+    with pytest.warns(SkipTestWarning, match="_skip_test"):
+        assert list(om.estimator_checks_generator(Skipped())) == []
+
+
+def test_check_ids_are_short_and_stable():
+    check = partial(
+        check_estimators_openmodels,
+        "ShiftTransformer",
+        format_name="json",
+        extra_calls=SHIFT_CALLS,
+    )
+    assert _get_check_ids(check) == f"{ROUNDTRIP}(format_name=json)"
+    assert (
+        _get_check_ids(partial(check_inference_state_is_public, "X", extra_calls=None))
+        == STATE
+    )
+    assert _get_check_ids(CenterTransformer()) == "CenterTransformer()"
+
+
+def test_parametrize_with_checks_refuses_classes():
+    with pytest.raises(TypeError, match="instances"):
+        om.parametrize_with_checks([CenterTransformer])
+
+
+@om.parametrize_with_checks(
+    [CenterTransformer(), make_pipeline(StandardScaler(), CenterTransformer())]
+)
+def test_parametrize_with_checks_conforming(estimator, check):
+    check(estimator)
+
+
+@om.parametrize_with_checks(
+    [PrivateScaleTransformer(), HelperObjectTransformer(), ShiftTransformer()],
+    expected_failed_checks=lambda est: {
+        "PrivateScaleTransformer": {STATE: "keeps _scale", ROUNDTRIP: "keeps _scale"},
+        # Its state is public: only the round trip fails (no handler for _Helper).
+        "HelperObjectTransformer": {ROUNDTRIP: "no handler for _Helper"},
+        "ShiftTransformer": {STATE: "keeps _shift", ROUNDTRIP: "keeps _shift"},
+    }[type(est).__name__],
+    xfail_strict=True,
+    extra_calls=lambda est: SHIFT_CALLS if isinstance(est, ShiftTransformer) else None,
+)
+def test_parametrize_with_checks_expected_failures(estimator, check):
+    # Strict: each listed check must fail, and every other check must pass.
+    check(estimator)
+
+
+def test_runner_warnings_dont_leak():
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        om.check_estimator(CenterTransformer(), formats=["json"])
