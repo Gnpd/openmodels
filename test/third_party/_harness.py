@@ -21,9 +21,23 @@ openmodels' ``SerializationError``).
 The first check, ``"roundtrip"``, saves and loads the fitted estimator. When it fails, nothing
 else can be compared, so the other checks of that case don't run.
 
-The method comparison reuses ``test/test_inference_parity.py`` (``INFERENCE_CALLS``,
-``NOT_INFERENCE`` and its comparison helpers), so third-party estimators are held to exactly the
+The method comparison reuses ``openmodels.utils._inference`` (``INFERENCE_CALLS``,
+``NOT_INFERENCE`` and the comparison helpers), so third-party estimators are held to exactly the
 same standard as scikit-learn's own.
+
+``check_conventions`` runs the public checks a package author would run
+(``openmodels.utils.estimator_checks.check_estimator``) on each case, on scikit-learn's check
+data rather than the package's, and classifies each failure itself:
+
+- ``check_inference_state_is_public`` fails: the estimator keeps state inference needs outside
+  its params and public ``*_`` attributes, a convention break -> ``"upstream"``.
+- ``check_estimators_openmodels`` refuses a value type: a type from NumPy, SciPy, scikit-learn or
+  the standard library is one openmodels should handle -> ``"openmodels"``; a type of the
+  package's own (a solver or helper object) belongs in public arrays instead -> ``"upstream"``.
+- ``check_estimators_openmodels`` fails otherwise: a consequence of the convention break when
+  ``check_inference_state_is_public`` failed too -> ``"upstream"``, else ``"openmodels"``.
+
+A known gap on one of these checks must have the owner the classification gives.
 """
 
 import copy
@@ -36,27 +50,35 @@ from types import SimpleNamespace
 from typing import Any, Callable, Dict, List, Literal, Optional, Tuple
 
 import numpy as np
+import pytest
 from sklearn.base import BaseEstimator
+from sklearn.utils.validation import check_is_fitted
 
 from openmodels.core import SerializationManager
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
-from test.test_inference_parity import (
-    FORMATS,
+from openmodels.utils import estimator_checks as om
+from openmodels.utils._inference import (
     INFERENCE_CALLS,
     NOT_INFERENCE,
     _assert_same,
+    _check_method,
     _has_method,
-    _normalize,
-    _positional_args,
 )
+from test.test_inference_parity import FORMATS, _positional_args
 
-__all__ = ["CHECKS", "FORMATS", "Gap", "PackageSpec", "Case"]
+__all__ = ["CHECKS", "CONVENTION_CHECKS", "FORMATS", "Gap", "PackageSpec", "Case"]
 
 Call = Callable[[Any, SimpleNamespace], Any]
 # (estimator name, check) where check is one of CHECKS or an inference method name.
 GapKey = Tuple[str, str]
 
 CHECKS = ("roundtrip", "params", "attributes")
+# The public checks check_conventions runs, in the order check_estimator runs them.
+CONVENTION_CHECKS = (
+    "check_inference_methods_known",
+    "check_inference_state_is_public",
+    "check_estimators_openmodels",
+)
 
 
 @dataclass(frozen=True)
@@ -96,6 +118,9 @@ class PackageSpec:
     # A warning from `discover` matching this means part of the package was skipped (e.g. an
     # optional dependency is missing), so coverage would drop silently.
     skipped_warning: Optional[str] = None
+    # The extra fields the calls read (beyond X and y), for check_conventions' data: X, y ->
+    # {field: value}.
+    check_data: Callable[[Any, Any], Dict[str, Any]] = lambda X, y: {}
 
     @property
     def calls(self) -> Dict[str, Call]:
@@ -263,30 +288,6 @@ def _assert_same_attributes(got: Any, expected: Any) -> None:
             raise AssertionError(f"{key}: {str(e).strip()[:300]}") from None
 
 
-def _check_method(
-    call: Call, method: str, original: Any, loaded: Any, data: SimpleNamespace
-) -> bool:
-    """Same contract as test_inference_parity._check_method, with the call passed in."""
-    has = _has_method(original, method)
-    assert (
-        _has_method(loaded, method) == has
-    ), f"available: loaded {not has}, original {has}"
-    if not has:
-        return False
-    try:
-        expected = _normalize(call(original, data))
-    except Exception as e:
-        try:
-            _normalize(call(loaded, data))
-        except type(e):
-            return False
-        raise AssertionError(
-            f"original raises {type(e).__name__}: {str(e)[:200]}, loaded doesn't"
-        )
-    _assert_same(call(loaded, data), expected)
-    return True
-
-
 def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> None:
     pristine, data = fit_case(spec, case)
     gaps = {
@@ -350,3 +351,138 @@ def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> N
     assert (
         compared or not has_any
     ), f"{case.id}: no inference method returned a result to compare"
+
+
+# ==== the public checks (openmodels.utils.estimator_checks) ====
+
+# Root packages whose types openmodels is meant to handle: a value of one of them it can't save is
+# an openmodels gap, not the package's.
+_OPENMODELS_TYPE_ROOTS = {
+    "builtins",
+    "collections",
+    "datetime",
+    "decimal",
+    "fractions",
+    "numpy",
+    "pathlib",
+    "scipy",
+    "sklearn",
+}
+_REFUSED_TYPE = re.compile(r"Can't serialize \S+ \(([\w.]+)\)")
+
+
+def convention_extra_calls(spec: PackageSpec, case: Case) -> Dict[str, Any]:
+    """The spec's calls for this case, as the public checks take them: call(estimator, X, y),
+    with the extra fields from ``spec.check_data``."""
+    calls = {
+        **spec.extra_calls,
+        **{m: c for (n, m), c in spec.call_overrides.items() if n == case.name},
+    }
+    return {
+        method: (
+            lambda e, X, y, call=call: call(
+                e, SimpleNamespace(X=X, y=y, **spec.check_data(X, y))
+            )
+        )
+        for method, call in calls.items()
+    }
+
+
+def _holds_fitted_estimator(kwargs: Dict[str, Any]) -> Optional[str]:
+    """The name of a constructor argument holding a fitted estimator, if any."""
+    for key, value in kwargs.items():
+        if isinstance(value, BaseEstimator):
+            try:
+                check_is_fitted(value)
+            except Exception:
+                continue
+            return key
+    return None
+
+
+def classify(failed: Dict[str, str]) -> Dict[str, Optional[str]]:
+    """The owner of each failed public check (check name -> failure), as the module docstring
+    describes. None: not a gap of either side (the spec misses a method)."""
+    owners: Dict[str, Optional[str]] = {}
+    state_failed = "check_inference_state_is_public" in failed
+    for check, detail in failed.items():
+        if check == "check_inference_state_is_public":
+            owners[check] = "upstream"
+        elif check == "check_estimators_openmodels":
+            refused = _REFUSED_TYPE.search(detail)
+            if refused:
+                root = refused.group(1).split(".")[0]
+                owners[check] = (
+                    "openmodels" if root in _OPENMODELS_TYPE_ROOTS else "upstream"
+                )
+            else:
+                owners[check] = "upstream" if state_failed else "openmodels"
+        else:
+            owners[check] = None
+    return owners
+
+
+def _detail(e: BaseException) -> str:
+    text = str(e).strip()
+    return text if isinstance(e, AssertionError) else f"{type(e).__name__}: {text}"
+
+
+def check_conventions(spec: PackageSpec, case: Case) -> None:
+    """Run openmodels' public checks on the case, as a package author would, and hold each
+    failure to its known gap, with the owner ``classify`` gives."""
+    kwargs = case.kwargs_factory()
+    held = _holds_fitted_estimator(kwargs)
+    if held:
+        # The checks clone the estimator, as scikit-learn's do, which unfits it.
+        pytest.skip(f"{case.id}: `{held}` holds a fitted estimator, which clone unfits")
+    results = om.check_estimator(
+        case.cls(**kwargs),
+        on_fail=None,
+        on_skip=None,
+        formats=FORMATS,
+        custom_estimators=spec.discover,
+        extra_calls=convention_extra_calls(spec, case),
+        not_inference=list(spec.extra_not_inference),
+    )
+    assert results, f"{case.id}: the public checks don't apply (see its tags)"
+
+    # One outcome per check: check_estimators_openmodels runs once per format, and a failure in
+    # only some formats is an openmodels bug, never a known gap.
+    by_check: Dict[str, List[Dict[str, Any]]] = {}
+    for result in results:
+        by_check.setdefault(result["check_name"], []).append(result)
+    failures: List[str] = []
+    failed: Dict[str, str] = {}
+    for check, check_results in by_check.items():
+        errors = [r for r in check_results if r["status"] != "passed"]
+        if errors and len(errors) < len(check_results):
+            failures.append(
+                f"{check}: fails only in some formats (an openmodels bug): "
+                + "; ".join(_detail(r["exception"])[:300] for r in errors)
+            )
+        elif errors:
+            failed[check] = _detail(errors[0]["exception"])
+
+    gaps = {
+        check: gap
+        for (name, check), gap in spec.known_gaps.items()
+        if name == case.id and check in CONVENTION_CHECKS
+    }
+    owners = classify(failed)
+    for check, detail in failed.items():
+        gap, owner = gaps.get(check), owners[check]
+        if gap is None:
+            failures.append(f"{check} [{owner or 'spec'}]: {detail[:500]}")
+        elif gap.match and not re.search(gap.match, detail):
+            failures.append(
+                f"{check}: fails unlike its known gap {gap}: {detail[:500]}"
+            )
+        elif gap.owner != owner:
+            failures.append(
+                f"{check}: known gap {gap} is owned by {owner}, judging by: {detail[:300]}"
+            )
+    stale = [f"{check} ({gap})" for check, gap in gaps.items() if check not in failed]
+    assert (
+        not failures
+    ), f"{case.id} fails openmodels' public checks:\n  " + "\n  ".join(failures)
+    assert not stale, f"{case.id}: known_gaps entries now pass, remove them: {stale}"

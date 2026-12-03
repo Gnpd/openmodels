@@ -9,6 +9,9 @@ instance attributes and every inference method.
 Deselected by default (the ``third_party`` marker). Run with ``task test:chemotools``, after installing chemotools into the
 openmodels venv (for the local checkout: ``poetry run pip install -e ../chemotools``).
 
+Each case also runs openmodels' public checks (``openmodels.utils.estimator_checks``), as a
+chemotools developer would, which classify each failure as chemotools' or openmodels'.
+
 Failures are triaged into ``KNOWN_GAPS`` with an owner, see ``test/third_party/_harness.py``.
 """
 
@@ -24,9 +27,11 @@ from sklearn.decomposition import PCA
 
 from test.third_party._harness import (
     CHECKS,
+    CONVENTION_CHECKS,
     FORMATS,
     Gap,
     PackageSpec,
+    check_conventions,
     check_roundtrip_parity,
     discover_strict,
     estimator_cases,
@@ -63,6 +68,11 @@ def _spectra() -> tuple:
 
 X, Y = _spectra()
 Y_CLASS = (Y > np.median(Y)).astype(int)
+
+
+def _check_data(X: np.ndarray, y: np.ndarray) -> dict:
+    """The extra fields the calls read, for the public checks' data (2 features)."""
+    return {"x_axis": np.linspace(1000.0, 2000.0, X.shape[1]), "reference": X[:1]}
 
 
 def _data(estimator: BaseEstimator) -> SimpleNamespace:
@@ -187,6 +197,19 @@ KNOWN_GAPS: dict = {
         for name in _LATENT_DETECTORS + _PLS_ONLY + _SELECTORS
     },
     **{(name, "roundtrip"): _BANDED_SOLVER for name in _WHITTAKER},
+    # The public checks find the same gaps, each with the owner they classify it as.
+    **{
+        (name, "check_estimators_openmodels"): _IKPLS_INNER
+        for name in ("PLSRegression", "PLSDA")
+    },
+    ("PLSRegression", "check_inference_state_is_public"): _private_state("_y_1d"),
+    **{(name, "check_estimators_openmodels"): _BANDED_SOLVER for name in _WHITTAKER},
+    **{
+        (name, check): _private_state(attribute)
+        for names, attribute in ((_AUGMENTERS, "_rng"), (_WINDOW_FILTERS, "_half_"))
+        for name in names
+        for check in CONVENTION_CHECKS[1:]
+    },
     **{
         (name, check): _private_state("_rng")
         for name in _AUGMENTERS
@@ -203,6 +226,9 @@ KNOWN_GAPS: dict = {
         owner="upstream",
         match=r"NotFittedError",
     ),
+    # 4 (MetadataFunctionTransformer), seen by the public checks too.
+    (_MFT, "check_inference_state_is_public"): _private_state("_is_fitted"),
+    (_MFT, "check_estimators_openmodels"): _private_state("_is_fitted"),
     # Sets _is_fitted too, but never reads it: only the attribute comparison differs.
     ("IndexSelector", "attributes"): _private_state("_is_fitted"),
     # 6: by design, a tuple param comes back as a list unless _parameter_constraints require a
@@ -223,6 +249,7 @@ CHEMOTOOLS = PackageSpec(
     extra_not_inference=EXTRA_NOT_INFERENCE,
     call_overrides=CALL_OVERRIDES,
     known_gaps=KNOWN_GAPS,
+    check_data=_check_data,
     # inspector/plotting need matplotlib (chemotools[viz]) and hold displays, not estimators.
     skipped_warning=r"Skipping '(?!chemotools\.(?:inspector|plotting)')[^']*' during discovery",
 )
@@ -262,7 +289,7 @@ def test_every_public_method_is_classified():
 
 def test_known_gaps_are_real_cases():
     ids = {case.id for case in CASES}
-    checks = set(CHECKS) | set(CHEMOTOOLS.calls)
+    checks = set(CHECKS) | set(CONVENTION_CHECKS) | set(CHEMOTOOLS.calls)
     bad = [key for key in KNOWN_GAPS if key[0] not in ids or key[1] not in checks]
     assert not bad, f"KNOWN_GAPS entries that match no case/check: {bad}"
     assert all(isinstance(gap, Gap) for gap in KNOWN_GAPS.values())
@@ -272,3 +299,8 @@ def test_known_gaps_are_real_cases():
 @pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
 def test_roundtrip_parity(case, format_name):
     check_roundtrip_parity(CHEMOTOOLS, case, format_name)
+
+
+@pytest.mark.parametrize("case", CASES, ids=lambda c: c.id)
+def test_conventions(case):
+    check_conventions(CHEMOTOOLS, case)
