@@ -27,6 +27,13 @@
    :show-inheritance:
 ```
 
+## Estimator Checks
+
+```{eval-rst}
+.. automodule:: openmodels.utils.estimator_checks
+   :members: check_estimator, parametrize_with_checks, estimator_checks_generator, check_estimators_openmodels, check_inference_state_is_public, check_inference_methods_known
+```
+
 ## Serializers
 
 ### Sklearn Serializer

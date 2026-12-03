@@ -156,6 +156,9 @@ package's own types or private state, though. If an estimator you maintain needs
 belongs in the estimator: the changes are scikit-learn conventions, and they also help
 inspection and other serializers.
 
+To test your estimators against this contract, add OpenModels' checks to your test suite, as you
+would scikit-learn's: see [Making Your Estimators OpenModels-Friendly](estimator_checks.md).
+
 ### chemotools
 
 [chemotools](https://github.com/paucablop/chemotools) (>= 0.2.2) is a scikit-learn compatible
