@@ -19,13 +19,8 @@ from typing import (
     Union,
 )
 from collections import UserList
-from importlib.metadata import version as _package_version, PackageNotFoundError
-from datetime import datetime, timezone
 import functools
-import platform
-import sys
 import numpy as np
-import scipy  # type: ignore
 import inspect
 from scipy.sparse import issparse  # type: ignore
 
@@ -113,6 +108,14 @@ from openmodels.serializers.sklearn._tree_validation import (
     validate_tree_predictor,
 )
 from openmodels.protocols import ModelSerializer
+from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see below)
+    # Unused here: re-exported, since released versions defined it in this module.
+    OPENMODELS_FORMAT_VERSION,
+    build_metadata,
+    check_format_version,
+    check_package_versions,
+    resolve_package_version,
+)
 from openmodels.serializers.base import (
     NumpySerializerMixin,
     ScipySerializerMixin,
@@ -309,42 +312,6 @@ except ImportError:
 
 TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 
-# Version of openmodels's own wire format (the shape of the serialized dict), independent of
-# scikit-learn's version (domain_version) and of the writing tool's release version
-# (producer_version, informational only). It's a number readers compare, never a string:
-# - major (4 -> 5) when the structure or the meaning of existing fields changes;
-# - minor (4 -> 4.1) when new type tags or keys appear that older readers would misread.
-# Readers warn on a newer version either way. Minor stops at 9: as numbers, 4.10 == 4.1.
-# v2: producer_version/producer_name/domain/openmodels_format_version/openmodels_version moved
-# from flat top-level keys into a single nested "metadata" dict, present once at the true root
-# (not duplicated on every nested/composite sub-estimator as in v1).
-# v3: producer_name/producer_version follow ONNX and name the tool that wrote the file
-# ("openmodels", or e.g. an R exporter), not the outermost model's package + scikit-learn's
-# version; scikit-learn's version moved to the new domain_version field, and "producers" was
-# renamed "packages" (always including the domain package). Readers fall back to
-# producer_version as the scikit-learn version, and to "producers", for v1/v2 files only.
-# openmodels_version was dropped: producer_version holds the same value.
-# v4: every estimator node (root and nested) records "estimator_package" (the class's top-level
-# package) next to "estimator_class", and classes are resolved by (package, class name), so
-# same-named classes from different packages coexist. Files without it (v1-v3) resolve by bare
-# name, custom estimators winning. Also in v4: a dict whose values need restoring (arrays,
-# tuples, estimators, ...) is typed per key, as {"dict": {key: type}} ({"Bunch": ...} for a
-# scikit-learn Bunch), with a matching {key: dtype} dtypes entry; a tuple inside it is typed
-# {"tuple": [types]}, and a masked array (cv_results_'s param_* columns) "MaskedArray". Non-string
-# keys (e.g. class_weight={0: 1.0}) are written as text, with their types in a "key_types"
-# entry next to "dict"; v1-v3 files wrote such dicts as an `__openmodels_dict__` envelope,
-# which is still read. Dicts of plain JSON values with string keys keep the "dict" tag. v3
-# readers still load v4 files but don't know these types: values load as their saved JSON,
-# and non-string keys as strings.
-# v4.1 (openmodels 0.3.0): same layout as v4, plus new type tags and keys. Tags "partial"
-# ({"partial": {func, args, keywords}, "types", "dtypes"}), "cv_splitter" ({"cv_splitter":
-# {class, params}, "types", "dtypes"}), "_Scorer" ({"scorer": {score_func, sign, kwargs,
-# response_method}, "types", "dtypes"}), "Generator" ({"bit_generator", "state"}),
-# "SGDOptimizer"/"AdamOptimizer" ({"optimizer": {fields}, "types", "dtypes"}),
-# "set"/"frozenset" (a sorted list, or {"set": [types]} when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
-# BSR, "blocksize", and holds any 2-D SciPy sparse matrix or array. v4 readers warn, load the
-# new tags' values as their saved JSON, and sparse values as csr_matrix.
-OPENMODELS_FORMAT_VERSION = 4.1
 
 # Type tags whose saved values every format gives back unchanged: a dict whose values all have
 # one of these (or are lists of them) needs no per-key types and keeps the "dict" tag.
@@ -364,16 +331,6 @@ def _package_of(cls: type) -> str:
     module path isn't used: scikit-learn's real modules are private and renamed between
     releases."""
     return cls.__module__.split(".")[0]
-
-
-def _openmodels_version() -> str:
-    """Installed openmodels release version, read from package metadata so pyproject.toml
-    stays the single source of truth. Falls back to "unknown" for editable/from-source
-    installs without proper metadata."""
-    try:
-        return _package_version("openmodels")
-    except PackageNotFoundError:
-        return "unknown"
 
 
 NOT_SUPPORTED_ESTIMATORS: list[str] = [
@@ -858,79 +815,6 @@ class SklearnSerializer(
                 f"- Model serialized with scikit-learn {stored_version}\n"
                 f"- Current environment: scikit-learn {current_version}\n\n"
                 f"OpenModels has been tested under {TESTED_VERSIONS}. ",
-                UserWarning,
-            )
-
-    def _check_package_versions(self, packages: Optional[Dict[str, str]]) -> None:
-        """
-        Check the stored version of every non-scikit-learn package whose estimator classes
-        the file needs (the "packages" metadata field) against the installed one.
-
-        Parameters
-        ----------
-        packages : dict
-            ``{package_name: version}`` recorded during serialization.
-
-        Notes
-        -----
-        - Issues a warning per package whose stored version doesn't exactly match the
-          installed one. scikit-learn itself is skipped - `_check_version` covers it.
-        - Skips entries whose stored or installed version is "unknown" (nothing to compare).
-        - Does nothing if no packages are stored (files predating this field).
-        """
-        if not packages:
-            return
-
-        for name, stored_version in packages.items():
-            if name == "sklearn" or stored_version == "unknown":
-                continue
-            current_version = self._resolve_package_version(name)
-            if current_version != "unknown" and stored_version != current_version:
-                warnings.warn(
-                    f"Version mismatch detected for package '{name}':\n"
-                    f"- Model serialized with {name} {stored_version}\n"
-                    f"- Current environment: {name} {current_version}",
-                    UserWarning,
-                )
-
-    def _check_format_version(self, stored_version: Any) -> None:
-        """
-        Check compatibility between the stored openmodels wire-format version and the version
-        this installed openmodels understands.
-
-        Parameters
-        ----------
-        stored_version : int or float
-            The openmodels wire-format version recorded during serialization (4, 4.1, ...).
-
-        Notes
-        -----
-        - Issues a warning if the stored version is newer than what this installation
-          understands (the file may use a structure introduced after this release).
-        - Does nothing if no version is stored - true for every file written before this field
-          existed, which all have the version-1 (flat, unversioned) shape.
-        """
-        if stored_version is None:
-            return  # No format version info available - pre-versioning file.
-
-        if isinstance(stored_version, bool) or not isinstance(
-            stored_version, (int, float)
-        ):
-            warnings.warn(
-                f"This file records an unrecognised openmodels wire-format version "
-                f"{stored_version!r}; this installed openmodels writes version "
-                f"{OPENMODELS_FORMAT_VERSION}. Deserialization may fail or produce incorrect "
-                f"results.",
-                UserWarning,
-            )
-            return
-
-        if stored_version > OPENMODELS_FORMAT_VERSION:
-            warnings.warn(
-                f"This file was serialized with openmodels wire-format version "
-                f"{stored_version}, newer than the format version this installed openmodels "
-                f"understands ({OPENMODELS_FORMAT_VERSION}). Deserialization may fail or "
-                f"produce incorrect results - consider upgrading openmodels.",
                 UserWarning,
             )
 
@@ -2559,25 +2443,9 @@ class SklearnSerializer(
             "attribute_dtypes": attribute_dtypes,
         }
 
-    @staticmethod
-    def _resolve_package_version(name: str) -> str:
-        """
-        Best-effort version lookup for a top-level package name (e.g. "sklearn",
-        "chemotools"). Prefers the already-imported module's own `__version__` attribute -
-        the only option for a package like scikit-learn, whose import name ("sklearn")
-        differs from its distribution name ("scikit-learn"), so it has no
-        `importlib.metadata` entry under "sklearn" - falling back to package metadata for
-        packages where the import name does match the distribution name. Returns "unknown"
-        if neither resolves, mirroring `_openmodels_version`'s own fallback.
-        """
-        module = sys.modules.get(name)
-        version = getattr(module, "__version__", None)
-        if version:
-            return str(version)
-        try:
-            return _package_version(name)
-        except PackageNotFoundError:
-            return "unknown"
+    # The installed version of a package, looked up through the class so tests (and
+    # subclasses) can replace it.
+    _resolve_package_version = staticmethod(resolve_package_version)
 
     def _collect_package_names(self, serialized: Any, names: Set[str]) -> None:
         """
@@ -2644,21 +2512,7 @@ class SklearnSerializer(
             name: self._resolve_package_version(name) for name in sorted(package_names)
         }
 
-        metadata = {
-            # ONNX-style: the tool that wrote this file, not the model's own package.
-            "producer_name": "openmodels",
-            "producer_version": _openmodels_version(),
-            "domain": "sklearn",
-            "domain_version": sklearn.__version__,
-            "packages": packages,
-            "openmodels_format_version": OPENMODELS_FORMAT_VERSION,
-            "created_at": datetime.now(timezone.utc).isoformat(),
-            "dependency_versions": {
-                "python": platform.python_version(),
-                "numpy": np.__version__,
-                "scipy": scipy.__version__,
-            },
-        }
+        metadata = build_metadata("sklearn", sklearn.__version__, packages)
         return {**serialized_estimator, "metadata": metadata}
 
     def deserialize(self, data: Dict[str, Any]) -> BaseEstimator:
@@ -2706,10 +2560,12 @@ class SklearnSerializer(
             sklearn_version = None
         self._check_version(sklearn_version)
         # v2 files called this map "producers".
-        self._check_package_versions(
-            metadata.get("packages", metadata.get("producers"))
+        check_package_versions(
+            metadata.get("packages", metadata.get("producers")),
+            skip="sklearn",  # checked above, against TESTED_VERSIONS
+            resolve=self._resolve_package_version,
         )
-        self._check_format_version(format_version)
+        check_format_version(format_version)
 
         self._ambiguity_warned = set()
         return self._deserialize_core(data)

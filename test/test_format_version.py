@@ -12,6 +12,7 @@ from sklearn.linear_model import LogisticRegression
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.format_registry import FormatRegistry
+from openmodels.serializers import _metadata
 from openmodels.serializers.sklearn import sklearn_serializer
 
 FORMATS = [
@@ -68,7 +69,8 @@ def test_newer_version_warns(version):
 def test_reader_at_4_warns_on_a_4_1_file(monkeypatch):
     """What openmodels 0.2.3/0.2.4 (format 4) do with the files 0.3.0 writes."""
     d = SklearnSerializer().serialize(MODEL)
-    monkeypatch.setattr(sklearn_serializer, "OPENMODELS_FORMAT_VERSION", 4)
+    # Patched where the check reads it; sklearn_serializer only re-exports the value.
+    monkeypatch.setattr(_metadata, "OPENMODELS_FORMAT_VERSION", 4)
     (message,) = _format_warnings(d)
     assert "version 4.1," in message and "understands (4)" in message
 

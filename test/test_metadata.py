@@ -15,10 +15,10 @@ from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
 
 from openmodels.core import SerializationManager
+from openmodels.serializers._metadata import openmodels_version
 from openmodels.serializers.sklearn.sklearn_serializer import (
     TESTED_VERSIONS,
     SklearnSerializer,
-    _openmodels_version,
 )
 
 
@@ -193,7 +193,7 @@ def test_metadata_producer_is_openmodels():
 
     # ONNX-style: the producer is the tool that wrote the file, not the model's package.
     assert metadata["producer_name"] == "openmodels"
-    assert metadata["producer_version"] == _openmodels_version()
+    assert metadata["producer_version"] == openmodels_version()
     # Superseded by producer_version in v3.
     assert "openmodels_version" not in metadata
     assert metadata["domain"] == "sklearn"
