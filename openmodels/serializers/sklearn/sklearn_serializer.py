@@ -124,11 +124,9 @@ from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see bel
     resolve_package_version,
 )
 from openmodels.serializers._registry import ClassRegistry, package_of as _package_of
-from openmodels.serializers.base import (
-    NumpySerializerMixin,
-    ScipySerializerMixin,
-    UnsupportedValueError,
-)
+from openmodels.serializers.base import UnsupportedValueError
+from openmodels.serializers.mixins.numpy import NumpySerializerMixin
+from openmodels.serializers.mixins.scipy import ScipySerializerMixin
 import warnings
 
 ConverterFunc = Callable[[Any], Any]

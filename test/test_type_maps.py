@@ -12,11 +12,9 @@ from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold
 from sklearn.utils import Bunch
 
-from openmodels.serializers.base import (
-    NumpySerializerMixin,
-    ScipySerializerMixin,
-    SerializerMixin,
-)
+from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers.mixins.numpy import NumpySerializerMixin
+from openmodels.serializers.mixins.scipy import ScipySerializerMixin
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
 
