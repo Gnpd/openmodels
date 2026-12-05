@@ -121,8 +121,8 @@ Each failure names its cause. The three common ones:
 method and the attributes that weren't copied:
 
 ```text
-BaselineShift needs state beyond its params and public fitted attributes ending in '_':
-  transform: AttributeError: 'BaselineShift' object has no attribute '_rng'
+MyTransformer needs state beyond its params and public fitted attributes ending in '_':
+  transform: AttributeError: 'MyTransformer' object has no attribute '_rng'
 attributes not copied: _rng
 ```
 
@@ -133,7 +133,7 @@ saved.
 attribute and the type:
 
 ```text
-WhittakerSmooth can't be saved with openmodels (json): SerializationError: Can't serialize WhittakerSmooth.solver_ (chemotools.utils._whittaker_solvers.BandedSolver): no handler for this type
+MyRegressor can't be saved with openmodels (json): SerializationError: Can't serialize MyRegressor.solver_ (mypackage._solvers.Solver): no handler for this type
 ```
 
 **A method that needs other arguments.** If every inference method raised the same error on
@@ -164,7 +164,7 @@ please [open an issue](https://github.com/Gnpd/openmodels/issues).
 ## Limitations
 
 - **Estimators that take an already fitted estimator as a param** (e.g. an outlier detector
-  built on a fitted PLS model) can't be checked this way. The checks clone the estimator, as
+  that wraps a prefitted model) can't be checked this way. The checks clone the estimator, as
   scikit-learn's do, and cloning unfits the inner model. Save and load such an estimator
   yourself, with your own data.
 - The checks use scikit-learn's small check data (30 samples, 2 features). They test what's

@@ -145,7 +145,7 @@ A value with no handler (an object from another package, a solver, a client) is 
 in every format, pickle included. The error names the estimator, the attribute and the type:
 
 ```text
-SerializationError: Can't serialize PLSRegression.inner_ (ikpls.numpy.PLS): no handler for this type
+SerializationError: Can't serialize MyRegressor.solver_ (mypackage._solvers.Solver): no handler for this type
 ```
 
 If the type is a general NumPy, SciPy or scikit-learn type that OpenModels doesn't support yet

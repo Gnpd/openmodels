@@ -1108,7 +1108,7 @@ class SklearnSerializer(
         """
         An estimator's params or attributes, serialized (see `_keep_empty_array_shapes`). A
         value without a handler is refused, naming where it sits, e.g. `Can't serialize
-        PLSRegression.inner_ (ikpls.numpy.PLS): ...`. The innermost estimator names it, so
+        MyRegressor.solver_ (mypackage._solvers.Solver): ...`. The innermost estimator names it, so
         an outer one (a Pipeline) doesn't wrap the message again.
         """
         serialized = {}
