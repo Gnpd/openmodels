@@ -201,6 +201,7 @@ class SerializerMixin:
         if isinstance(value_type, str):
             handler = self._handler_tables()[1].get(value_type)
             if handler is not None:
+                # Only an array's handler takes the dtype entry (from the type map).
                 if value_type == "ndarray":
                     return handler(value, value_dtype)
                 return handler(value)

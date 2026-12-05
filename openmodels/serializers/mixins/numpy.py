@@ -370,7 +370,7 @@ class NumpySerializerMixin(SerializerMixin):
             )
         return {"numpy_function": name, "module": value.__module__}
 
-    def _deserialize_numpy_function(self, value, value_dtype=None):
+    def _deserialize_numpy_function(self, value):
         """
         Resolve a NumPy array function by name, from its recorded module (`"numpy"` for files
         written before the module was recorded). Only already-imported `numpy` modules are

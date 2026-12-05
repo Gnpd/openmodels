@@ -74,8 +74,8 @@ class ScipySerializerMixin(SerializerMixin):
             serialized["blocksize"] = [int(b) for b in value.blocksize]
         return serialized
 
-    def _deserialize_csr_matrix(self, value, value_dtype=None):
-        dtype = value.get("dtype", None) or value_dtype or np.float64
+    def _deserialize_csr_matrix(self, value):
+        dtype = value.get("dtype", None) or np.float64
         matrix = csr_matrix(
             (
                 np.array(value["data"], dtype=dtype),
@@ -121,7 +121,7 @@ class ScipySerializerMixin(SerializerMixin):
             "copy": getattr(value, "copy", True),
         }
 
-    def _deserialize_interp1d(self, value, value_dtype=None):
+    def _deserialize_interp1d(self, value):
         return interp1d(
             x=value["x"],
             y=value["y"],
@@ -141,7 +141,7 @@ class ScipySerializerMixin(SerializerMixin):
             "kwargs": self.convert_to_serializable(value.kwds),
         }
 
-    def _deserialize_scipy_dist(self, value, value_dtype=None):
+    def _deserialize_scipy_dist(self, value):
         """
         Rebuild a frozen distribution by calling the named `scipy.stats` distribution generator
         with the stored args. The name comes from the file, so it must name a distribution
