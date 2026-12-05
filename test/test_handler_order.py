@@ -10,6 +10,8 @@ tests state the rules it must follow:
   its reason, and the list must match exactly, so a new one, or a fixed one, fails here.
 - `Callable` comes last: classes and NumPy functions are callable too.
 - Load tags are unique: at load, the first matching tag wins, so a duplicate loses silently.
+- The MRO of `SklearnSerializer` is pinned: its base-class list is the save order, so any
+  change to it shows up as a diff of `test_sklearn_serializer_mro`.
 """
 
 import typing
@@ -21,6 +23,14 @@ import pytest
 from openmodels.serializers.base import SerializerMixin
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
 from openmodels.serializers.mixins.scipy import ScipySerializerMixin
+from openmodels.serializers.sklearn.mixins.cv_splitters import CVSplitterSerializerMixin
+from openmodels.serializers.sklearn.mixins.kernels import KernelSerializerMixin
+from openmodels.serializers.sklearn.mixins.losses import LossSerializerMixin
+from openmodels.serializers.sklearn.mixins.misc import SklearnMiscSerializerMixin
+from openmodels.serializers.sklearn.mixins.mlp_optimizer import (
+    MLPOptimizerSerializerMixin,
+)
+from openmodels.serializers.sklearn.mixins.scorers import ScorerSerializerMixin
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
 # Allowed (earlier type, later type) pairs, by type name.
@@ -35,6 +45,12 @@ EXPECTED_SHADOWED = {
     SerializerMixin: set(),
     NumpySerializerMixin: {_DTYPE},
     ScipySerializerMixin: set(),
+    LossSerializerMixin: set(),
+    KernelSerializerMixin: set(),
+    ScorerSerializerMixin: set(),
+    SklearnMiscSerializerMixin: set(),
+    CVSplitterSerializerMixin: set(),
+    MLPOptimizerSerializerMixin: set(),
     SklearnSerializer: {_NDARRAY, _DTYPE},
 }
 
@@ -91,3 +107,24 @@ def test_shadowing_check_catches_a_misordered_list():
     assert ("ndarray", "MaskedArray") in shadowed_pairs(
         [(np.ndarray, str), (np.ma.MaskedArray, str)]
     )
+
+
+def test_sklearn_serializer_mro():
+    """The base-class list, and so the save order after the class's own handlers. Changing
+    it is allowed, but must be deliberate: update this list in the same commit."""
+    assert [c.__name__ for c in SklearnSerializer.__mro__] == [
+        "SklearnSerializer",
+        "ModelSerializer",
+        "Protocol",
+        "Generic",
+        "LossSerializerMixin",
+        "KernelSerializerMixin",
+        "ScorerSerializerMixin",
+        "SklearnMiscSerializerMixin",
+        "CVSplitterSerializerMixin",
+        "MLPOptimizerSerializerMixin",
+        "NumpySerializerMixin",
+        "ScipySerializerMixin",
+        "SerializerMixin",
+        "object",
+    ]

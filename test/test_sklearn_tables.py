@@ -9,6 +9,7 @@ imports them from the old place gets the very same objects.
 import pytest
 
 from openmodels.serializers.sklearn import _attributes, _estimators, sklearn_serializer
+from openmodels.serializers.sklearn.mixins import losses
 
 RE_EXPORTED = {
     "ALL_ESTIMATORS": _estimators,
@@ -16,6 +17,7 @@ RE_EXPORTED = {
     "TESTED_VERSIONS": _estimators,
     "ATTRIBUTE_EXCEPTIONS": _attributes,
     "GENERIC_PRIVATE_ATTRIBUTES": _attributes,
+    "LOSS_CLASS_REGISTRY": losses,
 }
 
 
