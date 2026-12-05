@@ -10,7 +10,10 @@ import warnings
 
 import pytest
 
-from openmodels.serializers._registry import ClassRegistry, package_of
+import abc
+import types
+
+from openmodels.serializers._registry import ClassRegistry, class_by_name, package_of
 
 
 class Model:
@@ -70,3 +73,49 @@ def test_custom_packages_exclude_main():
             {}, [("Script", main_cls), ("Boosted", pkg_cls)], base_class=Model
         )
     assert registry.custom_packages == {"mypkg"}
+
+
+# ==== class_by_name: a class a file names, looked up safely ====
+
+
+class Abstract(Model, abc.ABC):
+    @abc.abstractmethod
+    def fit(self):
+        pass
+
+
+_MODULE = types.SimpleNamespace(
+    Linear=Linear,
+    Model=Model,
+    Abstract=Abstract,
+    NotAModel=NotAModel,
+    make_model=lambda: Linear(),
+    _Private=Tree,
+)
+
+
+def test_class_by_name_returns_a_public_concrete_subclass():
+    assert class_by_name(_MODULE, "Linear", Model) is Linear
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["Model", "Abstract", "NotAModel", "make_model", "_Private", "Missing", 3, None],
+    ids=[
+        "the-base",
+        "abstract",
+        "other-class",
+        "function",
+        "private",
+        "missing",
+        "int",
+        "none",
+    ],
+)
+def test_class_by_name_refuses_anything_else(name):
+    assert class_by_name(_MODULE, name, Model) is None
+
+
+def test_class_by_name_accepts_several_bases():
+    assert class_by_name(_MODULE, "Linear", (NotAModel, Model)) is Linear
+    assert class_by_name(_MODULE, "NotAModel", (NotAModel, Model)) is None

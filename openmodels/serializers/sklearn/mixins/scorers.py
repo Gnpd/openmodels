@@ -6,7 +6,7 @@ from sklearn.metrics import get_scorer, get_scorer_names, make_scorer
 from sklearn.metrics._scorer import _CurveScorer, _Scorer
 
 from openmodels.exceptions import DeserializationError, SerializationError
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
 # What a scorer (make_scorer(...), get_scorer(name)) holds on scikit-learn 1.6.1-1.9.1. The
 # first four are saved; 1.6/1.7's _deprecation_msg is only the text of a warning for deprecated
@@ -16,7 +16,7 @@ _SCORER_SAVED_STATE = {"_score_func", "_sign", "_kwargs", "_response_method"}
 _SCORER_IGNORED_STATE = {"_deprecation_msg"}
 
 
-class ScorerSerializerMixin(SerializerMixin):
+class ScorerSerializerMixin(SklearnTypeMixin):
     """`_Scorer` and `_CurveScorer` (siblings: their order doesn't matter)."""
 
     def _get_serializer_handlers(self):

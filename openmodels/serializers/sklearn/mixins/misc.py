@@ -1,6 +1,6 @@
 """Single scikit-learn types with no family: calibrated classifiers, column selectors, DistanceMetric."""
 
-from typing import Callable, Any, Dict, NoReturn, Optional
+from typing import Any, Dict, NoReturn, Optional
 
 from sklearn.calibration import _CalibratedClassifier
 from sklearn.compose import make_column_selector
@@ -10,7 +10,7 @@ from sklearn.metrics import _dist_metrics
 import numpy as np
 
 from openmodels.exceptions import SerializationError
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
 
 def _distance_metric_name(cls: type) -> Optional[str]:
@@ -22,13 +22,10 @@ def _distance_metric_name(cls: type) -> Optional[str]:
     return None
 
 
-class SklearnMiscSerializerMixin(SerializerMixin):
+class SklearnMiscSerializerMixin(SklearnTypeMixin):
     """`_CalibratedClassifier`, `make_column_selector` (callable: before the generic
     function handler) and `DistanceMetric` (refused, with the metric's name to use instead).
     """
-
-    # Provided by SklearnSerializer (an annotation only: no runtime effect).
-    _deserialize_core: Callable[[Dict[str, Any]], Any]
 
     def _get_serializer_handlers(self):
         return [

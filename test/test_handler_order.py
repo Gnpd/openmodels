@@ -23,6 +23,7 @@ import pytest
 from openmodels.serializers.base import SerializerMixin
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
 from openmodels.serializers.mixins.scipy import ScipySerializerMixin
+from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 from openmodels.serializers.sklearn.mixins.cv_splitters import CVSplitterSerializerMixin
 from openmodels.serializers.sklearn.mixins.kernels import KernelSerializerMixin
 from openmodels.serializers.sklearn.mixins.losses import LossSerializerMixin
@@ -45,6 +46,7 @@ EXPECTED_SHADOWED = {
     SerializerMixin: set(),
     NumpySerializerMixin: {_DTYPE},
     ScipySerializerMixin: set(),
+    SklearnTypeMixin: set(),
     LossSerializerMixin: set(),
     KernelSerializerMixin: set(),
     ScorerSerializerMixin: set(),
@@ -123,6 +125,7 @@ def test_sklearn_serializer_mro():
         "SklearnMiscSerializerMixin",
         "CVSplitterSerializerMixin",
         "MLPOptimizerSerializerMixin",
+        "SklearnTypeMixin",
         "NumpySerializerMixin",
         "ScipySerializerMixin",
         "SerializerMixin",

@@ -9,7 +9,7 @@ from sklearn.neural_network._stochastic_optimizers import AdamOptimizer, SGDOpti
 import numpy as np
 
 from openmodels.exceptions import DeserializationError, SerializationError
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
 # An MLP optimizer's fields, by class: what `vars()` holds on scikit-learn 1.6.1-1.9.1. "number"
 # is a finite real number, "count" an integer >= 0, "arrays" a list of float arrays (one per
@@ -71,7 +71,7 @@ def _valid_optimizer_field(value: Any, kind: str) -> bool:
     )
 
 
-class MLPOptimizerSerializerMixin(SerializerMixin):
+class MLPOptimizerSerializerMixin(SklearnTypeMixin):
     """`SGDOptimizer`/`AdamOptimizer`, checked field by field on load."""
 
     def _get_serializer_handlers(self):

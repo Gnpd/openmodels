@@ -1,16 +1,16 @@
 """Gaussian-process kernels, saved as {"kernel_type", "params"} and rebuilt by class name."""
 
-import inspect
 from typing import Any, Dict, Optional
 
 from sklearn.gaussian_process import kernels as _gp_kernels
 from sklearn.gaussian_process.kernels import Kernel
 
 from openmodels.exceptions import DeserializationError
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers._registry import class_by_name
+from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
 
-class KernelSerializerMixin(SerializerMixin):
+class KernelSerializerMixin(SklearnTypeMixin):
     """Gaussian-process kernels, nested kernels included."""
 
     def convert_from_serializable(
@@ -61,16 +61,8 @@ class KernelSerializerMixin(SerializerMixin):
         any other callable there.
         """
         kernel_type = data.get("kernel_type")
-        kernel_cls = (
-            getattr(_gp_kernels, kernel_type, None)
-            if isinstance(kernel_type, str) and not kernel_type.startswith("_")
-            else None
-        )
-        if not (
-            isinstance(kernel_cls, type)
-            and issubclass(kernel_cls, Kernel)
-            and not inspect.isabstract(kernel_cls)
-        ):
+        kernel_cls = class_by_name(_gp_kernels, kernel_type, Kernel)
+        if kernel_cls is None:
             raise DeserializationError(f"Unknown kernel type '{kernel_type}'")
         return kernel_cls(
             **{

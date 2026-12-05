@@ -86,3 +86,16 @@ def test_shared_layer_doesnt_trust_sklearn():
 def test_bare_engine_trusts_no_package():
     with pytest.raises(DeserializationError, match="not allowed"):
         SerializerMixin()._deserialize_function(LOG1P)
+
+
+def test_every_sklearn_mixin_trusts_sklearn():
+    """The "sklearn" root comes from SklearnTypeMixin, so a family mixin works alone: a bare
+    ScorerSerializerMixin loads a scorer whose metric is a scikit-learn function."""
+    from sklearn.metrics import f1_score, make_scorer
+
+    from openmodels.serializers.sklearn.mixins.scorers import ScorerSerializerMixin
+
+    scorers = ScorerSerializerMixin()
+    assert scorers._allowed_function_roots() == {"sklearn"}
+    saved = scorers.convert_to_serializable(make_scorer(f1_score))
+    assert scorers.convert_from_serializable(saved, "_Scorer")._score_func is f1_score

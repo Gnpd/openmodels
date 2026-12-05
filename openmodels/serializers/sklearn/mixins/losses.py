@@ -18,7 +18,7 @@ from sklearn._loss.loss import (
     PinballLoss,
 )
 
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
 LOSS_CLASS_REGISTRY = {
     "AbsoluteError": AbsoluteError,
@@ -39,7 +39,7 @@ LOSS_CLASS_REGISTRY = {
 _LOSS_RUNTIME_ARGS = {"xp", "device"}
 
 
-class LossSerializerMixin(SerializerMixin):
+class LossSerializerMixin(SklearnTypeMixin):
     """Gradient boosting's and GLMs' loss objects."""
 
     def _get_serializer_handlers(self):

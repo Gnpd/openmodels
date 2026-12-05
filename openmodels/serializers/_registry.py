@@ -7,6 +7,7 @@ passed in.
 """
 
 import inspect
+from types import ModuleType
 import warnings
 from typing import (
     Any,
@@ -169,3 +170,26 @@ class ClassRegistry:
         """Whether more than one registered package has a class with this name, so a file
         without "estimator_package" can't say which one it meant."""
         return sum(1 for _, other in self.by_id if other == name) > 1
+
+
+def class_by_name(
+    module: ModuleType, name: Any, base: Union[type, Tuple[type, ...]]
+) -> Optional[type]:
+    """
+    The class a file names, if it may be built: the public, concrete class `module.<name>`
+    that subclasses `base` (a class or a tuple of them, never one of those itself), else None.
+    `name` comes from the file, so it's only looked up as an attribute of the already-imported
+    `module`: nothing is imported, and nothing but such a class is returned.
+    """
+    if not isinstance(name, str) or name.startswith("_"):
+        return None
+    cls = getattr(module, name, None)
+    bases = base if isinstance(base, tuple) else (base,)
+    if (
+        isinstance(cls, type)
+        and issubclass(cls, bases)
+        and cls not in bases
+        and not inspect.isabstract(cls)
+    ):
+        return cls
+    return None

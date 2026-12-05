@@ -11,26 +11,17 @@ from sklearn.model_selection._split import (
 )
 
 from openmodels.exceptions import DeserializationError, SerializationError
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers._registry import class_by_name
+from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
 # Cross-validation splitters (KFold, ShuffleSplit, RepeatedKFold, ...) all derive from one of
 # these; they aren't estimators, so they get their own tag, "cv_splitter".
 _SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
 
 
-def _splitter_class(name: str) -> Optional[type]:
+def _splitter_class(name: Any) -> Optional[type]:
     """The public, concrete splitter class `sklearn.model_selection.<name>`, else None."""
-    if name.startswith("_"):
-        return None
-    cls = getattr(_model_selection, name, None)
-    if (
-        isinstance(cls, type)
-        and issubclass(cls, _SPLITTER_BASES)
-        and cls not in _SPLITTER_BASES
-        and not inspect.isabstract(cls)
-    ):
-        return cls
-    return None
+    return class_by_name(_model_selection, name, _SPLITTER_BASES)
 
 
 def _splitter_init_params(cls: type) -> List[str]:
@@ -42,7 +33,7 @@ def _splitter_init_params(cls: type) -> List[str]:
     ]
 
 
-class CVSplitterSerializerMixin(SerializerMixin):
+class CVSplitterSerializerMixin(SklearnTypeMixin):
     """Every public scikit-learn splitter, by class name and constructor params."""
 
     def _node_type(self, item: Any) -> Any:
@@ -102,7 +93,7 @@ class CVSplitterSerializerMixin(SerializerMixin):
         """
         parts = self._from_typed_payload("cv_splitter", value)
         name, params = parts.get("class"), parts.get("params", {})
-        cls = _splitter_class(name) if isinstance(name, str) else None
+        cls = _splitter_class(name)
         if cls is None:
             raise DeserializationError(
                 f"Unknown cross-validation splitter {name!r} in the model file"

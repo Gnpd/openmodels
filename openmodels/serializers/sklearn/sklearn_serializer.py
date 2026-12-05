@@ -285,10 +285,10 @@ class SklearnSerializer(
 
     # --- Helpers ---
     def _allowed_function_roots(self) -> Set[str]:
-        # scikit-learn's own functions (score functions, metrics, ...), and registered custom
-        # estimators' packages: both are already imported, so their functions resolve
-        # without importing anything.
-        return super()._allowed_function_roots() | {"sklearn"} | self._custom_packages
+        # Registered custom estimators' packages (scikit-learn's own comes from
+        # SklearnTypeMixin): already imported, so their functions resolve without importing
+        # anything.
+        return super()._allowed_function_roots() | self._custom_packages
 
     def _is_trusted_function_module(self, module_name: str) -> bool:
         return any(
