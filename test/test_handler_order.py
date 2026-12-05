@@ -24,7 +24,11 @@ from openmodels.serializers.base import SerializerMixin
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
 from openmodels.serializers.mixins.scipy import ScipySerializerMixin
 from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
+from openmodels.serializers.sklearn.mixins.birch import BirchSerializerMixin
 from openmodels.serializers.sklearn.mixins.cv_splitters import CVSplitterSerializerMixin
+from openmodels.serializers.sklearn.mixins.estimator_collections import (
+    EstimatorCollectionSerializerMixin,
+)
 from openmodels.serializers.sklearn.mixins.kernels import KernelSerializerMixin
 from openmodels.serializers.sklearn.mixins.losses import LossSerializerMixin
 from openmodels.serializers.sklearn.mixins.misc import SklearnMiscSerializerMixin
@@ -32,6 +36,7 @@ from openmodels.serializers.sklearn.mixins.mlp_optimizer import (
     MLPOptimizerSerializerMixin,
 )
 from openmodels.serializers.sklearn.mixins.scorers import ScorerSerializerMixin
+from openmodels.serializers.sklearn.mixins.trees import TreeSerializerMixin
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
 # Allowed (earlier type, later type) pairs, by type name.
@@ -47,6 +52,9 @@ EXPECTED_SHADOWED = {
     NumpySerializerMixin: {_DTYPE},
     ScipySerializerMixin: set(),
     SklearnTypeMixin: set(),
+    TreeSerializerMixin: set(),
+    EstimatorCollectionSerializerMixin: set(),
+    BirchSerializerMixin: set(),
     LossSerializerMixin: set(),
     KernelSerializerMixin: set(),
     ScorerSerializerMixin: set(),
@@ -119,6 +127,9 @@ def test_sklearn_serializer_mro():
         "ModelSerializer",
         "Protocol",
         "Generic",
+        "TreeSerializerMixin",
+        "EstimatorCollectionSerializerMixin",
+        "BirchSerializerMixin",
         "LossSerializerMixin",
         "KernelSerializerMixin",
         "ScorerSerializerMixin",

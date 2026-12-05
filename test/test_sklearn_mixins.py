@@ -9,10 +9,14 @@ import numpy as np
 from sklearn._loss.loss import HalfPoissonLoss
 from sklearn.gaussian_process.kernels import RBF, ConstantKernel
 from sklearn.model_selection import KFold
+from sklearn.neighbors import KDTree
+from sklearn.tree import DecisionTreeRegressor
 
+from openmodels.serializers.mixins.numpy import NumpySerializerMixin
 from openmodels.serializers.sklearn.mixins.cv_splitters import CVSplitterSerializerMixin
 from openmodels.serializers.sklearn.mixins.kernels import KernelSerializerMixin
 from openmodels.serializers.sklearn.mixins.losses import LossSerializerMixin
+from openmodels.serializers.sklearn.mixins.trees import TreeSerializerMixin
 
 
 def _round_trip(serializer, value):
@@ -41,3 +45,23 @@ def test_cv_splitter_mixin_alone():
     assert serializer._get_nested_types(splitter) == "cv_splitter"
     loaded = _round_trip(serializer, splitter)
     assert repr(loaded) == repr(splitter)
+
+
+class Trees(TreeSerializerMixin, NumpySerializerMixin):
+    pass
+
+
+def test_tree_mixin_with_numpy():
+    """Trees load through ordinary tags ("Tree", "KDTree"). They hold arrays, so the tree
+    mixin is combined with NumPy's, as in any serializer."""
+    rng = np.random.RandomState(0)
+    X, y = rng.rand(30, 3), rng.rand(30)
+    serializer = Trees()
+    tree = DecisionTreeRegressor(max_depth=3, random_state=0).fit(X, y).tree_
+    loaded = _round_trip(serializer, tree)
+    assert np.array_equal(
+        loaded.apply(X.astype(np.float32)), tree.apply(X.astype(np.float32))
+    )
+    search = KDTree(X)
+    loaded_search = _round_trip(serializer, search)
+    assert np.array_equal(loaded_search.query(X[:5])[1], search.query(X[:5])[1])

@@ -24,9 +24,6 @@ import inspect
 import sklearn
 from sklearn.compose import ColumnTransformer
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
-from sklearn.cluster._birch import _CFNode, _CFSubcluster
-from sklearn.cluster._bisect_k_means import _BisectingTree
-from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
 from sklearn.ensemble._gb import BaseGradientBoosting
 from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
 from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
@@ -35,7 +32,6 @@ from sklearn.metrics._scorer import _MultimetricScorer
 from sklearn.metrics import (
     check_scoring,
 )
-from sklearn.tree._tree import Tree
 from sklearn.base import BaseEstimator, check_is_fitted
 from sklearn.exceptions import NotFittedError
 from sklearn.utils import Bunch
@@ -57,7 +53,6 @@ from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptr
 from sklearn.model_selection import TunedThresholdClassifierCV
 
 from openmodels.exceptions import (
-    DeserializationError,
     SerializationError,
     UnsupportedEstimatorError,
 )
@@ -78,10 +73,6 @@ from openmodels.serializers.sklearn._estimators import (  # noqa: F401 (re-expor
 from openmodels.serializers.sklearn._state_validation import validate_fitted_state
 from openmodels.serializers.sklearn._tree_validation import (
     validate_feature_widths,
-    validate_tree,
-    validate_tree_header,
-    validate_tree_node_count,
-    validate_tree_predictor,
 )
 from openmodels.protocols import ModelSerializer
 from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see below)
@@ -96,7 +87,11 @@ from openmodels.serializers._registry import ClassRegistry, package_of as _packa
 from openmodels.serializers.base import UnsupportedValueError
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
 from openmodels.serializers.mixins.scipy import ScipySerializerMixin
+from openmodels.serializers.sklearn.mixins.birch import BirchSerializerMixin
 from openmodels.serializers.sklearn.mixins.cv_splitters import CVSplitterSerializerMixin
+from openmodels.serializers.sklearn.mixins.estimator_collections import (
+    EstimatorCollectionSerializerMixin,
+)
 from openmodels.serializers.sklearn.mixins.kernels import KernelSerializerMixin
 from openmodels.serializers.sklearn.mixins.losses import (  # noqa: F401 (re-export)
     # Unused here: re-exported, since released versions defined it in this module.
@@ -108,6 +103,7 @@ from openmodels.serializers.sklearn.mixins.mlp_optimizer import (
     MLPOptimizerSerializerMixin,
 )
 from openmodels.serializers.sklearn.mixins.scorers import ScorerSerializerMixin
+from openmodels.serializers.sklearn.mixins.trees import TreeSerializerMixin
 import warnings
 
 ConverterFunc = Callable[[Any], Any]
@@ -159,9 +155,12 @@ def _restore_tuple_param(estimator_cls: type, name: str, value: Any) -> Any:
 
 class SklearnSerializer(
     ModelSerializer,
-    # --- Save precedence: the class's own handlers first (estimators, trees, Birch nodes,
-    # estimator collections), then each base's, in this order; the first match wins. The order
-    # is pinned by test_handler_order.py (no shadowing, and the exact MRO). ---
+    # --- Save precedence: the class's own handler first (estimators), then each base's, in
+    # this order; the first match wins. Pinned by test_handler_order.py (no shadowing, and
+    # the exact MRO). ---
+    TreeSerializerMixin,  # KDTree/BallTree, Tree, TreePredictor, _BisectingTree
+    EstimatorCollectionSerializerMixin,  # every ndarray; plain and masked ones go to NumPy
+    BirchSerializerMixin,  # _CFNode
     LossSerializerMixin,  # BaseLoss
     KernelSerializerMixin,  # GP kernels (also routes {"kernel_type", "params"} on load)
     ScorerSerializerMixin,  # _CurveScorer, _Scorer
@@ -277,11 +276,6 @@ class SklearnSerializer(
         )
         # Bare names already warned about as ambiguous during the current deserialize() call.
         self._ambiguity_warned: Set[str] = set()
-        # Scratch state for one deserialize() call: (node, "prev_leaf_"|"next_leaf_") pairs
-        # a Birch _CFNode's leaf-chain pointer couldn't resolve within its own subtree (root_
-        # and dummy_leaf_ are independently-deserialized top-level attributes; the pointer
-        # crossing between them is fixed up once both are set, see _resolve_birch_leaf_links).
-        self._birch_pending_leaf_links: List[Tuple[Any, str]] = []
 
     # --- Helpers ---
     def _allowed_function_roots(self) -> Set[str]:
@@ -360,21 +354,6 @@ class SklearnSerializer(
         tag = super()._node_type(item)
         if tag is not None:
             return tag
-        # Handle np.ndarray of estimators
-        if (
-            isinstance(item, np.ndarray)
-            and item.dtype == np.dtype("O")
-            and item.size > 0
-            and isinstance(item.ravel()[0], BaseEstimator)
-        ):
-            return "estimators_collection"
-        # Handle lists or tuple of estimators
-        if (
-            isinstance(item, (list, tuple))
-            and item
-            and isinstance(item[0], BaseEstimator)
-        ):
-            return "estimators_collection"
         if isinstance(item, BaseEstimator):
             # For estimators, return their class name instead of just 'BaseEstimator'
             return item.__class__.__name__
@@ -465,16 +444,10 @@ class SklearnSerializer(
 
     # --- Handlers ---
     def _get_serializer_handlers(self):
-        # important to run before super() to deal with possible np.ndarray of estimators
-        # The families' handlers come from the mixins, in base-class order (see the class).
+        # Estimators first; every other sklearn type's handlers come from the mixins, in
+        # base-class order (see the class).
         return [
             (BaseEstimator, self._serialize_core),
-            ((KDTree, BallTree), self._serialize_search_tree),
-            (Tree, self._serialize_tree),
-            (TreePredictor, self._serialize_tree_predictor),
-            (np.ndarray, self._serialize_estimators_collection),
-            (_BisectingTree, self._serialize_bisecting_tree),
-            (_CFNode, self._serialize_cfnode),
         ] + super()._get_serializer_handlers()
 
     def _get_deserializer_handlers(self):
@@ -483,372 +456,9 @@ class SklearnSerializer(
         estimator_handlers = [
             (est_name, self._deserialize_core) for est_name in self._by_name.keys()
         ]
-        return (
-            [
-                ("estimators_collection", self._deserialize_estimators_collection),
-                ("TreePredictor", self._deserialize_tree_predictor),
-                ("_BisectingTree", self._deserialize_bisecting_tree),
-                ("_CFNode", self._deserialize_cfnode),
-            ]
-            + super()._get_deserializer_handlers()
-            + estimator_handlers
-        )
+        return super()._get_deserializer_handlers() + estimator_handlers
 
     # --- Sklearn specific serializers/deserializers ---
-    def _serialize_bisecting_tree(self, tree: _BisectingTree) -> dict:
-        # center/indices are serialized with an explicit dtype (rather than relying on the
-        # generic convert_to_serializable, which loses dtype via a plain .tolist()) so that
-        # e.g. a float32-fitted tree doesn't get silently widened to JSON's float64 on the
-        # way back - predict()'s Cython inner loop requires the exact original buffer dtype.
-        center = np.asarray(tree.center)
-        indices = np.asarray(tree.indices)
-        return {
-            "center": self.convert_to_serializable(center),
-            "center_dtype": str(center.dtype),
-            "indices": self.convert_to_serializable(indices),
-            "indices_dtype": str(indices.dtype),
-            "score": self.convert_to_serializable(tree.score),
-            "label": getattr(tree, "label", None),
-            "left": self._serialize_bisecting_tree(tree.left) if tree.left else None,
-            "right": self._serialize_bisecting_tree(tree.right) if tree.right else None,
-        }
-
-    def _deserialize_bisecting_tree(self, data: dict) -> _BisectingTree:
-        if data is None:
-            return None
-        node = _BisectingTree(
-            center=np.array(data["center"], dtype=data.get("center_dtype")),
-            indices=np.array(data["indices"], dtype=data.get("indices_dtype")),
-            score=data["score"],
-        )
-        if data.get("label") is not None:
-            node.label = data["label"]
-        node.left = self._deserialize_bisecting_tree(data["left"])
-        node.right = self._deserialize_bisecting_tree(data["right"])
-        return node
-
-    def _serialize_cfnode(self, node: _CFNode) -> Dict[str, Any]:
-        """
-        Recursively serialize a Birch _CFNode and its full subtree of _CFSubcluster/_CFNode
-        descendants (a _CFSubcluster's `child_` is where the tree actually recurses one level
-        down). Captures the real fitted state - not just the node's scalar config - so
-        predict()/partial_fit() keep working after a round-trip.
-
-        Also captures the doubly-linked prev_leaf_/next_leaf_ chain Birch threads across leaf
-        nodes only (used by Birch._get_leaves() for fast traversal). A leaf's neighbor can live
-        outside this node's own subtree - e.g. root_'s leftmost leaf's prev_leaf_ is
-        Birch.dummy_leaf_, a sibling top-level attribute serialized independently - such refs
-        are tagged "external" and cross-linked after deserialization by
-        _resolve_birch_leaf_links, since node_id namespaces are local to each top-level
-        _serialize_cfnode call.
-        """
-        node_ids: Dict[int, int] = {}
-
-        def get_id(n: _CFNode) -> int:
-            key = id(n)
-            if key not in node_ids:
-                node_ids[key] = len(node_ids)
-            return node_ids[key]
-
-        # Assign every reachable node an id up front so leaf_ref can resolve a ref to a node
-        # not yet visited by the (depth-first) serialize_node walk below.
-        def collect(n: _CFNode) -> None:
-            get_id(n)
-            for sub in n.subclusters_:
-                if sub.child_ is not None:
-                    collect(sub.child_)
-
-        collect(node)
-
-        def leaf_ref(neighbor: Optional[_CFNode]) -> Union[int, str, None]:
-            if neighbor is None:
-                return None
-            return node_ids.get(id(neighbor), "external")
-
-        def serialize_subcluster(sub: _CFSubcluster) -> Dict[str, Any]:
-            centroid = np.asarray(sub.centroid_)
-            linear_sum = np.asarray(sub.linear_sum_)
-            return {
-                "n_samples_": sub.n_samples_,
-                # squared_sum_/sq_norm_ are np.dot(...) results - numpy scalars (e.g.
-                # np.float32), not plain Python floats - so they need convert_to_serializable's
-                # np.generic handling (.item()) to be JSON-safe.
-                "squared_sum_": self.convert_to_serializable(sub.squared_sum_),
-                "sq_norm_": self.convert_to_serializable(sub.sq_norm_),
-                "linear_sum_": self.convert_to_serializable(linear_sum),
-                "linear_sum_dtype": str(linear_sum.dtype),
-                "centroid_": self.convert_to_serializable(centroid),
-                "centroid_dtype": str(centroid.dtype),
-                "child": serialize_node(sub.child_) if sub.child_ is not None else None,
-            }
-
-        def serialize_node(n: _CFNode) -> Dict[str, Any]:
-            return {
-                "node_id": get_id(n),
-                "threshold": n.threshold,
-                "branching_factor": n.branching_factor,
-                "is_leaf": n.is_leaf,
-                "n_features": n.n_features,
-                "dtype": str(n.init_centroids_.dtype),
-                "subclusters": [serialize_subcluster(sub) for sub in n.subclusters_],
-                "prev_leaf_ref": leaf_ref(n.prev_leaf_) if n.is_leaf else None,
-                "next_leaf_ref": leaf_ref(n.next_leaf_) if n.is_leaf else None,
-            }
-
-        return serialize_node(node)
-
-    def _deserialize_cfnode(self, data: dict) -> Optional[_CFNode]:
-        """
-        Deserialize a Birch _CFNode subtree (inverse of _serialize_cfnode). Rebuilds each node
-        by replaying the real _CFNode.append_subcluster()/_CFSubcluster construction path
-        rather than hand-assembling the init_centroids_/centroids_ view relationship, for
-        structural parity with what Birch.fit() itself produces.
-
-        Old (pre-fix) serialized files only ever captured a node's scalar config (no
-        "subclusters"/"node_id"/leaf-ref keys) - those fields are read via .get() with the
-        same defaults the old stub used, so old files keep deserializing to the same
-        structure-less (broken-but-non-crashing) node as before, not retroactively fixed.
-        """
-        if data is None:
-            return None
-
-        nodes: Dict[int, _CFNode] = {}
-
-        def deserialize_subcluster(sub_data: dict) -> _CFSubcluster:
-            linear_sum = np.array(
-                self.convert_from_serializable(sub_data["linear_sum_"]),
-                dtype=sub_data.get("linear_sum_dtype"),
-            )
-            subcluster = _CFSubcluster(linear_sum=linear_sum)
-            subcluster.n_samples_ = sub_data["n_samples_"]
-            subcluster.squared_sum_ = sub_data["squared_sum_"]
-            subcluster.sq_norm_ = sub_data["sq_norm_"]
-            subcluster.centroid_ = np.array(
-                self.convert_from_serializable(sub_data["centroid_"]),
-                dtype=sub_data.get("centroid_dtype"),
-            )
-            if sub_data.get("child") is not None:
-                subcluster.child_ = deserialize_node(sub_data["child"])
-            return subcluster
-
-        def deserialize_node(node_data: dict) -> _CFNode:
-            node = _CFNode(
-                threshold=node_data["threshold"],
-                branching_factor=node_data["branching_factor"],
-                is_leaf=node_data["is_leaf"],
-                n_features=node_data["n_features"],
-                dtype=np.dtype(node_data.get("dtype") or np.float64),
-            )
-            node_id = node_data.get("node_id")
-            if node_id is not None:
-                nodes[node_id] = node
-            for sub_data in node_data.get("subclusters", []):
-                node.append_subcluster(deserialize_subcluster(sub_data))
-            return node
-
-        root = deserialize_node(data)
-
-        # Second pass: wire up leaf refs now that every node in this subtree has been built
-        # (and thus has an id in `nodes`, regardless of forward/backward reference order).
-        def link_leaves(node_data: dict) -> None:
-            if node_data["is_leaf"]:
-                node = nodes[node_data["node_id"]]
-                for ref_key, attr in (
-                    ("prev_leaf_ref", "prev_leaf_"),
-                    ("next_leaf_ref", "next_leaf_"),
-                ):
-                    ref = node_data.get(ref_key)
-                    if ref is None:
-                        setattr(node, attr, None)
-                    elif ref == "external":
-                        self._birch_pending_leaf_links.append((node, attr))
-                    else:
-                        setattr(node, attr, nodes[ref])
-            for sub_data in node_data.get("subclusters", []):
-                if sub_data.get("child") is not None:
-                    link_leaves(sub_data["child"])
-
-        if "node_id" in data:
-            link_leaves(data)
-
-        return root
-
-    def _resolve_birch_leaf_links(self) -> None:
-        """
-        Cross-link the two independently-deserialized Birch._CFNode graphs (root_ and
-        dummy_leaf_): dummy_leaf_.next_leaf_ always points at the current globally-leftmost
-        leaf inside root_'s tree, and that leaf's prev_leaf_ points back at dummy_leaf_. Since
-        root_ and dummy_leaf_ are deserialized as independent top-level attributes (in
-        whichever order they appear in the serialized data), _deserialize_cfnode can't resolve
-        this pointer itself - it queues each side on self._birch_pending_leaf_links, and this
-        is called once both attributes are guaranteed to be set.
-        """
-        pending = self._birch_pending_leaf_links
-        self._birch_pending_leaf_links = []
-        prev_pending = [node for node, attr in pending if attr == "prev_leaf_"]
-        next_pending = [node for node, attr in pending if attr == "next_leaf_"]
-        if len(prev_pending) == 1 and len(next_pending) == 1:
-            prev_pending[0].prev_leaf_ = next_pending[0]
-            next_pending[0].next_leaf_ = prev_pending[0]
-        elif pending:
-            warnings.warn(
-                "Could not resolve Birch's dummy_leaf_/root_ leaf-chain link after "
-                "deserialization (unexpected pending link shape); partial_fit()/predict() may "
-                "not walk the full leaf chain.",
-                UserWarning,
-            )
-
-    def _serialize_tree(self, tree: Tree) -> Dict[str, Any]:
-        """
-        Serializes a sklearn.tree._tree.Tree object to a dictionary.
-
-        Parameters:
-            tree (sklearn.tree._tree.Tree): The internal tree structure from a fitted tree-based model (e.g., model.tree_)
-
-        Returns:
-            dict: Serialized tree attributes
-        """
-        state = tree.__getstate__()
-
-        return {
-            "n_features": tree.n_features,
-            "n_outputs": tree.n_outputs,
-            "n_classes": tree.n_classes.tolist(),
-            "state": {
-                k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in state.items()
-            },
-            "nodes_dtype": [list(t) for t in state["nodes"].dtype.descr],  # for JSON
-        }
-
-    def _deserialize_tree(self, tree_data: Dict[str, Any]) -> Tree:
-        """
-        Deserializes a dictionary representation of a tree back to a sklearn.tree._tree.Tree object.
-
-        The node arrays are validated (see `_tree_validation`): scikit-learn walks them without
-        bounds checks, so a crafted file could otherwise crash or hang `predict`.
-        """
-        validate_tree_header(
-            tree_data["n_features"], tree_data["n_outputs"], tree_data["n_classes"]
-        )
-        tree = Tree(
-            tree_data["n_features"],
-            np.array(tree_data["n_classes"], dtype=np.intp),
-            tree_data["n_outputs"],
-        )
-
-        state = {}
-        for key, value in tree_data["state"].items():
-            if key == "nodes":
-                # Restore dtype
-                nodes_dtype_descr = [
-                    tuple(field) for field in tree_data["nodes_dtype"] if field[0] != ""
-                ]
-                nodes_dtype = np.dtype(nodes_dtype_descr)
-                if isinstance(value, list) and value and isinstance(value[0], list):
-                    value = [tuple(row) for row in value]
-                state["nodes"] = np.array(value, dtype=nodes_dtype)
-            else:
-                state[key] = np.array(value)
-
-        if "nodes" not in state:
-            raise DeserializationError("Tree state has no nodes.")
-        validate_tree_node_count(state, state["nodes"])
-        tree.__setstate__(state)
-        validate_tree(tree)
-        return tree
-
-    def _serialize_tree_predictor(self, predictor: TreePredictor) -> Dict[str, Any]:
-        """
-        Serialize a sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor object.
-        """
-        return {
-            "nodes": self.convert_to_serializable(predictor.nodes),
-            "binned_left_cat_bitsets": self.convert_to_serializable(
-                predictor.binned_left_cat_bitsets
-            ),
-            "raw_left_cat_bitsets": self.convert_to_serializable(
-                predictor.raw_left_cat_bitsets
-            ),
-        }
-
-    def _deserialize_tree_predictor(self, data: Dict[str, Any]) -> TreePredictor:
-        node_dtype = np.dtype(
-            [
-                ("value", "<f8"),
-                ("count", "<u4"),
-                ("feature_idx", "<i8"),
-                ("num_threshold", "<f8"),
-                ("missing_go_to_left", "u1"),
-                ("left", "<u4"),
-                ("right", "<u4"),
-                ("gain", "<f8"),
-                ("depth", "<u4"),
-                ("is_leaf", "u1"),
-                ("bin_threshold", "u1"),
-                ("is_categorical", "u1"),
-                ("bitset_idx", "<u4"),
-            ]
-        )
-        nodes_list = [tuple(row) for row in data["nodes"]]
-        nodes = np.array(nodes_list, dtype=node_dtype)
-
-        def ensure_2d_uint32(arr):
-            arr = np.array(arr, dtype="uint32")
-            if arr.ndim == 1:
-                # If empty, shape should be (0, 8)
-                if arr.size == 0:
-                    arr = arr.reshape((0, 8))
-                else:
-                    arr = arr.reshape((-1, 8))
-            return arr
-
-        binned_left_cat_bitsets = ensure_2d_uint32(data["binned_left_cat_bitsets"])
-        raw_left_cat_bitsets = ensure_2d_uint32(data["raw_left_cat_bitsets"])
-
-        predictor = TreePredictor(
-            nodes=nodes,
-            binned_left_cat_bitsets=binned_left_cat_bitsets,
-            raw_left_cat_bitsets=raw_left_cat_bitsets,
-        )
-        validate_tree_predictor(predictor)
-        return predictor
-
-    def _serialize_search_tree(self, value: Union[KDTree, BallTree]) -> Dict[str, Any]:
-        """
-        Serialize a KDTree/BallTree as the inputs it's rebuilt from: its data and its sample
-        weights (None when unweighted). The weights are stored only inside the tree - e.g.
-        KernelDensity keeps them nowhere else. The metric and leaf_size live on the owning
-        estimator, which rebuilds the tree with them on load (`_rebuild_neighbors_tree`,
-        `_rebuild_kernel_density_tree`). dtype is captured explicitly (same reasoning as
-        _serialize_bisecting_tree) so non-float64 data isn't silently widened by JSON.
-        """
-        data = np.array(value.data)
-        sample_weight = value.sample_weight
-        return {
-            "data": self.convert_to_serializable(data),
-            "data_dtype": str(data.dtype),
-            "sample_weight": (
-                None
-                if sample_weight is None
-                else self.convert_to_serializable(np.asarray(sample_weight))
-            ),
-        }
-
-    def _deserialize_search_tree(
-        self, tree_data: Dict[str, Any], tree_cls: Type[Union[KDTree, BallTree]]
-    ) -> Union[KDTree, BallTree]:
-        """
-        Rebuild a KDTree/BallTree from its data and sample weights, with the default metric
-        and leaf_size. Estimators that own a tree rebuild it again with their real metric
-        (see `_serialize_search_tree`). Files written before 0.2.3 have no "sample_weight".
-        """
-        data = np.array(tree_data["data"], dtype=tree_data.get("data_dtype"))
-        sample_weight = tree_data.get("sample_weight")
-        return tree_cls(
-            data,
-            sample_weight=None if sample_weight is None else np.asarray(sample_weight),
-        )
-
     def _rebuild_kernel_density_tree(self, model: BaseEstimator) -> None:
         """
         Rebuild a KernelDensity's `tree_` exactly as `KernelDensity.fit` builds it: the loaded
@@ -1061,60 +671,6 @@ class SklearnSerializer(
                 UserWarning,
             )
 
-    def _serialize_estimators_collection(
-        self, value: Union[np.ndarray, List[BaseEstimator]]
-    ) -> List[Any]:
-        # Accept both numpy arrays and lists of estimators
-        if isinstance(value, np.ndarray):
-            # The value's type tag decides (see _node_type), so the payload matches it: a
-            # masked array is tagged "MaskedArray" even when it holds estimators (a search's
-            # cv_results_["param_clf"]), and NumPy's _serialize_ndarray writes it.
-            if self._node_type(value) == "estimators_collection":
-                return [
-                    [self.convert_to_serializable(est) for est in row] for row in value
-                ]
-            return self._serialize_ndarray(value)
-
-        if (
-            isinstance(value, (list, tuple))
-            and value
-            and isinstance(value[0], BaseEstimator)
-        ):
-            return [self.convert_to_serializable(est) for est in value]
-        return value
-
-    def _deserialize_estimators_collection(
-        self, value: List[Any]
-    ) -> Union[np.ndarray, List[BaseEstimator]]:
-        # Handle list of lists (array) or flat list (meta-estimator)
-        if isinstance(value, list) and value:
-            if isinstance(value[0], list):
-                # 2D array
-                arr = []
-                for row in value:
-                    arr.append(
-                        [
-                            (
-                                self._deserialize_core(est)
-                                if isinstance(est, dict) and "estimator_class" in est
-                                else est
-                            )
-                            for est in row
-                        ]
-                    )
-                return np.array(arr, dtype=object)
-            else:
-                # Flat list
-                return [
-                    (
-                        self._deserialize_core(est)
-                        if isinstance(est, dict) and "estimator_class" in est
-                        else est
-                    )
-                    for est in value
-                ]
-        return value
-
     def _serialize_core(self, model: BaseEstimator) -> Dict[str, Any]:
         """
         Serialize a scikit-learn estimator to a dictionary, without the root-only
@@ -1299,7 +855,7 @@ class SklearnSerializer(
         for every recursive/nested estimator dict.
         """
         # Reset per-call scratch state used by _deserialize_cfnode/_resolve_birch_leaf_links.
-        self._birch_pending_leaf_links = []
+        self._reset_birch_leaf_links()
 
         estimator_class = data["estimator_class"]
         if estimator_class in NOT_SUPPORTED_ESTIMATORS:
@@ -1351,26 +907,15 @@ class SklearnSerializer(
 
             if attribute == "_tree" and rebuilds_tree:
                 continue
-            # Handle tree_ separately
-            if attr_type == "Tree":
-                model.tree_ = self._deserialize_tree(value)
-                continue
-            # Search trees (a neighbors estimator's `_tree`, KernelDensity's `tree_`), restored
-            # under the attribute's own name; their owners rebuild them after the loop.
-            if attr_type in ("KDTree", "BallTree"):
-                tree_cls = KDTree if attr_type == "KDTree" else BallTree
-                setattr(
-                    model, attribute, self._deserialize_search_tree(value, tree_cls)
-                )
-                continue
-            # Use convert_from_serializable for all attributes
+            # Every attribute, trees included (their tags are TreeSerializerMixin's; search
+            # trees' owners rebuild them after the loop).
             setattr(
                 model,
                 attribute,
                 self.convert_from_serializable(value, attr_type, attr_dtype),
             )
 
-        if estimator_class == "Birch" and self._birch_pending_leaf_links:
+        if estimator_class == "Birch" and self._pending_birch_leaf_links():
             self._resolve_birch_leaf_links()
         self._rebuild_neighbors_tree(model)
         self._rebuild_kernel_density_tree(model)
