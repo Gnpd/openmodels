@@ -215,7 +215,7 @@ def attribute_exceptions(cls: type) -> List[str]:
     """
     The `ATTRIBUTE_EXCEPTIONS` list of the first scikit-learn class in `cls`'s MRO. The
     lists are keyed by bare class name, so another package's class with the same name
-    (chemotools' `PLSRegression`) doesn't get scikit-learn's list; a subclass of a 
+    (chemotools' `PLSRegression`) doesn't get scikit-learn's list; a subclass of a
     scikit-learn class does, whatever its name.
     """
     for base in cls.__mro__:

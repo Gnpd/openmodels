@@ -75,7 +75,7 @@ _BUILTIN_TYPES: Dict[str, type] = {
 # for scalar values, which are tagged with `type(value).__name__` and written as their
 # `.item()`. Some names depend on the platform (np.longlong is "int64" on Windows and
 # "longlong" on Linux), so the C names are added for files written elsewhere. np.bool_ values
-# are tagged "bool_" (see SklearnSerializer._get_nested_types), as NumPy 2 names it "bool".
+# are tagged "bool_" (see NumpySerializerMixin._node_type), as NumPy 2 names it "bool".
 _NUMPY_SCALAR_TYPES: Dict[str, type] = {
     t.__name__: t
     for t in (
@@ -111,11 +111,24 @@ def _key_to_text(key: Any) -> str:
 def _set_items(value: Union[set, frozenset]) -> List[Any]:
     """A set's elements in the order they're written: sorted, so the same set always gives
     the same file, or sorted by repr when the elements can't be compared (e.g. 1 and "x").
-    The element types (SklearnSerializer._get_nested_types) use this same order."""
+    The element types (SerializerMixin._get_set_types) use this same order."""
     try:
         return sorted(value)
     except TypeError:
         return sorted(value, key=repr)
+
+
+# Type tags whose saved values every format gives back unchanged: a dict whose values all have
+# one of these (or are lists of them) needs no per-key types and keeps the "dict" tag.
+_PLAIN_TYPES = frozenset({"str", "int", "float", "bool", "NoneType"})
+
+
+def _is_plain_type(tag: Any) -> bool:
+    if isinstance(tag, str):
+        return tag in _PLAIN_TYPES
+    if isinstance(tag, list):
+        return all(_is_plain_type(t) for t in tag)
+    return False
 
 
 class UnsupportedValueError(SerializationError):
@@ -146,7 +159,7 @@ class SerializerMixin:
         # Recursive case: dict, list, tuple
         if isinstance(value, dict):
             # Keys are written as text, as JSON requires; a non-string key's type is recorded
-            # in the dict's type entry ("key_types", see SklearnSerializer._get_dict_types).
+            # in the dict's type entry ("key_types", see SerializerMixin._get_dict_types).
             serialized = {
                 _key_to_text(k): self.convert_to_serializable(v)
                 for k, v in value.items()
@@ -393,6 +406,162 @@ class SerializerMixin:
             )
         return obj
 
+    # --- Type maps (save side; the load side is _deserialize_typed_dict and the handlers) ---
+    def _node_type(self, item: Any) -> Any:
+        """
+        Hook: the type tag of a value a mixin knows (e.g. "MaskedArray", "csr_matrix", an
+        estimator's class name), or None to let `_get_nested_types` tag it as a container or
+        by its type name. An override checks its own types after `super()._node_type(item)`
+        returns None, so lower layers' tags come first.
+        """
+        return None
+
+    def _typed_dict_tag(self, item: dict) -> Optional[str]:
+        """
+        Hook: the tag of a dict subclass that is always saved typed and comes back as that
+        class (e.g. "Bunch"), so `_get_dict_types` writes {tag: {key: type}}; None otherwise.
+        """
+        return None
+
+    def _get_dtype(self, value: Any) -> Any:
+        """Hook: the dtype hint of a top-level value; "" (none). NumPy adds array dtypes."""
+        return ""
+
+    def _get_nested_types(self, item: Any, in_dict: bool = False) -> Any:
+        """
+        Recursively determine the type of elements within nested lists and dicts.
+
+        Parameters
+        ----------
+        item : Any
+            The item to inspect for nested types.
+        in_dict : bool
+            Whether `item` sits inside a typed dict, where a tuple is typed {"tuple": [...]}
+            so it comes back as a tuple. Elsewhere a tuple is typed as a tuple of its
+            elements' types, which formats save as a list, as before v4.
+
+        Returns
+        -------
+        Any
+            A nested list representing the types of elements in the input item.
+
+        Examples
+        ---------
+
+        [1, [1, 2, [1, 2, 3]], 2] -> ['int',['int','int','ndarray'],'int']
+        {"a": np.zeros(2), "b": (1, 2)} -> {"dict": {"a": "ndarray", "b": {"tuple": ["int", "int"]}}}
+        {"a": 1, "b": [1.0, 2.0]} -> "dict"
+
+        """
+        # Before the container checks: the mixins' own types (a dok_matrix is a dict subclass,
+        # a list of estimators is a collection, ...).
+        tag = self._node_type(item)
+        if tag is not None:
+            return tag
+
+        if isinstance(item, dict):
+            return self._get_dict_types(item)
+
+        if isinstance(item, (set, frozenset)):
+            return self._get_set_types(item)
+
+        # Handle tuples explicitly
+        if isinstance(item, tuple):
+            if in_dict:
+                return {"tuple": [self._get_nested_types(s, True) for s in item]}
+            return tuple(self._get_nested_types(subitem) for subitem in item)
+
+        # Handle lists; a UserList is saved as its plain list (see convert_to_serializable).
+        if isinstance(item, UserList):
+            item = item.data
+        if isinstance(item, list):
+            return [self._get_nested_types(subitem, in_dict) for subitem in item]
+
+        # Return the type name if it's not a list or it's an empty list
+        return type(item).__name__
+
+    def _get_set_types(self, item: Union[set, frozenset]) -> Any:
+        """Type of a set, saved as a list in `_set_items` order: "set"/"frozenset" when its
+        elements are plain JSON values, else {"set": [element types]} so they're restored.
+        """
+        kind = "frozenset" if isinstance(item, frozenset) else "set"
+        element_types = [self._get_nested_types(e, True) for e in _set_items(item)]
+        if all(_is_plain_type(t) for t in element_types):
+            return kind
+        return {kind: element_types}
+
+    def _get_dict_types(self, item: dict) -> Any:
+        """
+        Type of a dict: {"dict": {key: type}} when a value needs restoring on load, plus
+        {"key_types": {key: type}} for its non-string keys, which are saved as text (see
+        `_key_to_text`); "dict" when every key is a string and every value plain JSON. A dict
+        subclass with a `_typed_dict_tag` (a Bunch) is always typed {tag: {...}}, so it comes
+        back as that class.
+        """
+        value_types = {
+            _key_to_text(key): self._get_nested_types(value, in_dict=True)
+            for key, value in item.items()
+        }
+        key_types = {
+            _key_to_text(key): self._get_nested_types(key)
+            for key in item
+            if not isinstance(key, str)
+        }
+        tag = self._typed_dict_tag(item)
+        if tag is not None:
+            return {tag: value_types}
+        if key_types:
+            return {"dict": value_types, "key_types": key_types}
+        if all(_is_plain_type(t) for t in value_types.values()):
+            return "dict"
+        return {"dict": value_types}
+
+    def _get_nested_dtypes(self, item: Any) -> Any:
+        """dtypes for the values of a typed dict, mirroring it: a dict of them for a nested
+        dict, a list of them for a list. None when nothing inside needs one. NumPy adds the
+        arrays' dtypes (a masked array or sparse matrix records its own).
+        """
+        if isinstance(item, dict):
+            dtypes = {
+                _key_to_text(key): dtype
+                for key, value in item.items()
+                if (dtype := self._get_nested_dtypes(value)) is not None
+            }
+            return dtypes or None
+        if isinstance(item, (list, tuple)):
+            dtypes_list = [self._get_nested_dtypes(value) for value in item]
+            return dtypes_list if any(d is not None for d in dtypes_list) else None
+        return None
+
+    def _get_type_maps(self, values_dict: dict) -> tuple[dict, dict]:
+        """
+        Given a dict of raw values (e.g. model attributes or params),
+        builds the corresponding types/dtypes maps.
+        """
+        types_map = {
+            key: self._get_nested_types(value) for key, value in values_dict.items()
+        }
+        dtypes_map = {
+            key: self._get_dtype(value)
+            for key, value in values_dict.items()
+            if isinstance(value, np.ndarray)
+            or (isinstance(value, (list, tuple)) and value)  # non-empty list/tuple
+        }
+
+        # Ensure tuples are not included in dtypes_map
+        for key, value in values_dict.items():
+            if isinstance(value, tuple):
+                dtypes_map.pop(key, None)  # Remove tuples from dtypes_map
+
+        # A typed dict's dtypes mirror its values (see _get_nested_dtypes).
+        for key, value in values_dict.items():
+            if isinstance(types_map[key], dict):
+                dict_dtypes = self._get_nested_dtypes(value)
+                if dict_dtypes is not None:
+                    dtypes_map[key] = dict_dtypes
+
+        return types_map, dtypes_map
+
     def _deserialize_typed_dict(
         self,
         value: Dict[str, Any],
@@ -616,6 +785,30 @@ def _read_state_field(value: Any, spec: Any, where: str) -> Any:
 
 class NumpySerializerMixin(SerializerMixin):
     # --- Helpers ---
+    def _node_type(self, item: Any) -> Any:
+        tag = super()._node_type(item)
+        if tag is not None:
+            return tag
+        # Before any ndarray check: a masked array is an ndarray subclass.
+        if isinstance(item, np.ma.MaskedArray):
+            return "MaskedArray"
+        if isinstance(item, np.dtype):
+            # Normalize to a single stable tag: concrete np.dtype instances are actually
+            # instances of numpy-internal per-dtype subclasses (Float64DType, Int64DType,
+            # BoolDType, ...), so type(item).__name__ is not a stable/registrable tag.
+            return "dtype"
+        if isinstance(item, np.bool_):
+            # NumPy 2 names the type "bool", the tag of Python's bool; NumPy 1 named it "bool_".
+            return "bool_"
+        return None
+
+    def _get_nested_dtypes(self, item: Any) -> Any:
+        if isinstance(item, np.ma.MaskedArray):
+            return None  # records its own
+        if isinstance(item, np.ndarray):
+            return str(item.dtype)
+        return super()._get_nested_dtypes(item)
+
     def _get_dtype(self, value: Any) -> Any:
         """
         Get the dtype of a numpy array, otherwise return empty string. A list of arrays gets
@@ -876,6 +1069,20 @@ class NumpySerializerMixin(SerializerMixin):
 
 
 class ScipySerializerMixin(SerializerMixin):
+    # --- Type maps ---
+    def _node_type(self, item: Any) -> Any:
+        tag = super()._node_type(item)
+        if tag is not None:
+            return tag
+        # Every SciPy sparse container gets the one tag this mixin registers;
+        # _serialize_csr_matrix records its actual format and container.
+        return "csr_matrix" if sp.issparse(item) else None
+
+    def _get_nested_dtypes(self, item: Any) -> Any:
+        if sp.issparse(item):
+            return None  # records its own; a dok_matrix is a dict subclass
+        return super()._get_nested_dtypes(item)
+
     # --- SciPy specific serializers/deserializers  ---
     def _serialize_csr_matrix(self, value: Any) -> Dict[str, Any]:
         """

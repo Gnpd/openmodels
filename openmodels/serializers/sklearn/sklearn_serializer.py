@@ -18,11 +18,9 @@ from typing import (
     Optional,
     Union,
 )
-from collections import UserList
 import functools
 import numpy as np
 import inspect
-from scipy.sparse import issparse  # type: ignore
 
 
 import sklearn
@@ -130,8 +128,6 @@ from openmodels.serializers.base import (
     NumpySerializerMixin,
     ScipySerializerMixin,
     UnsupportedValueError,
-    _key_to_text,
-    _set_items,
 )
 import warnings
 
@@ -288,19 +284,6 @@ def _splitter_init_params(cls: type) -> List[str]:
         for p in inspect.signature(cls).parameters.values()
         if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
     ]
-
-
-# Type tags whose saved values every format gives back unchanged: a dict whose values all have
-# one of these (or are lists of them) needs no per-key types and keeps the "dict" tag.
-_PLAIN_TYPES = frozenset({"str", "int", "float", "bool", "NoneType"})
-
-
-def _is_plain_type(tag: Any) -> bool:
-    if isinstance(tag, str):
-        return tag in _PLAIN_TYPES
-    if isinstance(tag, list):
-        return all(_is_plain_type(t) for t in tag)
-    return False
 
 
 def _restore_tuple_param(estimator_cls: type, name: str, value: Any) -> Any:
@@ -516,45 +499,11 @@ class SklearnSerializer(
         """
         return supported_estimators(type_filter)
 
-    def _get_nested_types(self, item: Any, in_dict: bool = False) -> Any:
-        """
-        Recursively determine the type of elements within nested lists and dicts.
-
-        Parameters
-        ----------
-        item : Any
-            The item to inspect for nested types.
-        in_dict : bool
-            Whether `item` sits inside a typed dict, where a tuple is typed {"tuple": [...]}
-            so it comes back as a tuple. Elsewhere a tuple is typed as a tuple of its
-            elements' types, which formats save as a list, as before v4.
-
-        Returns
-        -------
-        Any
-            A nested list representing the types of elements in the input item.
-
-        Examples
-        ---------
-
-        [1, [1, 2, [1, 2, 3]], 2] -> ['int',['int','int','ndarray'],'int']
-        {"a": np.zeros(2), "b": (1, 2)} -> {"dict": {"a": "ndarray", "b": {"tuple": ["int", "int"]}}}
-        {"a": 1, "b": [1.0, 2.0]} -> "dict"
-
-        """
-        # Before the ndarray checks: a masked array is an ndarray subclass.
-        if isinstance(item, np.ma.MaskedArray):
-            return "MaskedArray"
-
-        # Before the dict check: dok_matrix is a dict subclass. Every SciPy sparse container
-        # gets the one tag ScipySerializerMixin registers; _serialize_csr_matrix records its
-        # actual format and container.
-        if issparse(item):
-            return "csr_matrix"
-
-        if isinstance(item, dict):
-            return self._get_dict_types(item)
-
+    def _node_type(self, item: Any) -> Any:
+        """scikit-learn's own type tags (see SerializerMixin._node_type)."""
+        tag = super()._node_type(item)
+        if tag is not None:
+            return tag
         # Handle np.ndarray of estimators
         if (
             isinstance(item, np.ndarray)
@@ -563,7 +512,6 @@ class SklearnSerializer(
             and isinstance(item.ravel()[0], BaseEstimator)
         ):
             return "estimators_collection"
-
         # Handle lists or tuple of estimators
         if (
             isinstance(item, (list, tuple))
@@ -571,93 +519,19 @@ class SklearnSerializer(
             and isinstance(item[0], BaseEstimator)
         ):
             return "estimators_collection"
-
-        if isinstance(item, (set, frozenset)):
-            return self._get_set_types(item)
-
-        # Handle tuples explicitly
-        if isinstance(item, tuple):
-            if in_dict:
-                return {"tuple": [self._get_nested_types(s, True) for s in item]}
-            return tuple(self._get_nested_types(subitem) for subitem in item)
-
-        # Handle lists; a UserList is saved as its plain list (see convert_to_serializable).
-        if isinstance(item, UserList):
-            item = item.data
-        if isinstance(item, list):
-            return [self._get_nested_types(subitem, in_dict) for subitem in item]
-
-        elif isinstance(item, BaseEstimator):
+        if isinstance(item, BaseEstimator):
             # For estimators, return their class name instead of just 'BaseEstimator'
             return item.__class__.__name__
-        elif isinstance(item, np.dtype):
-            # Normalize to a single stable tag: concrete np.dtype instances are actually
-            # instances of numpy-internal per-dtype subclasses (Float64DType, Int64DType,
-            # BoolDType, ...), so type(item).__name__ is not a stable/registrable tag.
-            return "dtype"
-        elif isinstance(item, np.bool_):
-            # NumPy 2 names the type "bool", the tag of Python's bool; NumPy 1 named it "bool_".
-            return "bool_"
-        elif isinstance(item, _SPLITTER_BASES):
+        if isinstance(item, _SPLITTER_BASES):
             return "cv_splitter"
-        else:
-            # Return the type name if it's not a list or it's an empty list
-            return type(item).__name__
-
-    def _get_set_types(self, item: Union[set, frozenset]) -> Any:
-        """Type of a set, saved as a list in `_set_items` order: "set"/"frozenset" when its
-        elements are plain JSON values, else {"set": [element types]} so they're restored.
-        """
-        kind = "frozenset" if isinstance(item, frozenset) else "set"
-        element_types = [self._get_nested_types(e, True) for e in _set_items(item)]
-        if all(_is_plain_type(t) for t in element_types):
-            return kind
-        return {kind: element_types}
-
-    def _get_dict_types(self, item: dict) -> Any:
-        """
-        Type of a dict: {"dict": {key: type}} when a value needs restoring on load, plus
-        {"key_types": {key: type}} for its non-string keys, which are saved as text (see
-        `_key_to_text`); "dict" when every key is a string and every value plain JSON. A Bunch
-        is always typed {"Bunch": {...}}, so it comes back as a Bunch.
-        """
-        value_types = {
-            _key_to_text(key): self._get_nested_types(value, in_dict=True)
-            for key, value in item.items()
-        }
-        key_types = {
-            _key_to_text(key): self._get_nested_types(key)
-            for key in item
-            if not isinstance(key, str)
-        }
-        if isinstance(item, Bunch):
-            return {"Bunch": value_types}
-        if key_types:
-            return {"dict": value_types, "key_types": key_types}
-        if all(_is_plain_type(t) for t in value_types.values()):
-            return "dict"
-        return {"dict": value_types}
-
-    def _get_nested_dtypes(self, item: Any) -> Any:
-        """dtypes for the values of a typed dict, mirroring it: an array's dtype, a dict of
-        them for a nested dict, a list of them for a list. None when nothing inside needs one
-        (a masked array or sparse matrix records its own; dok_matrix is a dict subclass).
-        """
-        if isinstance(item, np.ma.MaskedArray) or issparse(item):
-            return None
-        if isinstance(item, np.ndarray):
-            return str(item.dtype)
-        if isinstance(item, dict):
-            dtypes = {
-                _key_to_text(key): dtype
-                for key, value in item.items()
-                if (dtype := self._get_nested_dtypes(value)) is not None
-            }
-            return dtypes or None
-        if isinstance(item, (list, tuple)):
-            dtypes_list = [self._get_nested_dtypes(value) for value in item]
-            return dtypes_list if any(d is not None for d in dtypes_list) else None
         return None
+
+    def _typed_dict_tag(self, item: dict) -> Optional[str]:
+        # A Bunch (e.g. Voting*/Stacking*'s named_estimators_) comes back as a Bunch, see
+        # convert_from_serializable.
+        if isinstance(item, Bunch):
+            return "Bunch"
+        return super()._typed_dict_tag(item)
 
     def _serialize_values(
         self, model: BaseEstimator, values: dict, types_map: dict
@@ -709,35 +583,6 @@ class SklearnSerializer(
             }
         return serialized
 
-    def _get_type_maps(self, values_dict: dict) -> tuple[dict, dict]:
-        """
-        Given a dict of raw values (e.g. model attributes or params),
-        builds the corresponding types/dtypes maps.
-        """
-        types_map = {
-            key: self._get_nested_types(value) for key, value in values_dict.items()
-        }
-        dtypes_map = {
-            key: self._get_dtype(value)
-            for key, value in values_dict.items()
-            if isinstance(value, np.ndarray)
-            or (isinstance(value, (list, tuple)) and value)  # non-empty list/tuple
-        }
-
-        # Ensure tuples are not included in dtypes_map
-        for key, value in values_dict.items():
-            if isinstance(value, tuple):
-                dtypes_map.pop(key, None)  # Remove tuples from dtypes_map
-
-        # A typed dict's dtypes mirror its values (see _get_nested_dtypes).
-        for key, value in values_dict.items():
-            if isinstance(types_map[key], dict):
-                dict_dtypes = self._get_nested_dtypes(value)
-                if dict_dtypes is not None:
-                    dtypes_map[key] = dict_dtypes
-
-        return types_map, dtypes_map
-
     def convert_from_serializable(
         self, value: Any, value_type: Any = "none", value_dtype: Optional[str] = None
     ) -> Any:
@@ -762,7 +607,7 @@ class SklearnSerializer(
         ):
             return self._deserialize_kernel(value)
         # A Bunch (e.g. Voting*/Stacking*'s named_estimators_) is typed like a dict, under
-        # its own name (see _get_dict_types).
+        # its own name (see _typed_dict_tag).
         if (
             isinstance(value_type, dict)
             and len(value_type) == 1
