@@ -151,12 +151,18 @@ def test_serialize_non_estimator_raises_serialization_error():
     assert isinstance(exc_info.value.__cause__, AttributeError)
 
 
-def test_serialize_unencodable_param_raises_serialization_error():
+@pytest.mark.parametrize("format_name", ["json", "pickle", "msgpack", "yaml"])
+def test_serialize_unencodable_param_raises_serialization_error(format_name):
+    # Refused by the serializer, before any format sees it: pickle included.
+    if format_name in ("msgpack", "yaml"):
+        pytest.importorskip(format_name)
     manager = SerializationManager(SklearnSerializer())
     model = FunctionTransformer(kw_args={"w": _Unencodable()})
-    with pytest.raises(SerializationError, match="not JSON serializable") as exc_info:
-        manager.serialize(model, format_name="json")
-    assert isinstance(exc_info.value.__cause__, TypeError)
+    with pytest.raises(
+        SerializationError,
+        match=r"FunctionTransformer\.kw_args \(test\.test_core\._Unencodable\)",
+    ):
+        manager.serialize(model, format_name=format_name)
 
 
 def test_deserialize_malformed_model_raises_deserialization_error():

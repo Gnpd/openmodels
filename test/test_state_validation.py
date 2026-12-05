@@ -36,6 +36,7 @@ pytestmark = pytest.mark.filterwarnings("ignore")
 
 X, y = load_iris(return_X_y=True)
 X_SPARSE = csr_matrix(X)
+K = X @ X.T  # train-by-train kernel matrix, for kernel="precomputed"
 A = "attributes"
 
 
@@ -54,6 +55,11 @@ MODELS: Dict[str, tuple] = {
         "predict_proba",
     ),
     "svc_sparse": (lambda: SVC().fit(X_SPARSE, y), X_SPARSE, "predict"),
+    "svc_precomputed": (
+        lambda: SVC(kernel="precomputed").fit(K, y),
+        K,
+        "predict",
+    ),
     "nusvc": (lambda: NuSVC().fit(X, y), X, "predict"),
     "svr": (lambda: SVR().fit(X, X[:, 3]), X, "predict"),
     "ocsvm": (lambda: OneClassSVM().fit(X), X, "predict"),
@@ -63,6 +69,12 @@ MODELS: Dict[str, tuple] = {
         lambda: MiniBatchKMeans(3, n_init=1, random_state=0).fit(X),
         X,
         "predict",
+    ),
+    # partial_fit passes _counts to Cython as weight_sums, written at each sample's label.
+    "minibatch_kmeans_partial_fit": (
+        lambda: MiniBatchKMeans(3, n_init=1, random_state=0).fit(X),
+        X,
+        "partial_fit",
     ),
     "bisecting_kmeans": (
         lambda: BisectingKMeans(3, random_state=0).fit(X),
@@ -227,6 +239,12 @@ CASES: Dict[str, tuple] = {
         _drop_sv_rows,
         "has 10 support vectors",
     ),
+    "svc_precomputed_support_out_of_range": (
+        # With a precomputed kernel, libsvm reads column support_[i] of X unchecked.
+        "svc_precomputed",
+        _set("support_", lambda v: [10**7] * len(v)),
+        "support_ indexes training samples outside [0, 150)",
+    ),
     "nusvc_dual_coef_short": (
         "nusvc",
         _set("_dual_coef_", lambda rows: _cols(rows, 5)),
@@ -283,6 +301,16 @@ CASES: Dict[str, tuple] = {
         "minibatch_kmeans",
         _set("cluster_centers_", lambda rows: _widen(rows, 100)),
         "cluster_centers_ has shape (3, 104)",
+    ),
+    "minibatch_kmeans_counts_short": (
+        "minibatch_kmeans_partial_fit",
+        _set("_counts", lambda v: v[:1]),
+        "_counts has shape (1,), expected (3,)",
+    ),
+    "minibatch_kmeans_counts_2d": (
+        "minibatch_kmeans_partial_fit",
+        _set("_counts", lambda v: [v]),
+        "_counts has shape (1, 3), expected (3,)",
     ),
     "bisecting_kmeans_tree_center_wide": (
         "bisecting_kmeans",

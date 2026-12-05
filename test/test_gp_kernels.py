@@ -66,6 +66,24 @@ def test_gpc_matern_roundtrips():
     np.testing.assert_allclose(loaded.predict_proba(X), model.predict_proba(X))
 
 
+def test_exp_sine_squared_roundtrips_in_gaussian_processes():
+    # Periodic 1-D data; the noise term keeps the kernel matrix positive definite.
+    x = np.linspace(0, 6, 40).reshape(-1, 1)
+    y = np.sin(2 * x).ravel()
+    kernel = K.ExpSineSquared() + K.WhiteKernel(0.1)
+
+    regressor = GaussianProcessRegressor(kernel=kernel, random_state=0).fit(x, y)
+    loaded = _roundtrip(regressor)
+    assert type(loaded.kernel_.k1) is K.ExpSineSquared
+    np.testing.assert_allclose(loaded.predict(x), regressor.predict(x))
+
+    classifier = GaussianProcessClassifier(kernel=kernel, random_state=0)
+    classifier.fit(x, (y > 0).astype(int))
+    np.testing.assert_allclose(
+        _roundtrip(classifier).predict_proba(x), classifier.predict_proba(x)
+    )
+
+
 @pytest.mark.parametrize(
     "kernel",
     [K.Matern(), K.ExpSineSquared(), K.RationalQuadratic()],

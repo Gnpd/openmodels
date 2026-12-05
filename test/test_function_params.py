@@ -4,6 +4,7 @@ Functions passed as parameters must load as the identical object: NumPy/SciPy uf
 plain functions. Builtins are outside the function allowlist unless explicitly trusted.
 """
 
+import functools
 import importlib
 import json
 
@@ -14,6 +15,7 @@ from sklearn.cluster import FeatureAgglomeration
 from sklearn.compose import TransformedTargetRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.preprocessing import FunctionTransformer
+from sklearn.utils import check_array
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError, SerializationError
@@ -231,3 +233,56 @@ def test_array_function_written_by_earlier_versions_loads(name, expected):
 def test_array_function_refused(value):
     with pytest.raises(DeserializationError, match="Unknown NumPy function"):
         SklearnSerializer().convert_from_serializable(value, "_ArrayFunctionDispatcher")
+
+
+# ==== functools.partial ====
+# HistGradientBoosting with categorical features holds FunctionTransformer(partial(check_array,
+# ...)). A partial is saved as its function (through the same allowlist as any function) plus
+# its args and keywords, typed like any other value.
+
+
+def _partial_roundtrip(func, data=X):
+    model = FunctionTransformer(func=func).fit(data)
+    loaded = _roundtrip(model)
+    assert isinstance(loaded.func, functools.partial)
+    np.testing.assert_array_equal(loaded.transform(data), model.transform(data))
+    assert loaded.transform(data).dtype == model.transform(data).dtype
+    return loaded.func
+
+
+def test_partial_with_keywords_roundtrips():
+    original = functools.partial(
+        check_array, dtype=[np.float64], ensure_all_finite=False
+    )
+    loaded = _partial_roundtrip(original)
+    assert loaded.func is check_array
+    assert loaded.args == ()
+    assert loaded.keywords == original.keywords
+
+
+def test_partial_with_positional_args_roundtrips():
+    loaded = _partial_roundtrip(functools.partial(np.power, 2.0))
+    assert loaded.func is np.power
+    assert loaded.args == (2.0,)
+
+
+def test_partial_with_an_array_arg_keeps_its_dtype():
+    weights = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+    loaded = _partial_roundtrip(
+        functools.partial(np.multiply, weights), data=X.astype(np.float32)
+    )
+    assert loaded.args[0].dtype == np.float32
+    np.testing.assert_array_equal(loaded.args[0], weights)
+
+
+def test_partial_of_a_disallowed_function_in_a_file_refused():
+    _reexported("sklearn.datasets._base", "makedirs")
+    manager = SerializationManager(SklearnSerializer())
+    model = FunctionTransformer(func=functools.partial(np.power, 2.0)).fit(X)
+    data = json.loads(manager.serialize(model))
+    data["params"]["func"]["partial"]["func"] = {
+        "module": "sklearn.datasets._base",
+        "name": "makedirs",
+    }
+    with pytest.raises(DeserializationError, match="defined in 'os'"):
+        manager.deserialize(json.dumps(data))

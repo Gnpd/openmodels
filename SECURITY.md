@@ -60,7 +60,8 @@ default, it's human-readable, and it doesn't carry this risk.
 ### Fitted state
 
 scikit-learn's compiled code uses fitted state (tree nodes, support vectors, cluster centers,
-sparse matrices) without bounds checks. Loading checks that this state is consistent and
+sparse matrices) and training state (e.g. `MiniBatchKMeans`'s cluster counts), and NumPy uses
+random generator states, without bounds checks. Loading checks that this state is consistent and
 raises `DeserializationError` if it isn't. If you find a file that loads and then crashes or
 hangs a model, please report it as a vulnerability.
 
@@ -74,7 +75,9 @@ Some estimators take a function as a parameter, e.g. a `FunctionTransformer`'s `
 a module named by the file, and only accepts functions from numpy, scipy, scikit-learn and the
 packages of your registered `custom_estimators`, checked against the module each function is
 defined in, so functions those packages merely re-export (e.g. `os.makedirs`) are refused. Any
-other function reference raises `DeserializationError`.
+other function reference raises `DeserializationError`. A `functools.partial`, and a scorer's
+metric (`scoring=make_scorer(fbeta_score, beta=2)`), are loaded the same way, with arguments
+from the file, as a `FunctionTransformer`'s `kw_args` already are.
 
 To load models that use your own functions, list their modules explicitly:
 `SklearnSerializer(trusted_function_modules=["mypkg"])`. Those modules (and their submodules)

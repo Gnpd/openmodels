@@ -16,14 +16,21 @@ from collections import UserList
 from types import ModuleType
 
 import numpy as np
-from scipy.sparse import csr_matrix, csc_matrix, csr_array, csc_array  # type: ignore
+import scipy.sparse as sp  # type: ignore
+from scipy.sparse import csr_matrix, csr_array  # type: ignore
 from scipy.interpolate import interp1d, BSpline  # type: ignore
 from scipy.stats._distn_infrastructure import rv_frozen  # type: ignore
 import scipy.stats  # type: ignore
 
-from typing import Any, Optional, Callable, Dict, Set
+from typing import Any, Optional, Callable, Dict, List, Set, Union
 
 from openmodels.exceptions import DeserializationError, SerializationError
+
+# SciPy sparse formats, each with a *_matrix and a *_array class.
+_SPARSE_FORMATS = ("csr", "csc", "coo", "lil", "bsr", "dia", "dok")
+_SPARSE_MATRIX_TYPES = tuple(getattr(sp, f"{f}_matrix") for f in _SPARSE_FORMATS)
+_SPARSE_ARRAY_TYPES = tuple(getattr(sp, f"{f}_array") for f in _SPARSE_FORMATS)
+_SPARSE_TYPES = _SPARSE_MATRIX_TYPES + _SPARSE_ARRAY_TYPES
 
 # Top-level packages whose (already-imported) functions a model file may reference, e.g. a
 # SelectKBest score_func such as sklearn.feature_selection.chi2.
@@ -99,6 +106,27 @@ def _key_to_text(key: Any) -> str:
     )
 
 
+def _set_items(value: Union[set, frozenset]) -> List[Any]:
+    """A set's elements in the order they're written: sorted, so the same set always gives
+    the same file, or sorted by repr when the elements can't be compared (e.g. 1 and "x").
+    The element types (SklearnSerializer._get_nested_types) use this same order."""
+    try:
+        return sorted(value)
+    except TypeError:
+        return sorted(value, key=repr)
+
+
+class UnsupportedValueError(SerializationError):
+    """A value no handler serializes. `SklearnSerializer` re-raises it as a
+    `SerializationError` naming the estimator param or attribute that holds it."""
+
+    def __init__(self, value: Any):
+        self.type_name = f"{type(value).__module__}.{type(value).__qualname__}"
+        super().__init__(
+            f"Can't serialize a {self.type_name} object: no handler for this type"
+        )
+
+
 class SerializerMixin:
     """
     Base mixin providing recursive serialization and native Python object
@@ -137,7 +165,12 @@ class SerializerMixin:
         if isinstance(value, UserList):
             return self.convert_to_serializable(value.data)
 
-        return value
+        # What every format writes natively. Anything else has no handler: refused here, so
+        # pickle doesn't store the object silently, nor JSON/msgpack/YAML fail with a raw
+        # TypeError.
+        if value is None or isinstance(value, (str, int, float)):  # bool is an int
+            return value
+        raise UnsupportedValueError(value)
 
     def convert_from_serializable(
         self, value: Any, value_type: Any = "none", value_dtype: Optional[str] = None
@@ -183,6 +216,18 @@ class SerializerMixin:
                         value, value_type["tuple"], value_dtype
                     )
                 )
+            # A set whose elements need restoring (NumPy scalars, tuples, ...): {"set": [types]}
+            # or {"frozenset": [types]}, in the order `_set_items` wrote the elements.
+            set_kind = next(iter(value_type)) if len(value_type) == 1 else None
+            if (
+                set_kind in ("set", "frozenset")
+                and isinstance(value_type[set_kind], list)
+                and isinstance(value, list)
+            ):
+                items = self.convert_from_serializable(
+                    value, value_type[set_kind], value_dtype
+                )
+                return set(items) if set_kind == "set" else frozenset(items)
 
         if isinstance(value_type, str):
             for typ_name, handler in self._get_deserializer_handlers():
@@ -200,6 +245,18 @@ class SerializerMixin:
     def _deserialize_slice(self, value):
         # slice() takes positional arguments only.
         return slice(value.get("start"), value.get("stop"), value.get("step"))
+
+    def _serialize_set(self, value: Union[set, frozenset]) -> List[Any]:
+        """A set or frozenset as a list (JSON and MessagePack have no set type), in
+        `_set_items` order. Its type entry says which it was."""
+        return [self.convert_to_serializable(v) for v in _set_items(value)]
+
+    def _deserialize_set(self, value: Any) -> set:
+        # A list, or a native set in YAML files written before sets were saved as lists.
+        return set(value)
+
+    def _deserialize_frozenset(self, value: Any) -> frozenset:
+        return frozenset(value)
 
     def _serialize_type(self, value: type):
         return {"type_name": value.__name__}
@@ -410,6 +467,7 @@ class SerializerMixin:
         """Each mixin extends this list."""
         return [
             (slice, self._serialize_slice),
+            ((set, frozenset), self._serialize_set),
             (type, self._serialize_type),
             (Callable, self._serialize_function),
         ]
@@ -420,6 +478,8 @@ class SerializerMixin:
             ("float", float),
             ("int", int),
             ("slice", self._deserialize_slice),
+            ("set", self._deserialize_set),
+            ("frozenset", self._deserialize_frozenset),
             ("str", str),
             ("type", self._deserialize_type),
             ("tuple", tuple),
@@ -432,6 +492,97 @@ class SerializerMixin:
             ("builtin_function_or_method", self._deserialize_function),
             ("method", self._deserialize_function),
         ]
+
+
+# Random generator state, field by field. NumPy doesn't check a state's buffer index when it's
+# set: an MT19937 `pos` outside 0-624 or a Philox `buffer_pos` outside 0-4 makes the next draw
+# read outside the buffer (and can crash the process), so every field is checked on load before
+# NumPy sees it. Field specs: ("uint32"|"uint64", length) for an array, ("int", low, high) for a
+# bounded integer, ("bigint", bits) for an unsigned integer too wide for msgpack (PCG64's
+# 128-bit state and increment), written as a decimal string.
+_MT19937_KEY_LENGTH = 624
+_PCG64_STATE = {
+    "state": {"state": ("bigint", 128), "inc": ("bigint", 128)},
+    "has_uint32": ("int", 0, 1),
+    "uinteger": ("int", 0, 2**32 - 1),
+}
+_BIT_GENERATOR_STATE: Dict[str, Dict[str, Any]] = {
+    "MT19937": {
+        "state": {
+            "key": ("uint32", _MT19937_KEY_LENGTH),
+            "pos": ("int", 0, _MT19937_KEY_LENGTH),
+        }
+    },
+    "PCG64": _PCG64_STATE,
+    "PCG64DXSM": _PCG64_STATE,
+    "Philox": {
+        "state": {"counter": ("uint64", 4), "key": ("uint64", 2)},
+        "buffer": ("uint64", 4),
+        "buffer_pos": ("int", 0, 4),
+        "has_uint32": ("int", 0, 1),
+        "uinteger": ("int", 0, 2**32 - 1),
+    },
+    "SFC64": {
+        "state": {"state": ("uint64", 4)},
+        "has_uint32": ("int", 0, 1),
+        "uinteger": ("int", 0, 2**32 - 1),
+    },
+}
+_UINT_BITS = {"uint32": 32, "uint64": 64}
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, (int, np.integer)) and not isinstance(
+        value, (bool, np.bool_)
+    )
+
+
+def _write_state_field(value: Any, spec: Any) -> Any:
+    """A bit generator state field, as `_BIT_GENERATOR_STATE` describes it, in plain values."""
+    if isinstance(spec, dict):
+        return {key: _write_state_field(value[key], sub) for key, sub in spec.items()}
+    if spec[0] in _UINT_BITS:
+        return [int(v) for v in np.asarray(value).ravel()]
+    if spec[0] == "bigint":
+        return str(int(value))
+    return int(value)
+
+
+def _read_state_field(value: Any, spec: Any, where: str) -> Any:
+    """Inverse of `_write_state_field`, checking every value against the spec."""
+
+    def invalid(why: str) -> DeserializationError:
+        return DeserializationError(f"Invalid random generator state: {where} {why}")
+
+    if isinstance(spec, dict):
+        if not isinstance(value, dict) or set(value) != set(spec):
+            raise invalid(f"must have exactly the keys {sorted(spec)}")
+        return {
+            key: _read_state_field(value[key], sub, f"{where}.{key}")
+            for key, sub in spec.items()
+        }
+    kind = spec[0]
+    if kind in _UINT_BITS:
+        if (
+            not isinstance(value, (list, tuple))
+            or len(value) != spec[1]
+            or not all(_is_int(v) and 0 <= v < 2 ** _UINT_BITS[kind] for v in value)
+        ):
+            raise invalid(f"must be {spec[1]} {kind} values")
+        return np.array(value, dtype=kind)
+    if kind == "bigint":
+        if (
+            not isinstance(value, str)
+            or not value.isdigit()
+            or not value.isascii()
+            or len(value) > 40
+            or int(value) >= 2 ** spec[1]
+        ):
+            raise invalid(f"must be an unsigned {spec[1]}-bit integer, as decimal text")
+        return int(value)
+    if not _is_int(value) or not spec[1] <= value <= spec[2]:
+        raise invalid(f"must be an integer from {spec[1]} to {spec[2]}")
+    return int(value)
 
 
 class NumpySerializerMixin(SerializerMixin):
@@ -485,21 +636,77 @@ class NumpySerializerMixin(SerializerMixin):
     def _serialize_ndarray(self, value: np.ndarray):
         return self.convert_to_serializable(value.tolist())
 
+    @staticmethod
+    def _empty_ndarray_form(value: np.ndarray) -> Optional[Dict[str, Any]]:
+        """
+        `{"shape", "dtype"}` for an empty array its nested lists can't rebuild: they lose
+        every dimension after the first 0, so (0, 5) is [], which loads as (0,). None for
+        any other array, including the empty ones the lists do rebuild, (0,) or (2, 0).
+
+        Only written where the reader decodes the value by its `ndarray` tag (see
+        `SklearnSerializer._keep_empty_array_shapes`); handlers that rebuild their own
+        arrays (Tree, TreePredictor, ...) keep getting lists.
+        """
+        if value.size == 0 and np.shape(value.tolist()) != value.shape:
+            return {"shape": list(value.shape), "dtype": str(value.dtype)}
+        return None
+
+    @staticmethod
+    def _parse_dtype(text: str) -> np.dtype:
+        """
+        A dtype from its `str(dtype)`. A structured dtype (e.g. HDBSCAN's
+        `_single_linkage_tree_`) is written as a list of `(name, type)` tuples, which is a
+        plain literal: it's parsed with `ast.literal_eval`, never `eval`.
+        """
+        structured = text.startswith("[")
+        try:
+            return np.dtype(ast.literal_eval(text) if structured else text)
+        except (ValueError, TypeError, SyntaxError) as e:
+            kind = "structured dtype" if structured else "dtype"
+            raise DeserializationError(f"Invalid {kind} {text!r}: {e}") from e
+
+    def _deserialize_empty_ndarray(self, value: dict) -> np.ndarray:
+        """Inverse of the `{"shape", "dtype"}` form `_serialize_ndarray` writes for an empty
+        array whose nested lists can't keep its shape."""
+        if set(value) != {"shape", "dtype"}:
+            raise DeserializationError(
+                f"Invalid empty array in the model file: expected the keys "
+                f"['dtype', 'shape'], got {sorted(map(str, value))}"
+            )
+        shape, dtype = value["shape"], value["dtype"]
+        if (
+            not isinstance(shape, (list, tuple))
+            or not all(_is_int(n) and n >= 0 for n in shape)
+            or 0 not in shape
+        ):
+            raise DeserializationError(
+                f"Invalid empty array in the model file: shape {shape!r} must be a list of "
+                "non-negative integers with at least one 0"
+            )
+        if not isinstance(dtype, str):
+            raise DeserializationError(
+                f"Invalid empty array in the model file: dtype {dtype!r} isn't text"
+            )
+        parsed = self._parse_dtype(dtype)
+        try:
+            return np.empty(tuple(int(n) for n in shape), dtype=parsed)
+        except (ValueError, TypeError, OverflowError) as e:
+            # More dimensions than NumPy supports, or a dimension wider than intp.
+            raise DeserializationError(
+                f"Invalid empty array in the model file: shape {shape!r}: {e}"
+            ) from e
+
     def _deserialize_ndarray(self, value, value_dtype=None):
         """
-        Rebuild an array from its nested lists and the `str(dtype)` written next to it. A
-        structured dtype (e.g. HDBSCAN's `_single_linkage_tree_`) is written as a list of
-        `(name, type)` tuples, which is a plain literal: it's parsed with `ast.literal_eval`
-        (never `eval`), and each row goes back to a tuple, as NumPy requires for records.
-        Only 1-D structured arrays are supported, which is what scikit-learn stores.
+        Rebuild an array from its nested lists and the `str(dtype)` written next to it, or an
+        empty array from its `{"shape", "dtype"}`. A structured array's rows go back to
+        tuples, as NumPy requires for records. Only 1-D structured arrays are supported, which
+        is what scikit-learn stores.
         """
+        if isinstance(value, dict):
+            return self._deserialize_empty_ndarray(value)
         if value_dtype and value_dtype.startswith("["):
-            try:
-                dtype = np.dtype(ast.literal_eval(value_dtype))
-            except (ValueError, TypeError, SyntaxError) as e:
-                raise DeserializationError(
-                    f"Invalid structured dtype {value_dtype!r}: {e}"
-                ) from e
+            dtype = self._parse_dtype(value_dtype)
             return np.array([tuple(row) for row in value], dtype=dtype)
         return np.array(value, dtype=(value_dtype or None))
 
@@ -507,9 +714,76 @@ class NumpySerializerMixin(SerializerMixin):
         return value.item()
 
     def _deserialize_randomstate(self, value):
+        """
+        A RandomState is saved as its `get_state()` tuple: ("MT19937", key, pos, has_gauss,
+        cached_gaussian). Each field is checked before `set_state`, which doesn't check `pos`
+        (see `_BIT_GENERATOR_STATE`).
+        """
+        if not isinstance(value, (list, tuple)) or len(value) != 5:
+            raise DeserializationError(
+                "Invalid RandomState in the model file: expected 5 fields"
+            )
+        name, key, pos, has_gauss, gauss = value
+        if name != "MT19937":
+            raise DeserializationError(
+                f"Invalid RandomState in the model file: bit generator {name!r}"
+            )
+        mt = _read_state_field(
+            {"key": key, "pos": pos},
+            _BIT_GENERATOR_STATE["MT19937"]["state"],
+            "RandomState",
+        )
+        has_gauss = _read_state_field(has_gauss, ("int", 0, 1), "RandomState.has_gauss")
+        if not isinstance(gauss, (int, float)) or isinstance(gauss, bool):
+            raise DeserializationError(
+                "Invalid RandomState in the model file: cached gaussian isn't a number"
+            )
         rs = np.random.RandomState()
-        rs.set_state(tuple(value))
+        rs.set_state((name, mt["key"], mt["pos"], has_gauss, float(gauss)))
         return rs
+
+    def _serialize_generator(self, value: np.random.Generator) -> Dict[str, Any]:
+        """
+        A `np.random.Generator` as its bit generator's class name and state, field by field
+        (`_BIT_GENERATOR_STATE`). Only NumPy's own bit generators are supported.
+        """
+        bit_generator = value.bit_generator
+        name = type(bit_generator).__name__
+        spec = _BIT_GENERATOR_STATE.get(name)
+        if spec is None or type(bit_generator) is not getattr(np.random, name, None):
+            raise SerializationError(
+                f"Can't serialize a Generator using {type(bit_generator).__qualname__}: only "
+                f"NumPy's {', '.join(sorted(_BIT_GENERATOR_STATE))} are supported"
+            )
+        state = bit_generator.state
+        return {
+            "bit_generator": name,
+            "state": {
+                key: _write_state_field(state[key], sub) for key, sub in spec.items()
+            },
+        }
+
+    def _deserialize_generator(self, value: Any) -> np.random.Generator:
+        """
+        Inverse of `_serialize_generator`. The bit generator's name must be one of NumPy's
+        (looked up on the already-imported `numpy.random`), and every state field is checked
+        before NumPy sets it.
+        """
+        name = value.get("bit_generator") if isinstance(value, dict) else None
+        spec = _BIT_GENERATOR_STATE.get(name) if isinstance(name, str) else None
+        if spec is None or not isinstance(name, str):
+            raise DeserializationError(
+                f"Unknown random bit generator {name!r} in the model file"
+            )
+        state = _read_state_field(value.get("state"), spec, name)
+        bit_generator = getattr(np.random, name)(0)
+        try:
+            bit_generator.state = {"bit_generator": name, **state}
+        except (TypeError, ValueError, OverflowError) as e:
+            raise DeserializationError(
+                f"Invalid {name} state in the model file: {e}"
+            ) from e
+        return np.random.Generator(bit_generator)
 
     def _serialize_numpy_function(self, value):
         # NumPy array functions (np.std, np.linalg.norm, ...). The module is recorded because
@@ -555,6 +829,7 @@ class NumpySerializerMixin(SerializerMixin):
                 np.random.RandomState,
                 lambda v: [self.convert_to_serializable(x) for x in v.get_state()],
             ),
+            (np.random.Generator, self._serialize_generator),
             (type(np.mean), self._serialize_numpy_function),
         ] + super()._get_serializer_handlers()
 
@@ -566,21 +841,39 @@ class NumpySerializerMixin(SerializerMixin):
             ("dtype", np.dtype),
             ("Float64DType", np.dtype),
             ("RandomState", self._deserialize_randomstate),
+            ("Generator", self._deserialize_generator),
             ("_ArrayFunctionDispatcher", self._deserialize_numpy_function),
         ] + super()._get_deserializer_handlers()
 
 
 class ScipySerializerMixin(SerializerMixin):
     # --- SciPy specific serializers/deserializers  ---
-    def _serialize_csr_matrix(self, value: csr_matrix):
+    def _serialize_csr_matrix(self, value: Any) -> Dict[str, Any]:
+        """
+        Any SciPy sparse matrix or array, as CSR data (the one encoding on the wire) plus the
+        original `format` ("csr", "coo", ...) and `container` ("matrix" for the *_matrix
+        classes, "array" for *_array), and a BSR's `blocksize`, so it loads back as the same
+        class. Readers older than format 4.1 ignore the extra keys and load a csr_matrix.
+        """
+        if value.ndim != 2:
+            raise SerializationError(
+                f"Can't serialize a {value.ndim}-D sparse array: only 2-D is supported"
+            )
         csr_value = csr_matrix(value)
-        return {
+        serialized = {
             "data": self.convert_to_serializable(csr_value.data),
             "indptr": self.convert_to_serializable(csr_value.indptr.astype(np.int32)),
             "indices": self.convert_to_serializable(csr_value.indices.astype(np.int32)),
             "shape": self.convert_to_serializable(csr_value.shape),
             "dtype": str(csr_value.data.dtype),
+            "format": value.format,
+            "container": (
+                "array" if isinstance(value, _SPARSE_ARRAY_TYPES) else "matrix"
+            ),
         }
+        if value.format == "bsr":
+            serialized["blocksize"] = [int(b) for b in value.blocksize]
+        return serialized
 
     def _deserialize_csr_matrix(self, value, value_dtype=None):
         dtype = value.get("dtype", None) or value_dtype or np.float64
@@ -596,7 +889,23 @@ class ScipySerializerMixin(SerializerMixin):
         # matrix-vector product at predict) then read x[indices[j]] unchecked. The full check
         # also range-checks every column index and that indptr is non-decreasing.
         matrix.check_format(full_check=True)
-        return matrix
+        # Files written before format 4.1 have neither key: they always meant csr_matrix.
+        sparse_format = value.get("format", "csr")
+        container = value.get("container", "matrix")
+        if sparse_format not in _SPARSE_FORMATS or container not in ("matrix", "array"):
+            raise DeserializationError(
+                f"Unknown sparse format {sparse_format!r} or container {container!r} in "
+                f"the model file"
+            )
+        result: Any = csr_array(matrix) if container == "array" else matrix
+        # Restoring the format the user chose: SciPy's efficiency warnings (e.g. a DIA matrix
+        # with many diagonals) were already shown when they built it.
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", sp.SparseEfficiencyWarning)
+            if sparse_format == "bsr" and value.get("blocksize") is not None:
+                # tobsr checks that the block size divides the shape.
+                return result.tobsr(blocksize=tuple(int(b) for b in value["blocksize"]))
+            return result.asformat(sparse_format)
 
     def _serialize_interp1d(self, value: interp1d):
         fill_value = getattr(value, "fill_value", np.nan)
@@ -687,14 +996,10 @@ class ScipySerializerMixin(SerializerMixin):
     def _get_serializer_handlers(self):
         return [
             (BSpline, self._serialize_bspline),
-            # csr_matrix is the only sparse container openmodels round-trips on the wire, but
-            # any scipy sparse container (the older *_matrix family or the newer array-API
-            # *_array family) is accepted here - _serialize_csr_matrix normalizes it to csr via
-            # the csr_matrix(value) constructor, which accepts any sparse-like input.
-            (
-                (csr_matrix, csc_matrix, csr_array, csc_array),
-                self._serialize_csr_matrix,
-            ),
+            # Every SciPy sparse class, *_matrix and *_array: written as CSR data plus its format
+            # and container (see _serialize_csr_matrix). Before the dict handling in super():
+            # dok_matrix is a dict subclass.
+            (_SPARSE_TYPES, self._serialize_csr_matrix),
             (interp1d, self._serialize_interp1d),
             (rv_frozen, self._serialize_scipy_dist),
         ] + super()._get_serializer_handlers()

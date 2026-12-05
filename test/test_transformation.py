@@ -4,14 +4,14 @@ import numpy as np
 from sklearn.utils.discovery import all_estimators
 from sklearn.datasets import make_classification
 from sklearn.feature_extraction import FeatureHasher
-from openmodels.test_helpers import (
-    run_test_model,
-    run_test_label_binarizer,
-    test_multilabelbinarizer_minimal,
-    test_feature_hasher_serialization,
-    test_generic_univariate_select_serialization,
+from sklearn.feature_selection import GenericUnivariateSelect, f_classif
+from sklearn.preprocessing import MultiLabelBinarizer
+from openmodels import SerializationManager
+from openmodels.test_helpers import run_test_model, run_test_label_binarizer
+from openmodels.serializers.sklearn.sklearn_serializer import (
+    NOT_SUPPORTED_ESTIMATORS,
+    SklearnSerializer,
 )
-from openmodels.serializers.sklearn.sklearn_serializer import NOT_SUPPORTED_ESTIMATORS
 from test.test_regression import REGRESSORS
 from test.test_classification import CLASSIFIERS
 from test._estimator_construction import CONSTRUCTOR_ARGS
@@ -155,6 +155,67 @@ def _transformer_args(name, x):
     return args
 
 
+def _check_multilabelbinarizer():
+    manager = SerializationManager(SklearnSerializer())
+
+    # Integer labels
+    y_int = [(1, 2), (3,)]
+    mlb = MultiLabelBinarizer()
+    transformed = mlb.fit_transform(y_int)
+    classes = mlb.classes_.copy()
+
+    mlb2 = manager.deserialize(manager.serialize(mlb))
+
+    np.testing.assert_array_equal(classes, mlb2.classes_)
+    np.testing.assert_array_equal(transformed, mlb2.transform(y_int))
+
+    # String labels
+    y_str = [{"sci-fi", "thriller"}, {"comedy"}]
+    mlb = MultiLabelBinarizer()
+    transformed = mlb.fit_transform(y_str)
+    classes = list(mlb.classes_)
+
+    mlb2 = manager.deserialize(manager.serialize(mlb))
+
+    assert list(mlb2.classes_) == classes
+    np.testing.assert_array_equal(transformed, mlb2.transform(y_str))
+
+
+def _check_feature_hasher():
+    # Example 1: Using dictionaries as input
+    hasher_dict = FeatureHasher(n_features=10)
+    D = [{"dog": 1, "cat": 2, "elephant": 4}, {"dog": 2, "run": 5}]
+    transformed_dict = hasher_dict.transform(D).toarray()
+
+    # Example 2: Using strings as input
+    hasher_string = FeatureHasher(n_features=8, input_type="string")
+    raw_X = [["dog", "cat", "snake"], ["snake", "dog"], ["cat", "bird"]]
+    transformed_string = hasher_string.transform(raw_X).toarray()
+
+    # Assertions for Example 1
+    assert transformed_dict.shape == (2, 10), "Unexpected shape for dictionary input"
+    assert not np.all(
+        transformed_dict == 0
+    ), "Transformation failed for dictionary input"
+
+    # Assertions for Example 2
+    assert transformed_string.shape == (3, 8), "Unexpected shape for string input"
+    assert not np.all(transformed_string == 0), "Transformation failed for string input"
+
+
+def _check_generic_univariate_select():
+    transformer = GenericUnivariateSelect(
+        score_func=f_classif, mode="percentile", param=50
+    )
+
+    serializer = SklearnSerializer()
+    deserialized = serializer.deserialize(serializer.serialize(transformer))
+
+    assert deserialized.score_func == f_classif
+    assert deserialized.mode == "percentile"
+    assert deserialized.param == 50
+
+
 @pytest.mark.parametrize("Transformer", TRANSFORMERS)
 def test_transformer(Transformer, data):
     name = Transformer.__name__
@@ -164,7 +225,7 @@ def test_transformer(Transformer, data):
     transformer = Transformer(**args)
 
     if name == "MultiLabelBinarizer":
-        test_multilabelbinarizer_minimal()
+        _check_multilabelbinarizer()
         return
     if name in ("LabelBinarizer", "LabelEncoder"):
         # Ensure y is a 1D array of discrete labels
@@ -174,10 +235,10 @@ def test_transformer(Transformer, data):
         run_test_label_binarizer(transformer, y_int, f"{name.lower()}.json")
         return
     if name in ["FeatureHasher"]:
-        test_feature_hasher_serialization()
+        _check_feature_hasher()
         return
     if name == "GenericUnivariateSelect":
-        test_generic_univariate_select_serialization()
+        _check_generic_univariate_select()
         return
 
     run_test_model(transformer, x, y, x_sparse, None, f"{name.lower()}.json")

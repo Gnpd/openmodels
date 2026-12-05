@@ -127,11 +127,10 @@ for the full breakdown by category, and the
 [serialized format reference](https://gnpd.github.io/openmodels/format.html) for what actually
 gets written to disk.
 
-Loaded models are meant for inference. Continuing to train one (`partial_fit`, `warm_start`)
-works for most estimators, but not yet for a few (the MiniBatch estimators, MLP `partial_fit`,
-gradient boosting `warm_start`) - see
+A loaded model can also continue training (`partial_fit`, `warm_start`) and ends up exactly like
+the original would. For MLP `partial_fit`, save with
+`SklearnSerializer(include_training_state=True)` to keep its optimizer state - see
 [Resuming Training](https://gnpd.github.io/openmodels/supported_models.html#resuming-training).
-Full support is planned for 0.3.
 
 You can also retrieve the list programmatically using the `SklearnSerializer.all_estimators()` method:
 
@@ -188,6 +187,8 @@ print(y_train_pred)
 ```
 
 You can pass any compatible `all_estimators` function, list, or dictionary to `SklearnSerializer(custom_estimators=...)` to extend support for custom or third-party estimators.
+
+A registered estimator saves and loads with no extra code when its fitted state is in public attributes ending in `_`, of supported types, and it needs no private state to predict. Anything else is refused at save with the attribute named. See [Custom & Third-Party Estimators](https://gnpd.github.io/openmodels/supported_models.html#custom-third-party-estimators) for the full contract.
 
 ## scikit-learn Version Compatibility
 

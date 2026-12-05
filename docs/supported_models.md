@@ -1,7 +1,7 @@
 # Supported Models
 
 OpenModels supports **every** scikit-learn estimator, out of the box. The library has been
-tested against scikit-learn versions **1.6.1**, **1.7.2**, **1.8.0**, and **1.9.0**.
+tested against scikit-learn versions **1.6.1**, **1.7.2**, **1.8.0**, and **1.9.1**.
 
 ## scikit-learn
 
@@ -76,34 +76,94 @@ see {doc}`format` for the details of what gets serialized.
 
 ## Resuming Training
 
-A loaded model is meant for inference: `predict`, `transform`, `score` and the other methods
-that use the fitted model give the same results as the original.
+A loaded model gives the same results as the original for `predict`, `transform`, `score` and
+the other methods that use the fitted model, and it can continue training.
 
 Continuing to train a loaded model - `partial_fit`, or `warm_start=True` and `fit` again -
-works for most estimators that support it, and gives the same model as continuing on the
-original. These estimators can't resume yet, because state they only use while training isn't
-saved:
+works for every estimator that supports it, and gives the same model as continuing on the
+original.
 
-| Estimator | Can't resume with |
+One exception by default: `MLPClassifier` and `MLPRegressor` with `partial_fit`. Their optimizer
+state (Adam's two moment arrays, or SGD's velocities) is one or two more copies of the weights,
+so it's only saved when you ask for it:
+
+```python
+serializer = SklearnSerializer(include_training_state=True)
+SerializationManager(serializer).save(mlp, "mlp.json")
+```
+
+Without it, `partial_fit` on a loaded MLP still works, but starts a fresh optimizer, so it
+continues differently from the original, with no warning. `warm_start` isn't affected: it starts
+a fresh optimizer on every fit anyway.
+
+Files saved before openmodels 0.3.0 don't hold the training state of `MiniBatchKMeans`,
+`MiniBatchNMF`, `MiniBatchDictionaryLearning`, `GradientBoosting*`, `HistGradientBoosting*`
+and MLPs with early stopping: they still load and predict the same, but resuming raises
+`AttributeError`, so fit the model again. See "Format versions" in
+[the format reference](format.md) for the exact cases.
+
+## Parameter values
+
+Parameters are saved by value, so a loaded model can be refitted (`clone(loaded).fit(...)`).
+A few kinds of objects can't be saved; saving one raises `SerializationError`:
+
+| Parameter value | Use instead |
 |---|---|
-| `MiniBatchKMeans`, `MiniBatchNMF`, `MiniBatchDictionaryLearning` | `partial_fit` |
-| `MLPClassifier`, `MLPRegressor` | `partial_fit` (`warm_start` works) |
-| `GradientBoostingClassifier`, `GradientBoostingRegressor` | `warm_start` |
-| `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` | `warm_start` |
-
-For these, fit a new model on all the data instead. Support for resuming training on every
-estimator is planned for openmodels 0.3.
+| A `DistanceMetric` object, e.g. `metric=DistanceMetric.get_metric("minkowski", p=3)` | The metric's name with its parameters: `metric="minkowski", p=3`, or `metric="mahalanobis", metric_params={"VI": ...}`. Same model, and it saves |
+| A scorer class of your own, or a scorer with a metadata request (`set_score_request`) | A scorer from `make_scorer(...)` or `get_scorer(name)`, which saves; request the metadata again after loading |
+| A cross-validation splitter class of your own | A `sklearn.model_selection` splitter, or `cv=` a list of `(train, test)` index arrays |
+| A function from a module that isn't trusted | See "Functions" in [the format reference](format.md) |
 
 ## Custom & Third-Party Estimators
 
 OpenModels supports custom estimators that follow scikit-learn's API via the
 `custom_estimators` parameter in `SklearnSerializer`.
 
+OpenModels has dedicated code only for scikit-learn's own estimators. A custom or third-party
+estimator is saved and loaded with no code of its own, as long as it follows the contract below.
+
+### What a third-party estimator needs
+
+OpenModels saves an estimator's `get_params(deep=False)` and its fitted attributes. To load it, it
+calls the class with those params and sets the attributes back. An estimator registered with
+`custom_estimators` saves and loads when:
+
+- **Its params come from `get_params()` and are supported types.** Its constructor accepts each
+  of them by name, as scikit-learn requires. A tuple param loads as a list unless the class's
+  `_parameter_constraints` require a tuple.
+- **Its fitted state lives in public attributes whose names end in `_`** (`coef_`, `n_features_in_`),
+  set in `fit`. Each must hold a supported type: numbers, strings, NumPy arrays, SciPy sparse
+  matrices, lists, tuples and dicts of those, NumPy random states, and nested estimators of
+  registered classes. The full list is the type tags in [the format reference](format.md).
+  Properties and methods aren't saved.
+- **It needs no private state to predict.** Attributes starting with `_` (`_rng`,
+  `_is_fitted`) aren't saved, so a loaded estimator that reads one fails or behaves differently.
+  Anything derived from the saved state, such as a solver object or a cache, is rebuilt when
+  needed (lazily, or in a property), not stored.
+
+A value with no handler (an object from another package, a solver, a client) is refused at save,
+in every format, pickle included. The error names the estimator, the attribute and the type:
+
+```text
+SerializationError: Can't serialize MyRegressor.solver_ (mypackage._solvers.Solver): no handler for this type
+```
+
+If the type is a general NumPy, SciPy or scikit-learn type that OpenModels doesn't support yet
+(say, a SciPy object a custom estimator keeps as fitted state), please
+[open an issue](https://github.com/Gnpd/openmodels/issues): support for it can be added to
+OpenModels, and every estimator gets it. OpenModels doesn't add handlers for a third-party
+package's own types or private state, though. If an estimator you maintain needs those, the fix
+belongs in the estimator: the changes are scikit-learn conventions, and they also help
+inspection and other serializers.
+
+To test your estimators against this contract, add OpenModels' checks to your test suite, as you
+would scikit-learn's: see [Making Your Estimators OpenModels-Friendly](estimator_checks.md).
+
 ### chemotools
 
 [chemotools](https://github.com/paucablop/chemotools) (>= 0.2.2) is a scikit-learn compatible
-library for chemometrics preprocessing. It is fully supported via its built-in
-`all_estimators` discovery function:
+library for chemometrics preprocessing. It works through its built-in `all_estimators` discovery
+function:
 
 ```python
 from openmodels import SerializationManager, SklearnSerializer
@@ -138,8 +198,9 @@ manager = SerializationManager(
 )
 ```
 
-If you maintain a scikit-learn compatible package and would like official support,
-please [open an issue](https://github.com/Gnpd/openmodels/issues).
+If you maintain a scikit-learn compatible package and something doesn't round-trip, check it
+against "What a third-party estimator needs" above, or
+[open an issue](https://github.com/Gnpd/openmodels/issues) and we'll help find what to change.
 
 ## Serialization Formats
 

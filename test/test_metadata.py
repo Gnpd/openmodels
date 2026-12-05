@@ -1,7 +1,9 @@
 import json
 import platform
+import re
 import warnings
 from datetime import datetime
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -14,6 +16,7 @@ from sklearn.preprocessing import StandardScaler
 
 from openmodels.core import SerializationManager
 from openmodels.serializers.sklearn.sklearn_serializer import (
+    TESTED_VERSIONS,
     SklearnSerializer,
     _openmodels_version,
 )
@@ -283,3 +286,9 @@ def test_v2_producers_map_still_checked(monkeypatch):
 
     with pytest.warns(UserWarning, match="package 'somepkg'"):
         serializer.deserialize(serialized)
+
+
+def test_supported_models_page_lists_the_tested_versions():
+    page = Path(__file__).parent.parent / "docs" / "supported_models.md"
+    listed = re.findall(r"\*\*(\d+\.\d+\.\d+)\*\*", page.read_text(encoding="utf-8"))
+    assert sorted(listed) == sorted(TESTED_VERSIONS)

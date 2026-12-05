@@ -34,6 +34,26 @@ tasks:
     cmds:
       - "poetry run pytest test"
 
+  test:sweep:
+    desc: Run the slow options sweeps (every estimator option through save/load, and resuming training)
+    cmds:
+      - "poetry run pytest -m sweep test/test_options_sweep.py test/test_resume_training.py"
+
+  test:third-party:
+    desc: Run every optional third-party round-trip suite (install each package first, e.g. `poetry run pip install -e ../chemotools`)
+    cmds:
+      - "poetry run pytest -m third_party test/third_party {{.CLI_ARGS}}"
+
+  test:chemotools:
+    desc: Run the optional chemotools round-trip suite (install chemotools first, e.g. `poetry run pip install -e ../chemotools`)
+    cmds:
+      - "poetry run pytest -m third_party test/third_party/chemotools {{.CLI_ARGS}}"
+
+  test:ikpls:
+    desc: Run the optional ikpls round-trip suite (install ikpls first, e.g. `poetry run pip install ikpls`)
+    cmds:
+      - "poetry run pytest -m third_party test/third_party/ikpls {{.CLI_ARGS}}"
+
   test:cov:
     desc: Run tests with coverage report
     cmds:

@@ -56,3 +56,8 @@ jobs:
 
       - name: Run tests
         run: poetry run pytest
+
+      # Opt-in (deselected by default): every estimator option through save/load.
+      - name: Run options sweep
+        if: ${{ !cancelled() }}
+        run: poetry run pytest -m sweep test/test_options_sweep.py test/test_resume_training.py

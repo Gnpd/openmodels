@@ -1,9 +1,16 @@
 import inspect
 import warnings
 
+import numpy as np
+
 import pytest
 from sklearn.base import BaseEstimator
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVR as SklearnSVR
 
+from openmodels import SerializationManager
+from openmodels.exceptions import SerializationError
 from openmodels.serializers.sklearn import _custom_estimator
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
@@ -278,3 +285,94 @@ def test_malformed_element_warns(element):
             [("PairEstimatorA", PairEstimatorA), element], {}
         )
     assert result == {"PairEstimatorA": PairEstimatorA}
+
+
+# ==== values without a handler are refused at save ====
+
+
+class OpaqueState:
+    """An object openmodels has no handler for."""
+
+
+class HoldsOpaqueState(BaseEstimator):
+    def fit(self, X=None, y=None):
+        self.state_ = OpaqueState()
+        return self
+
+
+def _opaque_manager():
+    return SerializationManager(
+        SklearnSerializer(custom_estimators={"HoldsOpaqueState": HoldsOpaqueState})
+    )
+
+
+@pytest.mark.parametrize("format_name", ["json", "pickle", "msgpack", "yaml"])
+def test_attribute_without_handler_is_refused_on_every_format(format_name):
+    # Pickle used to store the object silently; JSON/msgpack/YAML failed with a raw TypeError.
+    if format_name in ("msgpack", "yaml"):
+        pytest.importorskip(format_name)
+    with pytest.raises(
+        SerializationError,
+        match=r"Can't serialize HoldsOpaqueState\.state_ \(.*\.OpaqueState\): no handler",
+    ):
+        _opaque_manager().serialize(HoldsOpaqueState().fit(), format_name=format_name)
+
+
+def test_value_without_handler_is_refused_inside_containers():
+    model = HoldsOpaqueState().fit()
+    model.state_ = {"nested": [1, OpaqueState()]}
+    with pytest.raises(SerializationError, match=r"HoldsOpaqueState\.state_"):
+        _opaque_manager().serialize(model, format_name="pickle")
+
+
+def test_refusal_names_the_innermost_estimator():
+    pipeline = Pipeline([("scale", StandardScaler()), ("opaque", HoldsOpaqueState())])
+    pipeline.fit([[0.0], [1.0]])
+    with pytest.raises(SerializationError) as exc_info:
+        _opaque_manager().serialize(pipeline, format_name="pickle")
+    message = str(exc_info.value)
+    assert "HoldsOpaqueState.state_" in message
+    assert "Pipeline." not in message
+
+
+# ==== ATTRIBUTE_EXCEPTIONS apply only to scikit-learn classes and their subclasses ====
+
+
+class PLSRegression(BaseEstimator):
+    """Not scikit-learn's PLSRegression: only its name matches (as chemotools' does)."""
+
+    def fit(self, X=None, y=None):
+        self.coef_ = np.ones(2)
+        self._x_mean = np.zeros(2)  # one of scikit-learn PLSRegression's private names
+        return self
+
+
+class SVR(SklearnSVR):
+    """A subclass of scikit-learn's SVR with the same name, in another package."""
+
+
+class MySVR(SklearnSVR):
+    """A subclass of scikit-learn's SVR with another name."""
+
+
+def test_same_name_non_sklearn_class_gets_no_attribute_exceptions():
+    serializer = SklearnSerializer(custom_estimators={"PLSRegression": PLSRegression})
+    attributes = serializer.serialize(PLSRegression().fit())["attributes"]
+    assert "coef_" in attributes
+    assert "_x_mean" not in attributes
+
+
+@pytest.mark.filterwarnings("ignore:Estimator 'SVR' conflicts with built-in one")
+@pytest.mark.parametrize("cls", [SVR, MySVR], ids=["same_name", "other_name"])
+@pytest.mark.parametrize("format_name", ["json", "pickle"])
+def test_sklearn_subclass_gets_its_parents_attribute_exceptions(cls, format_name):
+    X = np.arange(20.0).reshape(10, 2)
+    y = np.arange(10.0)
+    model = cls().fit(X, y)
+    manager = SerializationManager(
+        SklearnSerializer(custom_estimators={cls.__name__: cls})
+    )
+    data = manager.serialize(model, format_name=format_name)
+    loaded = manager.deserialize(data, format_name=format_name)
+    assert type(loaded) is cls
+    np.testing.assert_array_equal(loaded.predict(X), model.predict(X))

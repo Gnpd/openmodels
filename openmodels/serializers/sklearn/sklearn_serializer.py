@@ -11,6 +11,7 @@ from typing import (
     Dict,
     Iterable,
     List,
+    NoReturn,
     Set,
     Tuple,
     Type,
@@ -20,6 +21,7 @@ from typing import (
 from collections import UserList
 from importlib.metadata import version as _package_version, PackageNotFoundError
 from datetime import datetime, timezone
+import functools
 import platform
 import sys
 import numpy as np
@@ -31,16 +33,22 @@ from ._custom_estimator import iter_custom_estimators, load_custom_estimators
 
 import sklearn
 from sklearn.calibration import _CalibratedClassifier, _SigmoidCalibration
-from sklearn.compose import make_column_selector
+from sklearn.compose import ColumnTransformer, make_column_selector
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.cluster._birch import _CFNode, _CFSubcluster
 from sklearn.cluster._bisect_k_means import _BisectingTree
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
 from sklearn.ensemble._hist_gradient_boosting.binning import _BinMapper
+from sklearn.ensemble._gb import BaseGradientBoosting
+from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
+from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
+from sklearn.svm._base import BaseLibSVM
 from sklearn.gaussian_process import kernels as _gp_kernels
 from sklearn.gaussian_process.kernels import Kernel
 from sklearn.gaussian_process._gpc import _BinaryGaussianProcessClassifierLaplace
 from sklearn._loss.loss import (
     AbsoluteError,
+    ExponentialLoss,
     HalfBinomialLoss,
     HalfGammaLoss,
     HalfMultinomialLoss,
@@ -48,11 +56,19 @@ from sklearn._loss.loss import (
     HalfSquaredError,
     HalfTweedieLoss,
     HalfTweedieLossIdentity,
+    HuberLoss,
     PinballLoss,
     BaseLoss,
 )
-from sklearn.metrics._scorer import _CurveScorer, _MultimetricScorer
-from sklearn.metrics import get_scorer_names, get_scorer
+from sklearn.metrics._scorer import _CurveScorer, _MultimetricScorer, _Scorer
+from sklearn.metrics import (
+    DistanceMetric,
+    check_scoring,
+    get_scorer,
+    get_scorer_names,
+    make_scorer,
+)
+from sklearn.metrics import _dist_metrics
 from sklearn.multiclass import _ConstantPredictor
 from sklearn.tree._tree import Tree
 from sklearn.base import BaseEstimator, check_is_fitted
@@ -73,8 +89,21 @@ from sklearn.neighbors._base import NeighborsBase
 # Private, but `_get_scorers` (how fit builds scorer_ from `scoring`) is identical across
 # TESTED_VERSIONS; see _rebuild_derived_attributes.
 from sklearn.model_selection._search import BaseSearchCV
+from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptron
+from sklearn.neural_network._stochastic_optimizers import AdamOptimizer, SGDOptimizer
+from sklearn.model_selection import TunedThresholdClassifierCV
+from sklearn import model_selection as _model_selection
+from sklearn.model_selection._split import (
+    BaseCrossValidator,
+    BaseShuffleSplit,
+    _RepeatedSplits,
+)
 
-from openmodels.exceptions import DeserializationError, UnsupportedEstimatorError
+from openmodels.exceptions import (
+    DeserializationError,
+    SerializationError,
+    UnsupportedEstimatorError,
+)
 from openmodels.serializers.sklearn._state_validation import validate_fitted_state
 from openmodels.serializers.sklearn._tree_validation import (
     validate_feature_widths,
@@ -87,7 +116,9 @@ from openmodels.protocols import ModelSerializer
 from openmodels.serializers.base import (
     NumpySerializerMixin,
     ScipySerializerMixin,
+    UnsupportedValueError,
     _key_to_text,
+    _set_items,
 )
 import warnings
 
@@ -103,6 +134,7 @@ _NEIGHBORS_TREE_INPUTS = (
 
 LOSS_CLASS_REGISTRY = {
     "AbsoluteError": AbsoluteError,
+    "ExponentialLoss": ExponentialLoss,
     "HalfBinomialLoss": HalfBinomialLoss,
     "HalfGammaLoss": HalfGammaLoss,
     "HalfMultinomialLoss": HalfMultinomialLoss,
@@ -110,8 +142,153 @@ LOSS_CLASS_REGISTRY = {
     "HalfSquaredError": HalfSquaredError,
     "HalfTweedieLoss": HalfTweedieLoss,
     "HalfTweedieLossIdentity": HalfTweedieLossIdentity,
+    "HuberLoss": HuberLoss,
     "PinballLoss": PinballLoss,
 }
+
+# Loss constructor args that aren't fitted state: the array API namespace and device
+# (scikit-learn >= 1.9). Never saved; older scikit-learn constructors reject them.
+_LOSS_RUNTIME_ARGS = {"xp", "device"}
+
+# Type tags a functools.partial's function may have: the function kinds the function allowlist
+# loads (see SerializerMixin._deserialize_function and _deserialize_numpy_function).
+_PARTIAL_FUNC_TYPES = {
+    "function",
+    "ufunc",
+    "builtin_function_or_method",
+    "method",
+    "_ArrayFunctionDispatcher",
+}
+
+# What a scorer (make_scorer(...), get_scorer(name)) holds on scikit-learn 1.6.1-1.9.1. The
+# first four are saved; 1.6/1.7's _deprecation_msg is only the text of a warning for deprecated
+# scorer names, so it isn't. Anything else (e.g. _metadata_request from set_score_request) would
+# be lost, so such a scorer is refused at save.
+_SCORER_SAVED_STATE = {"_score_func", "_sign", "_kwargs", "_response_method"}
+_SCORER_IGNORED_STATE = {"_deprecation_msg"}
+
+# Cross-validation splitters (KFold, ShuffleSplit, RepeatedKFold, ...) all derive from one of
+# these; they aren't estimators, so they get their own tag, "cv_splitter".
+_SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
+
+
+def _large_training_state(estimator: Any) -> List[str]:
+    """
+    Training state saved only with `include_training_state=True`: weights-sized, and only
+    needed to resume training. An MLP's optimizer (sgd and adam solvers; lbfgs has none):
+    Adam's two moment arrays, or SGD's velocities, per weight and bias.
+    """
+    if isinstance(estimator, BaseMultilayerPerceptron) and hasattr(
+        estimator, "_optimizer"
+    ):
+        return ["_optimizer"]
+    return []
+
+
+# An MLP optimizer's fields, by class: what `vars()` holds on scikit-learn 1.6.1-1.9.1. "number"
+# is a finite real number, "count" an integer >= 0, "arrays" a list of float arrays (one per
+# weight and bias, checked against the model in `_check_mlp_optimizer`). `init` are the
+# constructor's arguments; the rest are set after construction.
+_OPTIMIZER_FIELDS: Dict[type, Dict[str, str]] = {
+    SGDOptimizer: {
+        "learning_rate_init": "number",
+        "learning_rate": "number",
+        "lr_schedule": "schedule",
+        "momentum": "number",
+        "nesterov": "bool",
+        "power_t": "number",
+        "velocities": "arrays",
+    },
+    AdamOptimizer: {
+        "learning_rate_init": "number",
+        "learning_rate": "number",
+        "beta_1": "number",
+        "beta_2": "number",
+        "epsilon": "number",
+        "t": "count",
+        "ms": "arrays",
+        "vs": "arrays",
+    },
+}
+_OPTIMIZER_INIT = {
+    SGDOptimizer: [
+        "learning_rate_init",
+        "lr_schedule",
+        "momentum",
+        "nesterov",
+        "power_t",
+    ],
+    AdamOptimizer: ["learning_rate_init", "beta_1", "beta_2", "epsilon"],
+}
+_LR_SCHEDULES = {"constant", "invscaling", "adaptive"}
+
+
+def _valid_optimizer_field(value: Any, kind: str) -> bool:
+    if kind == "number":
+        return (
+            isinstance(value, (int, float, np.integer, np.floating))
+            and not isinstance(value, (bool, np.bool_))
+            and bool(np.isfinite(value))
+        )
+    if kind == "count":
+        return (
+            isinstance(value, (int, np.integer))
+            and not isinstance(value, (bool, np.bool_))
+            and bool(value >= 0)
+        )
+    if kind == "bool":
+        return isinstance(value, bool)
+    if kind == "schedule":
+        return isinstance(value, str) and value in _LR_SCHEDULES
+    return isinstance(value, list) and all(
+        isinstance(a, np.ndarray) and np.issubdtype(a.dtype, np.floating) for a in value
+    )
+
+
+def _same_random_state(a: np.random.RandomState, b: np.random.RandomState) -> bool:
+    """Whether two RandomStates would draw the same numbers from here on."""
+    state_a, state_b = a.get_state(legacy=False), b.get_state(legacy=False)
+    return (
+        state_a["bit_generator"] == state_b["bit_generator"]
+        and np.array_equal(state_a["state"]["key"], state_b["state"]["key"])
+        and state_a["state"]["pos"] == state_b["state"]["pos"]
+        and state_a["has_gauss"] == state_b["has_gauss"]
+        and state_a["gauss"] == state_b["gauss"]
+    )
+
+
+def _distance_metric_name(cls: type) -> Optional[str]:
+    """The metric name scikit-learn maps to a DistanceMetric class, e.g. "minkowski"."""
+    for mapping_name in ("METRIC_MAPPING64", "METRIC_MAPPING32"):
+        for name, metric_cls in getattr(_dist_metrics, mapping_name, {}).items():
+            if metric_cls is cls:
+                return name
+    return None
+
+
+def _splitter_class(name: str) -> Optional[type]:
+    """The public, concrete splitter class `sklearn.model_selection.<name>`, else None."""
+    if name.startswith("_"):
+        return None
+    cls = getattr(_model_selection, name, None)
+    if (
+        isinstance(cls, type)
+        and issubclass(cls, _SPLITTER_BASES)
+        and cls not in _SPLITTER_BASES
+        and not inspect.isabstract(cls)
+    ):
+        return cls
+    return None
+
+
+def _splitter_init_params(cls: type) -> List[str]:
+    """A splitter class's named constructor params (no self, *args or **kwargs)."""
+    return [
+        p.name
+        for p in inspect.signature(cls).parameters.values()
+        if p.name != "self" and p.kind not in (p.VAR_POSITIONAL, p.VAR_KEYWORD)
+    ]
+
 
 ALL_ESTIMATORS = {
     name: cls for name, cls in all_estimators() if issubclass(cls, BaseEstimator)
@@ -123,13 +300,21 @@ ALL_ESTIMATORS["_BinaryGaussianProcessClassifierLaplace"] = (
     _BinaryGaussianProcessClassifierLaplace
 )
 ALL_ESTIMATORS["_ConstantPredictor"] = _ConstantPredictor
+try:  # CalibratedClassifierCV(method="temperature"), scikit-learn >= 1.8
+    from sklearn.calibration import _TemperatureScaling
+
+    ALL_ESTIMATORS["_TemperatureScaling"] = _TemperatureScaling
+except ImportError:
+    pass
 
 TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 
 # Version of openmodels's own wire format (the shape of the serialized dict), independent of
 # scikit-learn's version (domain_version) and of the writing tool's release version
-# (producer_version, informational only). Bump this only when the structure or the meaning of
-# its fields changes.
+# (producer_version, informational only). It's a number readers compare, never a string:
+# - major (4 -> 5) when the structure or the meaning of existing fields changes;
+# - minor (4 -> 4.1) when new type tags or keys appear that older readers would misread.
+# Readers warn on a newer version either way. Minor stops at 9: as numbers, 4.10 == 4.1.
 # v2: producer_version/producer_name/domain/openmodels_format_version/openmodels_version moved
 # from flat top-level keys into a single nested "metadata" dict, present once at the true root
 # (not duplicated on every nested/composite sub-estimator as in v1).
@@ -151,7 +336,15 @@ TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
 # which is still read. Dicts of plain JSON values with string keys keep the "dict" tag. v3
 # readers still load v4 files but don't know these types: values load as their saved JSON,
 # and non-string keys as strings.
-OPENMODELS_FORMAT_VERSION = 4
+# v4.1 (openmodels 0.3.0): same layout as v4, plus new type tags and keys. Tags "partial"
+# ({"partial": {func, args, keywords}, "types", "dtypes"}), "cv_splitter" ({"cv_splitter":
+# {class, params}, "types", "dtypes"}), "_Scorer" ({"scorer": {score_func, sign, kwargs,
+# response_method}, "types", "dtypes"}), "Generator" ({"bit_generator", "state"}),
+# "SGDOptimizer"/"AdamOptimizer" ({"optimizer": {fields}, "types", "dtypes"}),
+# "set"/"frozenset" (a sorted list, or {"set": [types]} when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
+# BSR, "blocksize", and holds any 2-D SciPy sparse matrix or array. v4 readers warn, load the
+# new tags' values as their saved JSON, and sparse values as csr_matrix.
+OPENMODELS_FORMAT_VERSION = 4.1
 
 # Type tags whose saved values every format gives back unchanged: a dict whose values all have
 # one of these (or are lists of them) needs no per-key types and keeps the "dict" tag.
@@ -219,13 +412,17 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     ],
     "TweedieRegressor": ["_base_loss"],
     "GaussianProcessRegressor": ["kernel_", "_y_train_std", "_y_train_mean"],
-    "GradientBoostingRegressor": ["_loss"],
+    "GradientBoostingRegressor": ["_loss", "_rng"],
     "HistGradientBoostingRegressor": [
         "_loss",
         "_preprocessor",
         "_baseline_prediction",
         "_predictors",
         "_bin_mapper",
+        # Running training state, for warm_start: the seed of the train/validation split and
+        # the generator max_features draws from.
+        "_random_seed",
+        "_feature_subsample_rng",
     ],
     "RadiusNeighborsRegressor": ["_fit_method", "_fit_X", "_y"],
     "CCA": ["_x_mean", "_x_std", "_y_mean", "_y_std", "_predict_1d"],
@@ -240,7 +437,20 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     "Birch": ["_subcluster_norms"],
     "HDBSCAN": ["_single_linkage_tree_"],
     "KMeans": ["_n_threads"],
-    "MiniBatchKMeans": ["_n_threads"],
+    # Running training state, read by partial_fit (resuming training on a loaded model). Checked
+    # on load where it reaches compiled code (_state_validation).
+    "MiniBatchKMeans": [
+        "_n_threads",
+        "_counts",
+        "_n_since_last_reassign",
+        "_ewa_inertia",
+        "_ewa_inertia_min",
+        "_no_improvement",
+        "_batch_size",
+        "_init_size",
+        "_n_init",
+        "_tol",
+    ],
     # Classifiers:
     "_BinaryGaussianProcessClassifierLaplace": ["kernel_"],
     "DummyClassifier": ["_strategy"],
@@ -249,9 +459,16 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
         "_baseline_prediction",
         "_predictors",
         "_bin_mapper",
+        # Running training state, for warm_start: the seed of the train/validation split and
+        # the generator max_features draws from.
+        "_random_seed",
+        "_feature_subsample_rng",
     ],
-    "GradientBoostingClassifier": ["_loss"],
-    "MLPClassifier": ["_label_binarizer"],
+    "GradientBoostingClassifier": ["_loss", "_rng"],
+    # _no_improvement_count is training state (stopping and the adaptive learning rate), small,
+    # so always saved; the large part is in _large_training_state.
+    "MLPClassifier": ["_label_binarizer", "_no_improvement_count"],
+    "MLPRegressor": ["_no_improvement_count"],
     "NuSVC": [
         "_sparse",
         "_n_support",
@@ -282,10 +499,17 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     "ColumnTransformer": ["_columns", "_remainder", "_transformer_to_input_indices"],
     "OneHotEncoder": [
         "_infrequent_enabled",
+        "_infrequent_indices",
+        "_default_to_infrequent_mappings",
         "_drop_idx_after_grouping",
         "_n_features_outs",
     ],
-    "OrdinalEncoder": ["_missing_indices", "_infrequent_enabled"],
+    "OrdinalEncoder": [
+        "_missing_indices",
+        "_infrequent_enabled",
+        "_infrequent_indices",
+        "_default_to_infrequent_mappings",
+    ],
     "KBinsDiscretizer": ["_encoder"],
     "KernelPCA": ["_centerer"],
     "KNNImputer": ["_fit_X", "_mask_fit_X", "_valid_mask"],
@@ -293,7 +517,32 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     "PowerTransformer": ["_scaler"],
     "RadiusNeighborsTransformer": ["_fit_method", "_tree", "_fit_X"],
     "SimpleImputer": ["_fit_dtype", "_fill_dtype"],
-    "MiniBatchNMF": ["_n_components", "_transform_max_iter", "_beta_loss", "_gamma"],
+    "MiniBatchNMF": [
+        "_n_components",
+        "_transform_max_iter",
+        "_beta_loss",
+        "_gamma",
+        # Running training state, read by partial_fit.
+        "_components_numerator",
+        "_components_denominator",
+        "_ewa_cost",
+        "_ewa_cost_min",
+        "_no_improvement",
+        "_rho",
+        "_batch_size",
+    ],
+    "MiniBatchDictionaryLearning": [
+        # Running training state, read by partial_fit.
+        "_A",
+        "_B",
+        "_random_state",
+        "_ewa_cost",
+        "_ewa_cost_min",
+        "_no_improvement",
+        "_batch_size",
+        "_fit_algorithm",
+        "_n_components",
+    ],
     "NMF": ["_n_components", "_beta_loss"],
     "MissingIndicator": ["_n_features", "_precomputed"],
     "MultiLabelBinarizer": ["_cached_dict"],
@@ -328,11 +577,46 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     "TfidfVectorizer": ["_tfidf"],
 }
 
+
+def _attribute_exceptions(cls: type) -> List[str]:
+    """
+    The `ATTRIBUTE_EXCEPTIONS` list of the first scikit-learn class in `cls`'s MRO. The
+    lists are keyed by bare class name, so another package's class with the same name
+    (chemotools' `PLSRegression`, built on ikpls) doesn't get scikit-learn's list; a
+    subclass of a scikit-learn class does, whatever its name.
+    """
+    for base in cls.__mro__:
+        if _package_of(base) == "sklearn" and base.__name__ in ATTRIBUTE_EXCEPTIONS:
+            return ATTRIBUTE_EXCEPTIONS[base.__name__]
+    return []
+
+
 # Private attributes saved for every estimator that has them as plain instance attributes (a
 # property, as PCA's `_n_features_out` is, is computed and can't be set on load).
 # `_n_features_out` is how ClassNamePrefixFeaturesOutMixin estimators (KMeans, Nystroem, random
 # projections, ...) tell in get_feature_names_out that they're fitted.
 GENERIC_PRIVATE_ATTRIBUTES: List[str] = ["_n_features_out"]
+
+# Private state inference needs that isn't saved but rebuilt on load, by
+# `SklearnSerializer._rebuild_neighbors_tree`. Not used by loading itself: it tells
+# `openmodels.utils.estimator_checks.check_inference_state_is_public` which private state
+# survives a round trip, besides `ATTRIBUTE_EXCEPTIONS` and `GENERIC_PRIVATE_ATTRIBUTES`. Keyed
+# like `ATTRIBUTE_EXCEPTIONS` (see `_restored_on_load`); a test checks every entry is needed.
+RESTORED_ON_LOAD: Dict[str, List[str]] = {
+    "HistGradientBoostingClassifier": ["_loss"],
+    "KNeighborsRegressor": ["_tree"],
+    "LinearDiscriminantAnalysis": ["_max_components"],
+    "RadiusNeighborsRegressor": ["_tree"],
+}
+
+
+def _restored_on_load(cls: type) -> List[str]:
+    """The `RESTORED_ON_LOAD` list of the first scikit-learn class in `cls`'s MRO, as
+    `_attribute_exceptions` does."""
+    for base in cls.__mro__:
+        if _package_of(base) == "sklearn" and base.__name__ in RESTORED_ON_LOAD:
+            return RESTORED_ON_LOAD[base.__name__]
+    return []
 
 
 def _restore_tuple_param(estimator_cls: type, name: str, value: Any) -> Any:
@@ -363,6 +647,7 @@ class SklearnSerializer(
     ModelSerializer,
     NumpySerializerMixin,
     ScipySerializerMixin,
+    UnsupportedValueError,
 ):
     """
     Serializer for scikit-learn estimators.
@@ -402,6 +687,14 @@ class SklearnSerializer(
         Trusting ``"builtins"`` (e.g. for ``func=abs``) makes every builtin loadable,
         including ``eval``, ``exec`` and ``open``.
 
+    include_training_state : bool, default=False
+        Also save training state too large to save by default, which a loaded model only
+        needs to continue training with ``partial_fit`` or ``warm_start`` exactly as the
+        original would. Today that's ``MLPClassifier``/``MLPRegressor``'s best-weights copies
+        (kept with ``early_stopping=True``), one more copy of the weights. Without it, such a
+        model still loads and predicts the same. Other estimators' training state is small
+        and always saved. Applies to nested estimators too (e.g. an MLP in a ``Pipeline``).
+
     References
     ----------
     .. [1] scikit-learn developer guide:
@@ -439,7 +732,14 @@ class SklearnSerializer(
             ]
         ] = None,
         trusted_function_modules: Iterable[str] = (),
+        include_training_state: bool = False,
     ):
+        if not isinstance(include_training_state, bool):
+            raise TypeError(
+                "include_training_state must be True or False, got "
+                f"{include_training_state!r}"
+            )
+        self._include_training_state = include_training_state
         custom_pairs = (
             list(iter_custom_estimators(custom_estimators)) if custom_estimators else []
         )
@@ -503,6 +803,14 @@ class SklearnSerializer(
         package = data.get("estimator_package")
         if package is not None:
             cls = self._by_id.get((package, name))
+            if cls is None and package == "sklearn":
+                # A class from a newer (or older) scikit-learn than the one installed, e.g.
+                # _TemperatureScaling (scikit-learn >= 1.8).
+                raise UnsupportedEstimatorError(
+                    f"sklearn.{name} isn't available in the installed scikit-learn "
+                    f"{sklearn.__version__}. Load this model with the scikit-learn version it "
+                    f"was saved with (metadata.packages in the file)."
+                )
             if cls is None:
                 raise UnsupportedEstimatorError(
                     f"{package}.{name} is not registered; install '{package}' and pass it "
@@ -586,15 +894,15 @@ class SklearnSerializer(
                     UserWarning,
                 )
 
-    def _check_format_version(self, stored_version: Optional[int]) -> None:
+    def _check_format_version(self, stored_version: Any) -> None:
         """
         Check compatibility between the stored openmodels wire-format version and the version
         this installed openmodels understands.
 
         Parameters
         ----------
-        stored_version : int
-            The openmodels wire-format version recorded during serialization.
+        stored_version : int or float
+            The openmodels wire-format version recorded during serialization (4, 4.1, ...).
 
         Notes
         -----
@@ -605,6 +913,18 @@ class SklearnSerializer(
         """
         if stored_version is None:
             return  # No format version info available - pre-versioning file.
+
+        if isinstance(stored_version, bool) or not isinstance(
+            stored_version, (int, float)
+        ):
+            warnings.warn(
+                f"This file records an unrecognised openmodels wire-format version "
+                f"{stored_version!r}; this installed openmodels writes version "
+                f"{OPENMODELS_FORMAT_VERSION}. Deserialization may fail or produce incorrect "
+                f"results.",
+                UserWarning,
+            )
+            return
 
         if stored_version > OPENMODELS_FORMAT_VERSION:
             warnings.warn(
@@ -669,6 +989,12 @@ class SklearnSerializer(
         if isinstance(item, np.ma.MaskedArray):
             return "MaskedArray"
 
+        # Before the dict check: dok_matrix is a dict subclass. Every SciPy sparse container
+        # gets the one tag ScipySerializerMixin registers; _serialize_csr_matrix records its
+        # actual format and container.
+        if issparse(item):
+            return "csr_matrix"
+
         if isinstance(item, dict):
             return self._get_dict_types(item)
 
@@ -688,6 +1014,9 @@ class SklearnSerializer(
             and isinstance(item[0], BaseEstimator)
         ):
             return "estimators_collection"
+
+        if isinstance(item, (set, frozenset)):
+            return self._get_set_types(item)
 
         # Handle tuples explicitly
         if isinstance(item, tuple):
@@ -709,19 +1038,24 @@ class SklearnSerializer(
             # instances of numpy-internal per-dtype subclasses (Float64DType, Int64DType,
             # BoolDType, ...), so type(item).__name__ is not a stable/registrable tag.
             return "dtype"
-        elif issparse(item):
-            # Normalize every scipy sparse container (csr_matrix, csc_matrix, csr_array,
-            # csc_array, ...) to the one tag ScipySerializerMixin actually registers a
-            # deserializer for - _serialize_csr_matrix already converts any of them to csr_matrix
-            # via the csr_matrix(value) constructor, so type(item).__name__ (e.g. "csr_array")
-            # would tag a value the deserializer dispatch table has no matching entry for.
-            return "csr_matrix"
         elif isinstance(item, np.bool_):
             # NumPy 2 names the type "bool", the tag of Python's bool; NumPy 1 named it "bool_".
             return "bool_"
+        elif isinstance(item, _SPLITTER_BASES):
+            return "cv_splitter"
         else:
             # Return the type name if it's not a list or it's an empty list
             return type(item).__name__
+
+    def _get_set_types(self, item: Union[set, frozenset]) -> Any:
+        """Type of a set, saved as a list in `_set_items` order: "set"/"frozenset" when its
+        elements are plain JSON values, else {"set": [element types]} so they're restored.
+        """
+        kind = "frozenset" if isinstance(item, frozenset) else "set"
+        element_types = [self._get_nested_types(e, True) for e in _set_items(item)]
+        if all(_is_plain_type(t) for t in element_types):
+            return kind
+        return {kind: element_types}
 
     def _get_dict_types(self, item: dict) -> Any:
         """
@@ -750,8 +1084,9 @@ class SklearnSerializer(
     def _get_nested_dtypes(self, item: Any) -> Any:
         """dtypes for the values of a typed dict, mirroring it: an array's dtype, a dict of
         them for a nested dict, a list of them for a list. None when nothing inside needs one
-        (a masked array records its own)."""
-        if isinstance(item, np.ma.MaskedArray):
+        (a masked array or sparse matrix records its own; dok_matrix is a dict subclass).
+        """
+        if isinstance(item, np.ma.MaskedArray) or issparse(item):
             return None
         if isinstance(item, np.ndarray):
             return str(item.dtype)
@@ -766,6 +1101,56 @@ class SklearnSerializer(
             dtypes_list = [self._get_nested_dtypes(value) for value in item]
             return dtypes_list if any(d is not None for d in dtypes_list) else None
         return None
+
+    def _serialize_values(
+        self, model: BaseEstimator, values: dict, types_map: dict
+    ) -> dict:
+        """
+        An estimator's params or attributes, serialized (see `_keep_empty_array_shapes`). A
+        value without a handler is refused, naming where it sits, e.g. `Can't serialize
+        MyRegressor.solver_ (mypackage._solvers.Solver): ...`. The innermost estimator names it, so
+        an outer one (a Pipeline) doesn't wrap the message again.
+        """
+        serialized = {}
+        for key, value in values.items():
+            try:
+                serialized[key] = self.convert_to_serializable(value)
+            except UnsupportedValueError as e:
+                raise SerializationError(
+                    f"Can't serialize {type(model).__name__}.{key} ({e.type_name}): no "
+                    "handler for this type"
+                ) from e
+        return self._keep_empty_array_shapes(values, serialized, {"dict": types_map})
+
+    def _keep_empty_array_shapes(
+        self, value: Any, serialized: Any, value_type: Any
+    ) -> Any:
+        """
+        Swap in `_empty_ndarray_form` for each empty array whose nested lists would lose its
+        shape. It follows the type map through lists, tuples and typed dicts, so the form
+        appears only where loading decodes the value by its `ndarray` tag; what handlers
+        write (trees, kernels, ...) keeps its lists, which they rebuild themselves.
+        """
+        if isinstance(value, np.ndarray) and value_type == "ndarray":
+            return self._empty_ndarray_form(value) or serialized
+        if isinstance(value_type, dict) and "tuple" in value_type:
+            value_type = value_type["tuple"]
+        if isinstance(value, (list, tuple)) and isinstance(value_type, (list, tuple)):
+            return [
+                self._keep_empty_array_shapes(v, s, t)
+                for v, s, t in zip(value, serialized, value_type)
+            ]
+        if (
+            isinstance(value, dict)
+            and isinstance(value_type, dict)
+            and "dict" in value_type
+        ):
+            # Keys are saved as text, in the same order (see `_get_dict_types`).
+            return {
+                key: self._keep_empty_array_shapes(v, s, value_type["dict"][key])
+                for (key, s), v in zip(serialized.items(), value.values())
+            }
+        return serialized
 
     def _get_type_maps(self, values_dict: dict) -> tuple[dict, dict]:
         """
@@ -815,10 +1200,12 @@ class SklearnSerializer(
 
         # Collect attributes
         attribute_keys = [key for key in dir(estimator) if is_valid_attribute(key)]
-        attribute_keys += ATTRIBUTE_EXCEPTIONS.get(estimator.__class__.__name__, [])
+        attribute_keys += _attribute_exceptions(type(estimator))
         attribute_keys += [
             key for key in GENERIC_PRIVATE_ATTRIBUTES if key in vars(estimator)
         ]
+        if self._include_training_state:
+            attribute_keys += _large_training_state(estimator)
 
         # Prevents attribute exceptions introduced in newer scikit-learn versions from breaking older versions of the serializer
         attributes = {
@@ -841,6 +1228,15 @@ class SklearnSerializer(
         # scorer_ (a dict of them) made saving fail.
         if isinstance(estimator, BaseSearchCV):
             attributes.pop("scorer_", None)
+
+        # Gradient boosting's `_rng` (what warm_start draws from while growing more stages)
+        # is NumPy's global RandomState when random_state=None; a stored copy would freeze
+        # it, so it's left out and pointed back at the global one on load.
+        if (
+            isinstance(estimator, BaseGradientBoosting)
+            and attributes.get("_rng") is np.random.mtrand._rand
+        ):
+            del attributes["_rng"]
 
         return attributes
 
@@ -896,9 +1292,14 @@ class SklearnSerializer(
             (_CalibratedClassifier, self._serialize_calibrated_classifier),
             (_BisectingTree, self._serialize_bisecting_tree),
             (_CurveScorer, self._serialize_curve_scorer),
+            (_Scorer, self._serialize_scorer),
             (_CFNode, self._serialize_cfnode),
-            # Callable, so it must come before the generic function handler in super().
+            # Callable, so these must come before the generic function handler in super().
             (make_column_selector, self._serialize_column_selector),
+            (functools.partial, self._serialize_partial),
+            (_SPLITTER_BASES, self._serialize_cv_splitter),
+            (DistanceMetric, self._refuse_distance_metric),
+            ((SGDOptimizer, AdamOptimizer), self._serialize_mlp_optimizer),
         ] + super()._get_serializer_handlers()
 
     def _get_deserializer_handlers(self):
@@ -918,8 +1319,19 @@ class SklearnSerializer(
                 ("_BisectingTree", self._deserialize_bisecting_tree),
                 ("_CalibratedClassifier", self._deserialize_calibrated_classifier),
                 ("_CurveScorer", self._deserialize_curve_scorer),
+                ("_Scorer", self._deserialize_scorer),
                 ("_CFNode", self._deserialize_cfnode),
                 ("make_column_selector", self._deserialize_column_selector),
+                ("partial", self._deserialize_partial),
+                ("cv_splitter", self._deserialize_cv_splitter),
+                (
+                    "SGDOptimizer",
+                    lambda v: self._deserialize_mlp_optimizer(v, SGDOptimizer),
+                ),
+                (
+                    "AdamOptimizer",
+                    lambda v: self._deserialize_mlp_optimizer(v, AdamOptimizer),
+                ),
                 ("MaskedArray", self._deserialize_masked_array),
             ]
             + loss_handlers
@@ -1312,28 +1724,41 @@ class SklearnSerializer(
 
     def _serialize_loss(self, value: BaseLoss) -> Dict[str, Any]:
         """
-        Serialize a scikit-learn loss object using its constructor parameters.
+        Serialize a scikit-learn loss object as its constructor parameters.
 
-        Parameters:
-            obj: The loss object instance.
-
-        Returns:
-            dict: Serialized representation.
+        Some parameters (`PinballLoss`'s `quantile`, `HuberLoss`'s `delta`, `HalfTweedieLoss`'s
+        `power`) are kept only on the loss's compiled `closs` object, not as Python attributes,
+        so they're read from there when the attribute is missing. The array API runtime args
+        aren't saved (see `_LOSS_RUNTIME_ARGS`).
         """
-        cls = type(value)
-        params = {
-            k: getattr(value, k, None)
-            for k in inspect.signature(cls.__init__).parameters
-            if k != "self"
-        }
-        # Fix for TweedieRegressor: ensure 'power' is not None
-        if "power" in params and params["power"] is None:
-            params["power"] = getattr(value, "power", 0.0)
+        closs = getattr(value, "closs", None)
+        params = {}
+        for k in inspect.signature(type(value).__init__).parameters:
+            if k == "self" or k in _LOSS_RUNTIME_ARGS:
+                continue
+            v = getattr(value, k, None)
+            if v is None and closs is not None:
+                v = getattr(closs, k, None)
+            params[k] = v
         return {"params": params}
 
     def _deserialize_loss(self, value: Dict[str, Any], loss_name: str) -> BaseLoss:
+        """
+        Rebuild a loss from its saved constructor parameters, keeping only those the running
+        scikit-learn accepts (a file may come from another version). A parameter saved as
+        null whose constructor default isn't None (`quantile` in files written before 0.3.0)
+        falls back to the default; estimators that own a loss rebuild it from their own params
+        afterwards anyway (`_rebuild_derived_attributes`).
+        """
         loss_cls = LOSS_CLASS_REGISTRY[loss_name]
-        params = value.get("params", {})
+        accepted = inspect.signature(loss_cls.__init__).parameters
+        params = {
+            k: v
+            for k, v in (value.get("params") or {}).items()
+            if k in accepted
+            and k not in _LOSS_RUNTIME_ARGS
+            and not (v is None and accepted[k].default is not None)
+        }
         return loss_cls(**params)
 
     def _serialize_search_tree(self, value: Union[KDTree, BallTree]) -> Dict[str, Any]:
@@ -1427,21 +1852,73 @@ class SklearnSerializer(
         exactly as `fit` computes them, so files without them (every file written by 0.2.x)
         load complete:
 
-        - `HistGradientBoosting*._loss`, needed by `predict_proba` (the regressor's is also
-          saved). `sample_weight` only changes the loss during training, never its link.
+        - The loss of gradient boosting (`GradientBoosting*`, `HistGradientBoosting*`: `_loss`)
+          and of GLMs (`PoissonRegressor`, `GammaRegressor`, `TweedieRegressor`: `_base_loss`),
+          always, from the estimator's own params via `_get_loss`, as `fit` builds it. The
+          saved loss is only for older readers: files written before 0.3.0 saved `PinballLoss`'s
+          `quantile` as null and `HalfTweedieLoss`'s `power` as 0.0 (silently changing
+          `TweedieRegressor.score`). `sample_weight` only changes the loss during training,
+          never its link.
+        - `GradientBoosting*._rng`, which `warm_start` draws from: NumPy's global RandomState
+          when `random_state` is None (never stored), and the `random_state` object itself when
+          that's a RandomState (see `_restore_gradient_boosting_rng`).
         - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
+        - An MLP's `_best_coefs`/`_best_intercepts` (never saved): the very lists `coefs_` and
+          `intercepts_` are. That's what scikit-learn leaves after an early-stopping fit, and
+          training updates both in place, so a warm_start fit that doesn't improve restores
+          the current weights. (After a fit without early stopping they're scikit-learn's
+          initial weights, which it never reads unless early stopping is turned on later.)
+        - `HistGradientBoosting*._scorer`, which `warm_start` scores early stopping with when
+          `scoring` isn't "loss": built from `scoring` by `check_scoring`, as the first `fit` does.
+        - `LabelPropagation`/`LabelSpreading` with `kernel="knn"`: `nn_fit`, set to None, which
+          makes scikit-learn rebuild it from `X_` on first use, exactly as `fit` built it.
+        - libsvm estimators with `kernel="precomputed"`: `support_vectors_` is an empty
+          `(0, 0)` array, which a file stores as `[]` and loads back 1-D. libsvm needs it 2-D.
         - `LinearDiscriminantAnalysis._max_components`, needed by `transform`.
         - A search's (`GridSearchCV`, ...) `scorer_`, needed by `score`: built from its `scoring`
           param by `_get_scorers`, as `fit` does. It's never saved (see
           `_extract_estimator_attributes`).
+        - `TunedThresholdClassifierCV._curve_scorer`, whose `pos_label` `predict` reads: always,
+          from `scoring` by `_get_curve_scorer`, as `fit` builds it. The saved one only records
+          a registered scorer's name, for older readers; it loses a `make_scorer`'s function
+          and kwargs.
         """
         if isinstance(
             model, (HistGradientBoostingClassifier, HistGradientBoostingRegressor)
         ) and hasattr(model, "n_trees_per_iteration_"):
-            if not hasattr(model, "_loss"):
-                model._loss = model._get_loss(sample_weight=None)
+            model._loss = model._get_loss(sample_weight=None)
             if not hasattr(model, "_n_features"):
                 model._n_features = model.n_features_in_
+            # Early stopping on a metric scores with `_scorer`, which fit only builds on the
+            # first call and warm_start reuses: built here from `scoring`, as that call does.
+            model._scorer = (
+                check_scoring(model, model.scoring)
+                if getattr(model, "do_early_stopping_", False)
+                and not (isinstance(model.scoring, str) and model.scoring == "loss")
+                else None
+            )
+        if isinstance(model, BaseMultilayerPerceptron) and hasattr(model, "coefs_"):
+            if model.early_stopping or not hasattr(model, "_best_coefs"):
+                model._best_coefs = model.coefs_
+                model._best_intercepts = model.intercepts_
+        if isinstance(model, BaseGradientBoosting) and hasattr(model, "estimators_"):
+            model._loss = model._get_loss(sample_weight=None)
+            self._restore_gradient_boosting_rng(model)
+        if isinstance(model, _GeneralizedLinearRegressor) and hasattr(model, "coef_"):
+            model._base_loss = model._get_loss()
+        if (
+            isinstance(model, BaseLabelPropagation)
+            and model.kernel == "knn"
+            and hasattr(model, "X_")
+            and not hasattr(model, "nn_fit")
+        ):
+            model.nn_fit = None
+        if (
+            isinstance(model, BaseLibSVM)
+            and model.kernel == "precomputed"
+            and np.asarray(getattr(model, "support_vectors_", [[]])).size == 0
+        ):
+            model.support_vectors_ = np.empty((0, 0), dtype=np.float64)
         if (
             isinstance(model, LinearDiscriminantAnalysis)
             and hasattr(model, "classes_")
@@ -1459,6 +1936,77 @@ class SklearnSerializer(
             scorers, _ = model._get_scorers()
             model.scorer_ = (
                 scorers._scorers if isinstance(scorers, _MultimetricScorer) else scorers
+            )
+        if isinstance(model, TunedThresholdClassifierCV) and hasattr(
+            model, "estimator_"
+        ):
+            model._curve_scorer = model._get_curve_scorer()
+
+    @staticmethod
+    def _restore_gradient_boosting_rng(model: BaseEstimator) -> None:
+        """
+        Gradient boosting's `_rng` is `check_random_state(random_state)` from the first fit,
+        so with random_state=None it's NumPy's global RandomState (never stored, see
+        `_extract_estimator_attributes`; files before 0.3.0 never stored it either), and with
+        a RandomState param it's that very object, which warm_start's validation split also
+        draws from. A file holds the two as separate copies; they're the same object again
+        when their states match, as they did at save.
+        """
+        rng, param = getattr(model, "_rng", None), model.random_state
+        if rng is None and param is None:
+            model._rng = np.random.mtrand._rand
+        elif (
+            isinstance(rng, np.random.RandomState)
+            and isinstance(param, np.random.RandomState)
+            and _same_random_state(rng, param)
+        ):
+            model._rng = param
+
+    def _warn_unrecoverable_state(
+        self, model: BaseEstimator, attributes: Dict[str, Any]
+    ) -> None:
+        """
+        Warn about fitted state that older files never stored and that can't be derived on
+        load. Checked per node on what the node holds, because the format version is only
+        recorded on the root and these estimators are usually nested (e.g. in a Pipeline).
+        Saving the loaded model again doesn't help: the state is gone, so it has to be refitted.
+        """
+        if (
+            isinstance(model, (OneHotEncoder, OrdinalEncoder))
+            and attributes.get("_infrequent_enabled")
+            and "_infrequent_indices" not in attributes
+        ):
+            warnings.warn(
+                f"This {type(model).__name__} uses infrequent categories (min_frequency or "
+                "max_categories) and was saved before openmodels 0.3.0, which didn't store "
+                "which categories are infrequent, so transform and inverse_transform will "
+                "fail. Fit it again and save it with this version.",
+                UserWarning,
+            )
+        tree = attributes.get("tree_")
+        if (
+            isinstance(model, KernelDensity)
+            and isinstance(tree, dict)
+            and "sample_weight" not in tree
+        ):
+            warnings.warn(
+                "This KernelDensity was saved before openmodels 0.2.3, which didn't store "
+                "sample weights. If it was fitted with sample_weight, its densities are now "
+                "wrong: they're computed as if unweighted. Fit it again and save it with this "
+                "version.",
+                UserWarning,
+            )
+        if (
+            isinstance(model, ColumnTransformer)
+            and "transformers_" in attributes
+            and "_transformer_to_input_indices" not in attributes
+        ):
+            warnings.warn(
+                "This ColumnTransformer was saved before openmodels 0.2.3, which didn't store "
+                "its column index map, so transform on DataFrames, get_feature_names_out and "
+                'set_output(transform="pandas") will fail. Fit it again and save it with this '
+                "version.",
+                UserWarning,
             )
 
     def _serialize_estimators_collection(
@@ -1571,6 +2119,228 @@ class SklearnSerializer(
             return [self._deserialize_kernel_value(v) for v in value]
         return value
 
+    def _to_typed_payload(self, key: str, parts: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        `{key: parts, "types", "dtypes"}`: a dict of an object's parts saved as a typed dict,
+        so each part is saved and restored like any other value (arrays, NumPy scalars,
+        RandomState, tuples...). The shape of the `partial` and `cv_splitter` tags.
+        """
+        return {
+            key: self.convert_to_serializable(parts),
+            "types": self._get_nested_types(parts),
+            "dtypes": self._get_nested_dtypes(parts),
+        }
+
+    def _from_typed_payload(self, key: str, value: Any) -> Dict[str, Any]:
+        """Inverse of `_to_typed_payload`: the restored parts dict."""
+        if not isinstance(value, dict) or not isinstance(value.get(key), dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        try:
+            parts = self.convert_from_serializable(
+                value[key], value.get("types", "dict"), value.get("dtypes")
+            )
+        except DeserializationError:
+            raise
+        except (TypeError, ValueError, OverflowError) as e:
+            # A value that doesn't fit its own type entry (e.g. null typed as float).
+            raise DeserializationError(f"Invalid {key} in the model file: {e}") from e
+        if not isinstance(parts, dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        return parts
+
+    def _serialize_partial(self, value: functools.partial) -> Dict[str, Any]:
+        """
+        Serialize a `functools.partial` (e.g. HistGradientBoosting's categorical
+        `_preprocessor` holds `FunctionTransformer(partial(check_array, ...))`) as a typed dict
+        of its function, positional args and keywords, so each part is saved and restored like
+        any other value. The function must be one `_deserialize_function` can load: a partial
+        is a way of calling a function, not of storing other callable objects.
+        """
+        parts = {
+            "func": value.func,
+            "args": list(value.args),
+            "keywords": dict(value.keywords),
+        }
+        typed = self._to_typed_payload("partial", parts)
+        types = typed["types"]
+        func_type = types["dict"]["func"] if isinstance(types, dict) else None
+        if func_type not in _PARTIAL_FUNC_TYPES:
+            raise SerializationError(
+                f"Can't serialize {value!r}: a partial's function must be a function, not "
+                f"{type(value.func).__name__}"
+            )
+        return typed
+
+    def _deserialize_partial(self, value: Any) -> functools.partial:
+        """
+        Inverse of `_serialize_partial`. The function goes through the same allowlist as any
+        function reference (`_deserialize_function`); its tag is checked first, so the file
+        can't make it some other callable. The args and keywords are the file's, as for a
+        `FunctionTransformer`'s `kw_args`.
+        """
+        types = value.get("types") if isinstance(value, dict) else None
+        func_type = (
+            types.get("dict", {}).get("func") if isinstance(types, dict) else None
+        )
+        if func_type not in _PARTIAL_FUNC_TYPES or not isinstance(
+            value.get("partial"), dict
+        ):
+            raise DeserializationError(
+                f"Invalid functools.partial in the model file (function type {func_type!r})"
+            )
+        parts = self._from_typed_payload("partial", value)
+        func, args, keywords = (
+            parts.get("func"),
+            parts.get("args", []),
+            parts.get("keywords", {}),
+        )
+        if (
+            not callable(func)
+            or not isinstance(args, (list, tuple))
+            or not isinstance(keywords, dict)
+            or not all(isinstance(k, str) for k in keywords)
+        ):
+            raise DeserializationError("Invalid functools.partial in the model file")
+        return functools.partial(func, *args, **keywords)
+
+    def _refuse_distance_metric(self, value: DistanceMetric) -> NoReturn:
+        """
+        A `DistanceMetric` object (`metric=DistanceMetric.get_metric("minkowski", p=3)`) keeps
+        its params only in compiled state, so it can't be saved without handing file arrays to
+        unchecked Cython code on load. The same model is expressed by the metric's name plus
+        `metric_params`, which saves; say so at save time, for every format (pickle would
+        otherwise write a file that fails on load).
+        """
+        name = _distance_metric_name(type(value))
+        if name == "pyfunc":
+            hint = "pass the function itself as metric=..."
+        else:
+            hint = f"use metric={name or '<name>'!r} with its parameters in metric_params={{...}}"
+        raise SerializationError(
+            f"Can't serialize a DistanceMetric object ({type(value).__name__}): {hint} instead"
+        )
+
+    def _serialize_mlp_optimizer(self, value: Any) -> Dict[str, Any]:
+        """
+        An MLP's optimizer (`SGDOptimizer`/`AdamOptimizer`), saved only with
+        `include_training_state=True`: its fields as a typed dict, so the moment and velocity
+        arrays keep their dtype. Refused if it holds fields this version doesn't know (a
+        scikit-learn version that changed the class), rather than saving it incompletely.
+        """
+        cls = type(value)
+        fields = _OPTIMIZER_FIELDS.get(cls)
+        if fields is None or set(vars(value)) != set(fields):
+            raise SerializationError(
+                f"Can't serialize the MLP optimizer {cls.__qualname__} with fields "
+                f"{sorted(vars(value))}"
+            )
+        return self._to_typed_payload(
+            "optimizer", {key: getattr(value, key) for key in fields}
+        )
+
+    def _deserialize_mlp_optimizer(self, value: Any, cls: type) -> Any:
+        """
+        Inverse of `_serialize_mlp_optimizer`: exactly the class's fields, each checked
+        (`_OPTIMIZER_FIELDS`), then built through the constructor (with no params) and its
+        running state set. Whether the arrays fit the model is checked once the model is
+        complete (`_check_mlp_optimizer`).
+        """
+        name = cls.__name__
+        parts = self._from_typed_payload("optimizer", value)
+        fields = _OPTIMIZER_FIELDS[cls]
+        if set(parts) != set(fields):
+            raise DeserializationError(
+                f"Invalid {name} in the model file: expected the fields {sorted(fields)}"
+            )
+        for key, kind in fields.items():
+            if not _valid_optimizer_field(parts[key], kind):
+                raise DeserializationError(
+                    f"Invalid {name} in the model file: bad {key} {parts[key]!r}"[:200]
+                )
+        optimizer = cls([], **{key: parts[key] for key in _OPTIMIZER_INIT[cls]})
+        for key in fields:
+            if key not in _OPTIMIZER_INIT[cls]:
+                setattr(optimizer, key, parts[key])
+        return optimizer
+
+    @staticmethod
+    def _check_mlp_optimizer(model: BaseEstimator) -> None:
+        """
+        An MLP optimizer updates `coefs_ + intercepts_` pairwise with its arrays (`zip`), so
+        a missing, extra or differently shaped array would make NumPy skip or broadcast an
+        update and train a wrong model without an error. One array per parameter, in order,
+        each its parameter's shape.
+        """
+        optimizer = getattr(model, "_optimizer", None)
+        if not isinstance(model, BaseMultilayerPerceptron) or optimizer is None:
+            return
+        params = list(getattr(model, "coefs_", [])) + list(
+            getattr(model, "intercepts_", [])
+        )
+        expected = [np.shape(p) for p in params]
+        names = (
+            ("ms", "vs") if isinstance(optimizer, AdamOptimizer) else ("velocities",)
+        )
+        for name in names:
+            shapes = [np.shape(a) for a in getattr(optimizer, name)]
+            if shapes != expected:
+                raise DeserializationError(
+                    f"{type(model).__name__}._optimizer.{name} has shapes {shapes}, "
+                    f"expected the weights' and biases' {expected}; the file is corrupt or "
+                    "was crafted."
+                )
+
+    def _serialize_cv_splitter(self, value: Any) -> Dict[str, Any]:
+        """
+        Serialize a scikit-learn cross-validation splitter (`cv=KFold(5, shuffle=True)`) as
+        its class name and constructor params, read as scikit-learn's own repr reads them
+        (`_build_repr`): the attribute of the same name, else the repeated splitters'
+        `cvargs`. Only scikit-learn's public splitters are saved; they're the only ones
+        `_deserialize_cv_splitter` loads.
+        """
+        cls = type(value)
+        if _splitter_class(cls.__name__) is not cls:
+            raise SerializationError(
+                f"Can't serialize the cross-validation splitter {cls.__module__}."
+                f"{cls.__qualname__}: only scikit-learn's public splitters "
+                "(sklearn.model_selection) are supported"
+            )
+        cvargs = getattr(value, "cvargs", None) or {}
+        params = {}
+        for name in _splitter_init_params(cls):
+            if hasattr(value, name):
+                params[name] = getattr(value, name)
+            elif name in cvargs:
+                params[name] = cvargs[name]
+            else:
+                raise SerializationError(
+                    f"Can't serialize {cls.__name__}: its parameter '{name}' isn't stored "
+                    "on the object"
+                )
+        return self._to_typed_payload(
+            "cv_splitter", {"class": cls.__name__, "params": params}
+        )
+
+    def _deserialize_cv_splitter(self, value: Any) -> Any:
+        """
+        Inverse of `_serialize_cv_splitter`. The class name comes from the file, so it must
+        name a public splitter class of `sklearn.model_selection` (looked up on that
+        already-imported module; nothing is imported), never any other class. Params the
+        running scikit-learn's constructor doesn't accept (a file from another version) are
+        dropped, as for estimators.
+        """
+        parts = self._from_typed_payload("cv_splitter", value)
+        name, params = parts.get("class"), parts.get("params", {})
+        cls = _splitter_class(name) if isinstance(name, str) else None
+        if cls is None:
+            raise DeserializationError(
+                f"Unknown cross-validation splitter {name!r} in the model file"
+            )
+        if not isinstance(params, dict):
+            raise DeserializationError(f"Invalid params for {name} in the model file")
+        accepted = _splitter_init_params(cls)
+        return cls(**{k: v for k, v in params.items() if k in accepted})
+
     def _serialize_column_selector(
         self, selector: make_column_selector
     ) -> Dict[str, Any]:
@@ -1633,28 +2403,112 @@ class SklearnSerializer(
         return {
             "score_func": score_func,
             "sign": scorer._sign,
-            "kwargs": scorer._kwargs,
-            "thresholds": scorer._thresholds,
+            "kwargs": self.convert_to_serializable(scorer._kwargs),
+            "thresholds": self.convert_to_serializable(scorer._thresholds),
             "response_method": scorer._response_method,
         }
 
-    def _deserialize_curve_scorer(self, data: Dict[str, Any]) -> _CurveScorer:
-        from sklearn.metrics import get_scorer
+    def _deserialize_curve_scorer(self, data: Dict[str, Any]) -> Optional[_CurveScorer]:
+        """
+        A `_CurveScorer` is saved by the name of the registered scorer it matches, for older
+        readers. `TunedThresholdClassifierCV` rebuilds its own from `scoring` on load anyway
+        (`_rebuild_derived_attributes`), so one that matches no registered scorer
+        (`scoring=make_scorer(...)`, saved with a null name) loads as None and is rebuilt there.
+        """
+        score_func_name = data.get("score_func") if isinstance(data, dict) else None
+        if score_func_name is None:
+            return None
+        if score_func_name not in get_scorer_names():
+            raise DeserializationError(
+                f"Unknown scorer {score_func_name!r} in the model file"
+            )
+        return _CurveScorer.from_scorer(
+            get_scorer(score_func_name),
+            response_method=data.get("response_method", "predict"),
+            thresholds=data.get("thresholds"),
+        )
 
-        score_func_name = data["score_func"]
-        if score_func_name is not None:
-            # Get the base scorer (e.g. accuracy, f1, etc.)
-            base_scorer = get_scorer(score_func_name)
-            # Use from_scorer to reconstruct the _CurveScorer
-            return _CurveScorer.from_scorer(
-                base_scorer,
-                response_method=data.get("response_method", "predict"),
-                thresholds=data.get("thresholds"),
+    def _serialize_scorer(self, scorer: _Scorer) -> Dict[str, Any]:
+        """
+        Serialize a scorer (`make_scorer(fbeta_score, beta=2)`, `get_scorer("roc_auc")`) as a
+        typed dict of its metric function, sign, kwargs and response method, the arguments
+        `make_scorer` rebuilds it from. The function must be one `_deserialize_function` can
+        load, as for a `partial`. Only scikit-learn's own scorer class is saved: a subclass may
+        score differently, and state a scorer gains beyond those four (a metadata request
+        from `set_score_request`) would be lost.
+        """
+        if type(scorer) is not _Scorer:
+            raise SerializationError(
+                f"Can't serialize the scorer {type(scorer).__qualname__}: only scorers made "
+                "by sklearn.metrics.make_scorer or get_scorer are supported"
             )
-        else:
-            raise ValueError(
-                "Cannot deserialize custom/non-standard _CurveScorer functions."
+        extra = set(vars(scorer)) - _SCORER_SAVED_STATE - _SCORER_IGNORED_STATE
+        if extra == {"_metadata_request"}:
+            raise SerializationError(
+                f"Can't serialize {scorer!r}: its metadata request (set_score_request) "
+                "isn't saved; save the model without it and request the metadata again "
+                "after loading"
             )
+        if extra:
+            raise SerializationError(
+                f"Can't serialize {scorer!r}: it holds state that isn't saved "
+                f"({', '.join(sorted(extra))})"
+            )
+        parts = {
+            "score_func": scorer._score_func,
+            "sign": scorer._sign,
+            "kwargs": dict(scorer._kwargs),
+            "response_method": scorer._response_method,
+        }
+        typed = self._to_typed_payload("scorer", parts)
+        types = typed["types"]
+        func_type = types["dict"]["score_func"] if isinstance(types, dict) else None
+        if func_type not in _PARTIAL_FUNC_TYPES:
+            raise SerializationError(
+                f"Can't serialize {scorer!r}: its metric must be a function, not "
+                f"{type(scorer._score_func).__name__}"
+            )
+        return typed
+
+    def _deserialize_scorer(self, value: Any) -> _Scorer:
+        """
+        Inverse of `_serialize_scorer`, through the public `make_scorer`. The function goes
+        through the function allowlist, after checking its tag so the file can't make it some
+        other callable; the kwargs are the file's, passed to the metric when scoring, as a
+        `partial`'s are.
+        """
+        types = value.get("types") if isinstance(value, dict) else None
+        func_type = (
+            types.get("dict", {}).get("score_func") if isinstance(types, dict) else None
+        )
+        if func_type not in _PARTIAL_FUNC_TYPES:
+            raise DeserializationError(
+                f"Invalid scorer in the model file (metric type {func_type!r})"
+            )
+        parts = self._from_typed_payload("scorer", value)
+        score_func, sign, kwargs, response_method = (
+            parts.get("score_func"),
+            parts.get("sign"),
+            parts.get("kwargs", {}),
+            parts.get("response_method", "predict"),
+        )
+        if (
+            not callable(score_func)
+            or sign not in (1, -1)
+            or isinstance(sign, bool)
+            or not isinstance(kwargs, dict)
+            or not all(isinstance(k, str) for k in kwargs)
+        ):
+            raise DeserializationError("Invalid scorer in the model file")
+        try:
+            return make_scorer(
+                score_func,
+                response_method=response_method,
+                greater_is_better=sign == 1,
+                **kwargs,
+            )
+        except (TypeError, ValueError) as e:  # InvalidParameterError is a ValueError
+            raise DeserializationError(f"Invalid scorer in the model file: {e}") from e
 
     def _serialize_core(self, model: BaseEstimator) -> Dict[str, Any]:
         """
@@ -1681,7 +2535,7 @@ class SklearnSerializer(
         serialized_estimator = {
             "estimator_class": model.__class__.__name__,
             "estimator_package": _package_of(type(model)),
-            "params": self.convert_to_serializable(params),
+            "params": self._serialize_values(model, params, param_types),
             "param_types": param_types,
             "param_dtypes": param_dtypes,
         }
@@ -1695,7 +2549,9 @@ class SklearnSerializer(
         attributes = self._extract_estimator_attributes(model)
         attribute_types, attribute_dtypes = self._get_type_maps(attributes)
 
-        serializable_attributes = self.convert_to_serializable(attributes)
+        serializable_attributes = self._serialize_values(
+            model, attributes, attribute_types
+        )
 
         return {
             **serialized_estimator,
@@ -1840,7 +2696,9 @@ class SklearnSerializer(
         format_version = metadata.get("openmodels_format_version")
         if "domain_version" in metadata:
             sklearn_version = metadata["domain_version"]
-        elif format_version is None or format_version <= 2:
+        elif format_version is None or (
+            isinstance(format_version, (int, float)) and format_version <= 2
+        ):
             # v1/v2 files have no domain_version; their producer_version always held the
             # scikit-learn version. From v3 on it's the writing tool's version, so it must
             # never be compared against scikit-learn.
@@ -1944,5 +2802,7 @@ class SklearnSerializer(
         self._rebuild_derived_attributes(model)
         # After the rebuild: the gradient boosting check runs the init step, which needs _loss.
         validate_fitted_state(model)
+        self._check_mlp_optimizer(model)
+        self._warn_unrecoverable_state(model, data["attributes"])
 
         return model
