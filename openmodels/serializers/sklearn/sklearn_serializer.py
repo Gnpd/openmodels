@@ -647,7 +647,6 @@ class SklearnSerializer(
     ModelSerializer,
     NumpySerializerMixin,
     ScipySerializerMixin,
-    UnsupportedValueError,
 ):
     """
     Serializer for scikit-learn estimators.
