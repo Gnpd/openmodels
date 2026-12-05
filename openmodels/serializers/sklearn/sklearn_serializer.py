@@ -26,20 +26,18 @@ from scipy.sparse import issparse  # type: ignore
 
 
 import sklearn
-from sklearn.calibration import _CalibratedClassifier, _SigmoidCalibration
+from sklearn.calibration import _CalibratedClassifier
 from sklearn.compose import ColumnTransformer, make_column_selector
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.cluster._birch import _CFNode, _CFSubcluster
 from sklearn.cluster._bisect_k_means import _BisectingTree
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
-from sklearn.ensemble._hist_gradient_boosting.binning import _BinMapper
 from sklearn.ensemble._gb import BaseGradientBoosting
 from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
 from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
 from sklearn.svm._base import BaseLibSVM
 from sklearn.gaussian_process import kernels as _gp_kernels
 from sklearn.gaussian_process.kernels import Kernel
-from sklearn.gaussian_process._gpc import _BinaryGaussianProcessClassifierLaplace
 from sklearn._loss.loss import (
     AbsoluteError,
     ExponentialLoss,
@@ -63,12 +61,10 @@ from sklearn.metrics import (
     make_scorer,
 )
 from sklearn.metrics import _dist_metrics
-from sklearn.multiclass import _ConstantPredictor
 from sklearn.tree._tree import Tree
 from sklearn.base import BaseEstimator, check_is_fitted
 from sklearn.exceptions import NotFittedError
 from sklearn.utils import Bunch
-from sklearn.utils.discovery import all_estimators
 from sklearn.neighbors import BallTree, KDTree, KernelDensity
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
 from sklearn.ensemble import (
@@ -97,6 +93,20 @@ from openmodels.exceptions import (
     DeserializationError,
     SerializationError,
     UnsupportedEstimatorError,
+)
+from openmodels.serializers.sklearn._attributes import (  # noqa: F401 (re-exports, see below)
+    # Unused here: re-exported, since released versions defined them in this module.
+    ATTRIBUTE_EXCEPTIONS,
+    GENERIC_PRIVATE_ATTRIBUTES,
+    extract_attributes,
+)
+from openmodels.serializers.sklearn._estimators import (  # noqa: F401 (re-exports, see below)
+    ALL_ESTIMATORS,
+    NOT_SUPPORTED_ESTIMATORS,
+    # Unused here: re-exported, since released versions defined it in this module.
+    TESTED_VERSIONS,
+    check_sklearn_version,
+    supported_estimators,
 )
 from openmodels.serializers.sklearn._state_validation import validate_fitted_state
 from openmodels.serializers.sklearn._tree_validation import (
@@ -173,19 +183,6 @@ _SCORER_IGNORED_STATE = {"_deprecation_msg"}
 # Cross-validation splitters (KFold, ShuffleSplit, RepeatedKFold, ...) all derive from one of
 # these; they aren't estimators, so they get their own tag, "cv_splitter".
 _SPLITTER_BASES = (BaseCrossValidator, BaseShuffleSplit, _RepeatedSplits)
-
-
-def _large_training_state(estimator: Any) -> List[str]:
-    """
-    Training state saved only with `include_training_state=True`: weights-sized, and only
-    needed to resume training. An MLP's optimizer (sgd and adam solvers; lbfgs has none):
-    Adam's two moment arrays, or SGD's velocities, per weight and bias.
-    """
-    if isinstance(estimator, BaseMultilayerPerceptron) and hasattr(
-        estimator, "_optimizer"
-    ):
-        return ["_optimizer"]
-    return []
 
 
 # An MLP optimizer's fields, by class: what `vars()` holds on scikit-learn 1.6.1-1.9.1. "number"
@@ -293,26 +290,6 @@ def _splitter_init_params(cls: type) -> List[str]:
     ]
 
 
-ALL_ESTIMATORS = {
-    name: cls for name, cls in all_estimators() if issubclass(cls, BaseEstimator)
-}
-# add extra private estimators to ALL_ESTIMATORS
-ALL_ESTIMATORS["_BinMapper"] = _BinMapper
-ALL_ESTIMATORS["_SigmoidCalibration"] = _SigmoidCalibration
-ALL_ESTIMATORS["_BinaryGaussianProcessClassifierLaplace"] = (
-    _BinaryGaussianProcessClassifierLaplace
-)
-ALL_ESTIMATORS["_ConstantPredictor"] = _ConstantPredictor
-try:  # CalibratedClassifierCV(method="temperature"), scikit-learn >= 1.8
-    from sklearn.calibration import _TemperatureScaling
-
-    ALL_ESTIMATORS["_TemperatureScaling"] = _TemperatureScaling
-except ImportError:
-    pass
-
-TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
-
-
 # Type tags whose saved values every format gives back unchanged: a dict whose values all have
 # one of these (or are lists of them) needs no per-key types and keeps the "dict" tag.
 _PLAIN_TYPES = frozenset({"str", "int", "float", "bool", "NoneType"})
@@ -324,249 +301,6 @@ def _is_plain_type(tag: Any) -> bool:
     if isinstance(tag, list):
         return all(_is_plain_type(t) for t in tag)
     return False
-
-
-NOT_SUPPORTED_ESTIMATORS: list[str] = [
-    # Regressors: all regressors work!! Hurray!
-    # Classifiers: all classifiers work!! Hurray!
-    # Clusters: all clusters work!! Hurray!
-    # Transformers: all transformers work!! Hurray!
-    # Others: all others work!! Hurray!
-]
-
-
-# Dictionary of attribute exceptions
-ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
-    # Regressors:
-    "PLSRegression": ["_x_mean", "_x_std", "_y_mean", "_y_std", "_predict_1d"],
-    "SVR": [
-        "_sparse",
-        "_n_support",
-        "_dual_coef_",
-        "_intercept_",
-        "_probA",
-        "_probB",
-        "_gamma",
-        "_effective_probability",
-    ],
-    "KNeighborsRegressor": ["_fit_method", "_fit_X", "_y"],
-    "NuSVR": [
-        "_sparse",
-        "_gamma",
-        "_n_support",
-        "_probA",
-        "_probB",
-        "_dual_coef_",
-        "_intercept_",
-        "_effective_probability",
-    ],
-    "TweedieRegressor": ["_base_loss"],
-    "GaussianProcessRegressor": ["kernel_", "_y_train_std", "_y_train_mean"],
-    "GradientBoostingRegressor": ["_loss", "_rng"],
-    "HistGradientBoostingRegressor": [
-        "_loss",
-        "_preprocessor",
-        "_baseline_prediction",
-        "_predictors",
-        "_bin_mapper",
-        # Running training state, for warm_start: the seed of the train/validation split and
-        # the generator max_features draws from.
-        "_random_seed",
-        "_feature_subsample_rng",
-    ],
-    "RadiusNeighborsRegressor": ["_fit_method", "_fit_X", "_y"],
-    "CCA": ["_x_mean", "_x_std", "_y_mean", "_y_std", "_predict_1d"],
-    "GammaRegressor": ["_base_loss"],
-    "PoissonRegressor": ["_base_loss"],
-    "PLSCanonical": ["_x_mean", "_x_std", "_y_mean", "_y_std", "_predict_1d"],
-    "IsotonicRegression": ["f_"],
-    "TransformedTargetRegressor": ["_training_dim"],
-    "StackingRegressor": ["_n_feature_outs"],
-    # Clusters:
-    "BisectingKMeans": ["_bisecting_tree", "_n_threads", "_X_mean"],
-    "Birch": ["_subcluster_norms"],
-    "HDBSCAN": ["_single_linkage_tree_"],
-    "KMeans": ["_n_threads"],
-    # Running training state, read by partial_fit (resuming training on a loaded model). Checked
-    # on load where it reaches compiled code (_state_validation).
-    "MiniBatchKMeans": [
-        "_n_threads",
-        "_counts",
-        "_n_since_last_reassign",
-        "_ewa_inertia",
-        "_ewa_inertia_min",
-        "_no_improvement",
-        "_batch_size",
-        "_init_size",
-        "_n_init",
-        "_tol",
-    ],
-    # Classifiers:
-    "_BinaryGaussianProcessClassifierLaplace": ["kernel_"],
-    "DummyClassifier": ["_strategy"],
-    "HistGradientBoostingClassifier": [
-        "_preprocessor",
-        "_baseline_prediction",
-        "_predictors",
-        "_bin_mapper",
-        # Running training state, for warm_start: the seed of the train/validation split and
-        # the generator max_features draws from.
-        "_random_seed",
-        "_feature_subsample_rng",
-    ],
-    "GradientBoostingClassifier": ["_loss", "_rng"],
-    # _no_improvement_count is training state (stopping and the adaptive learning rate), small,
-    # so always saved; the large part is in _large_training_state.
-    "MLPClassifier": ["_label_binarizer", "_no_improvement_count"],
-    "MLPRegressor": ["_no_improvement_count"],
-    "NuSVC": [
-        "_sparse",
-        "_n_support",
-        "_probA",
-        "_probB",
-        "_gamma",
-        "_dual_coef_",
-        "_intercept_",
-        "_effective_probability",
-    ],
-    "KNeighborsClassifier": ["_fit_method", "_fit_X", "_y", "_tree"],
-    "RadiusNeighborsClassifier": ["_fit_method", "_fit_X", "_y", "_tree"],
-    "RidgeClassifier": ["_label_binarizer"],
-    "RidgeClassifierCV": ["_label_binarizer"],
-    "StackingClassifier": ["_label_encoder", "_n_feature_outs"],
-    "SVC": [
-        "_sparse",
-        "_n_support",
-        "_dual_coef_",
-        "_intercept_",
-        "_probA",
-        "_probB",
-        "_gamma",
-        "_effective_probability",
-    ],
-    "TunedThresholdClassifierCV": ["_curve_scorer"],
-    # Transformers:
-    "ColumnTransformer": ["_columns", "_remainder", "_transformer_to_input_indices"],
-    "OneHotEncoder": [
-        "_infrequent_enabled",
-        "_infrequent_indices",
-        "_default_to_infrequent_mappings",
-        "_drop_idx_after_grouping",
-        "_n_features_outs",
-    ],
-    "OrdinalEncoder": [
-        "_missing_indices",
-        "_infrequent_enabled",
-        "_infrequent_indices",
-        "_default_to_infrequent_mappings",
-    ],
-    "KBinsDiscretizer": ["_encoder"],
-    "KernelPCA": ["_centerer"],
-    "KNNImputer": ["_fit_X", "_mask_fit_X", "_valid_mask"],
-    "KNeighborsTransformer": ["_fit_method", "_tree", "_fit_X"],
-    "PowerTransformer": ["_scaler"],
-    "RadiusNeighborsTransformer": ["_fit_method", "_tree", "_fit_X"],
-    "SimpleImputer": ["_fit_dtype", "_fill_dtype"],
-    "MiniBatchNMF": [
-        "_n_components",
-        "_transform_max_iter",
-        "_beta_loss",
-        "_gamma",
-        # Running training state, read by partial_fit.
-        "_components_numerator",
-        "_components_denominator",
-        "_ewa_cost",
-        "_ewa_cost_min",
-        "_no_improvement",
-        "_rho",
-        "_batch_size",
-    ],
-    "MiniBatchDictionaryLearning": [
-        # Running training state, read by partial_fit.
-        "_A",
-        "_B",
-        "_random_state",
-        "_ewa_cost",
-        "_ewa_cost_min",
-        "_no_improvement",
-        "_batch_size",
-        "_fit_algorithm",
-        "_n_components",
-    ],
-    "NMF": ["_n_components", "_beta_loss"],
-    "MissingIndicator": ["_n_features", "_precomputed"],
-    "MultiLabelBinarizer": ["_cached_dict"],
-    "PolynomialFeatures": ["_max_degree", "_n_out_full", "_min_degree"],
-    "PLSSVD": ["_x_mean", "_x_std", "_y_mean", "_y_std"],
-    "TargetEncoder": ["_infrequent_enabled"],
-    # Others:
-    "IsolationForest": [
-        "_max_features",
-        "_max_samples",
-        "_decision_path_lengths",
-        "_average_path_length_per_tree",
-    ],
-    "OneClassSVM": [
-        "_sparse",
-        "_n_support",
-        "_probA",
-        "_probB",
-        "_gamma",
-        "_dual_coef_",
-        "_intercept_",
-        "_effective_probability",
-    ],
-    "NearestNeighbors": ["_fit_method", "_tree", "_fit_X"],
-    "LocalOutlierFactor": [
-        "_fit_method",
-        "_tree",
-        "_fit_X",
-        "_distances_fit_X_",
-        "_lrd",
-    ],
-    "TfidfVectorizer": ["_tfidf"],
-}
-
-
-def _attribute_exceptions(cls: type) -> List[str]:
-    """
-    The `ATTRIBUTE_EXCEPTIONS` list of the first scikit-learn class in `cls`'s MRO. The
-    lists are keyed by bare class name, so another package's class with the same name
-    (chemotools' `PLSRegression`, built on ikpls) doesn't get scikit-learn's list; a
-    subclass of a scikit-learn class does, whatever its name.
-    """
-    for base in cls.__mro__:
-        if _package_of(base) == "sklearn" and base.__name__ in ATTRIBUTE_EXCEPTIONS:
-            return ATTRIBUTE_EXCEPTIONS[base.__name__]
-    return []
-
-
-# Private attributes saved for every estimator that has them as plain instance attributes (a
-# property, as PCA's `_n_features_out` is, is computed and can't be set on load).
-# `_n_features_out` is how ClassNamePrefixFeaturesOutMixin estimators (KMeans, Nystroem, random
-# projections, ...) tell in get_feature_names_out that they're fitted.
-GENERIC_PRIVATE_ATTRIBUTES: List[str] = ["_n_features_out"]
-
-# Private state inference needs that isn't saved but rebuilt on load, by
-# `SklearnSerializer._rebuild_neighbors_tree`. Not used by loading itself: it tells
-# `openmodels.utils.estimator_checks.check_inference_state_is_public` which private state
-# survives a round trip, besides `ATTRIBUTE_EXCEPTIONS` and `GENERIC_PRIVATE_ATTRIBUTES`. Keyed
-# like `ATTRIBUTE_EXCEPTIONS` (see `_restored_on_load`); a test checks every entry is needed.
-RESTORED_ON_LOAD: Dict[str, List[str]] = {
-    "HistGradientBoostingClassifier": ["_loss"],
-    "KNeighborsRegressor": ["_tree"],
-    "LinearDiscriminantAnalysis": ["_max_components"],
-    "RadiusNeighborsRegressor": ["_tree"],
-}
-
-
-def _restored_on_load(cls: type) -> List[str]:
-    """The `RESTORED_ON_LOAD` list of the first scikit-learn class in `cls`'s MRO, as
-    `_attribute_exceptions` does."""
-    for base in cls.__mro__:
-        if _package_of(base) == "sklearn" and base.__name__ in RESTORED_ON_LOAD:
-            return RESTORED_ON_LOAD[base.__name__]
-    return []
 
 
 def _restore_tuple_param(estimator_cls: type, name: str, value: Any) -> Any:
@@ -760,35 +494,8 @@ class SklearnSerializer(
             )
         return cls
 
-    def _check_version(self, stored_version: Optional[str]) -> None:
-        """
-        Check compatibility between stored scikit-learn version and the current environment.
-
-        Parameters
-        ----------
-        stored_version : str
-            The scikit-learn version recorded during serialization.
-
-        Notes
-        -----
-        - Issues a warning if the stored version string does not exactly match the current
-          version (patch-level differences included).
-        - Mentions the versions openmodels has been tested under (TESTED_VERSIONS).
-        - Does nothing if no version is stored (for backward compatibility), or if it is
-          "unknown" (a placeholder a non-openmodels writer may use).
-        """
-        if not stored_version or stored_version == "unknown":
-            return  # No version info available
-
-        current_version = sklearn.__version__
-        if stored_version != current_version:
-            warnings.warn(
-                f"Version mismatch detected in sklearn deserialization:\n"
-                f"- Model serialized with scikit-learn {stored_version}\n"
-                f"- Current environment: scikit-learn {current_version}\n\n"
-                f"OpenModels has been tested under {TESTED_VERSIONS}. ",
-                UserWarning,
-            )
+    # The scikit-learn version check (a warning, see _estimators.check_sklearn_version).
+    _check_version = staticmethod(check_sklearn_version)
 
     @staticmethod
     def all_estimators(
@@ -807,12 +514,7 @@ class SklearnSerializer(
         list of tuple
             List of (name, class) pairs for supported estimators.
         """
-
-        return [
-            (name, cls)
-            for name, cls in all_estimators(type_filter=type_filter)
-            if name not in NOT_SUPPORTED_ESTIMATORS
-        ]
+        return supported_estimators(type_filter)
 
     def _get_nested_types(self, item: Any, in_dict: bool = False) -> Any:
         """
@@ -1035,65 +737,6 @@ class SklearnSerializer(
                     dtypes_map[key] = dict_dtypes
 
         return types_map, dtypes_map
-
-    def _extract_estimator_attributes(self, estimator: BaseEstimator) -> Dict[str, Any]:
-        """
-        Extract fitted sklearn attributes,
-        """
-
-        def is_valid_attribute(key: str) -> bool:
-            return (
-                not key.startswith("__")  # not private/internal
-                and not key.startswith("_")  # not protected
-                and key.endswith("_")  # sklearn convention
-                and not key.endswith("__")  # not dunder
-                and not isinstance(
-                    getattr(type(estimator), key, None), property
-                )  # not property
-                and not callable(getattr(estimator, key))  # not method
-            )
-
-        # Collect attributes
-        attribute_keys = [key for key in dir(estimator) if is_valid_attribute(key)]
-        attribute_keys += _attribute_exceptions(type(estimator))
-        attribute_keys += [
-            key for key in GENERIC_PRIVATE_ATTRIBUTES if key in vars(estimator)
-        ]
-        if self._include_training_state:
-            attribute_keys += _large_training_state(estimator)
-
-        # Prevents attribute exceptions introduced in newer scikit-learn versions from breaking older versions of the serializer
-        attributes = {
-            key: getattr(estimator, key)
-            for key in attribute_keys
-            if hasattr(estimator, key)
-        }
-
-        # A neighbors estimator's search tree is rebuilt on load from its own state (see
-        # _rebuild_neighbors_tree), so a stored tree is never used. A KDTree is still written
-        # only so openmodels 0.2.2 can read the file; no older reader can load a BallTree, so
-        # it's left out (smaller files).
-        if isinstance(estimator, NeighborsBase) and isinstance(
-            attributes.get("_tree"), BallTree
-        ):
-            del attributes["_tree"]
-
-        # A search's scorer_ is rebuilt on load from its `scoring` param (see
-        # _rebuild_derived_attributes). Scorer objects can't be written: a multi-metric
-        # scorer_ (a dict of them) made saving fail.
-        if isinstance(estimator, BaseSearchCV):
-            attributes.pop("scorer_", None)
-
-        # Gradient boosting's `_rng` (what warm_start draws from while growing more stages)
-        # is NumPy's global RandomState when random_state=None; a stored copy would freeze
-        # it, so it's left out and pointed back at the global one on load.
-        if (
-            isinstance(estimator, BaseGradientBoosting)
-            and attributes.get("_rng") is np.random.mtrand._rand
-        ):
-            del attributes["_rng"]
-
-        return attributes
 
     def convert_from_serializable(
         self, value: Any, value_type: Any = "none", value_dtype: Optional[str] = None
@@ -1732,7 +1375,7 @@ class SklearnSerializer(
         - `LinearDiscriminantAnalysis._max_components`, needed by `transform`.
         - A search's (`GridSearchCV`, ...) `scorer_`, needed by `score`: built from its `scoring`
           param by `_get_scorers`, as `fit` does. It's never saved (see
-          `_extract_estimator_attributes`).
+          `_attributes.extract_attributes`).
         - `TunedThresholdClassifierCV._curve_scorer`, whose `pos_label` `predict` reads: always,
           from `scoring` by `_get_curve_scorer`, as `fit` builds it. The saved one only records
           a registered scorer's name, for older readers; it loses a `make_scorer`'s function
@@ -1802,7 +1445,7 @@ class SklearnSerializer(
         """
         Gradient boosting's `_rng` is `check_random_state(random_state)` from the first fit,
         so with random_state=None it's NumPy's global RandomState (never stored, see
-        `_extract_estimator_attributes`; files before 0.3.0 never stored it either), and with
+        `_attributes.extract_attributes`; files before 0.3.0 never stored it either), and with
         a RandomState param it's that very object, which warm_start's validation split also
         draws from. A file holds the two as separate copies; they're the same object again
         when their states match, as they did at save.
@@ -2401,7 +2044,7 @@ class SklearnSerializer(
             return serialized_estimator
 
         # Extract and build fitted attributes and its types/dtypes map
-        attributes = self._extract_estimator_attributes(model)
+        attributes = extract_attributes(model, self._include_training_state)
         attribute_types, attribute_dtypes = self._get_type_maps(attributes)
 
         serializable_attributes = self._serialize_values(

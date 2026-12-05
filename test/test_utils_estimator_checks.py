@@ -28,10 +28,8 @@ from sklearn.utils.discovery import all_estimators
 import openmodels.utils._inference as _inference_module
 import openmodels.utils._public_state as public_state_module
 from openmodels.format_registry import FormatRegistry
-from openmodels.serializers.sklearn.sklearn_serializer import (
-    NOT_SUPPORTED_ESTIMATORS,
-    RESTORED_ON_LOAD,
-)
+from openmodels.serializers.sklearn._attributes import RESTORED_ON_LOAD
+from openmodels.serializers.sklearn.sklearn_serializer import NOT_SUPPORTED_ESTIMATORS
 from openmodels.utils import estimator_checks as om
 from openmodels.utils.estimator_checks import (
     _get_check_ids,

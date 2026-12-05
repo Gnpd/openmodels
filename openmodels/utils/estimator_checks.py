@@ -66,12 +66,12 @@ from sklearn.utils import get_tags
 
 from ..core import SerializationManager
 from ..format_registry import FormatRegistry
-from ..serializers.sklearn.sklearn_serializer import (
+from ..serializers.sklearn._attributes import (
     GENERIC_PRIVATE_ATTRIBUTES,
-    SklearnSerializer,
-    _attribute_exceptions,
-    _restored_on_load,
+    attribute_exceptions,
+    restored_on_load,
 )
+from ..serializers.sklearn.sklearn_serializer import SklearnSerializer
 from ._inference import INFERENCE_CALLS, NOT_INFERENCE, _check_method, _has_method
 from ._testing import _get_check_estimator_ids
 from ._public_state import (
@@ -326,7 +326,7 @@ def _openmodels_allowed_private(cls: type) -> List[str]:
     doesn't report what openmodels handles: scikit-learn's own estimators (and subclasses)
     keep some private state on purpose."""
     return (
-        _attribute_exceptions(cls) + GENERIC_PRIVATE_ATTRIBUTES + _restored_on_load(cls)
+        attribute_exceptions(cls) + GENERIC_PRIVATE_ATTRIBUTES + restored_on_load(cls)
     )
 
 
