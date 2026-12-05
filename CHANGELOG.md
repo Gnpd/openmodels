@@ -43,6 +43,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fitted state follows the contract in "Custom & Third-Party Estimators"
   (`docs/supported_models.md`), which is new
 
+### Removed
+
+- `openmodels.serializers.base.DEFAULT_FUNCTION_ROOTS`. The packages a model file may take
+  functions from are no longer one shared constant: each serializer builds its own set
+  (`SklearnSerializer` allows numpy, scipy, scikit-learn and the packages of its registered
+  `custom_estimators`, as before). To allow more, pass
+  `SklearnSerializer(trusted_function_modules=[...])`. Loading behaves the same
+
 ### Fixed
 
 - An empty array with a 0 dimension before its last one (`(0, 5)`, `(2, 0, 3)`) loaded with the
