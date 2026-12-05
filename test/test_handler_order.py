@@ -25,7 +25,7 @@ from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
 # Allowed (earlier type, later type) pairs, by type name.
 # SklearnSerializer's estimators collection handler catches every ndarray first, and
-# falls back to NumpySerializerMixin's _serialize_ndarray for plain arrays: intended.
+# falls back to NumpySerializerMixin's _serialize_ndarray for plain and masked arrays: intended.
 _NDARRAY = ("ndarray", "ndarray")
 # Float64DType is a np.dtype subclass, so its entry never runs. Harmless (both call str);
 # dead code, to drop when the NumPy handlers move. The "Float64DType" load tag stays.

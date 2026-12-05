@@ -43,6 +43,9 @@ class NumpySerializerMixin(SerializerMixin):
     def _function_module_candidates(self) -> Tuple[str, ...]:
         return ("numpy",) + super()._function_module_candidates()
 
+    def _function_tags(self) -> Set[str]:
+        return super()._function_tags() | {"ufunc", "_ArrayFunctionDispatcher"}
+
     def _is_function_object(self, obj: Any) -> bool:
         # NumPy ufuncs, NumPy's own (np.log1p) and SciPy's (scipy.special.expit).
         return isinstance(obj, np.ufunc) or super()._is_function_object(obj)
@@ -161,7 +164,52 @@ class NumpySerializerMixin(SerializerMixin):
 
     # --- NumPy specific serializers/deserializers ---
     def _serialize_ndarray(self, value: np.ndarray):
+        """Any ndarray; a masked array keeps its mask (see `_serialize_masked_array`)."""
+        if isinstance(value, np.ma.MaskedArray):
+            return self._serialize_masked_array(value)
         return self.convert_to_serializable(value.tolist())
+
+    def _serialize_masked_array(self, value: np.ma.MaskedArray) -> Dict[str, Any]:
+        """
+        A masked array (a search's cv_results_["param_*"] columns): data, mask, shape and
+        dtype. Masked slots are written as the array's fill value, or None for object arrays,
+        whose elements (strings, None, dicts, estimators, ...) are typed one by one.
+        """
+        mask = np.ma.getmaskarray(value).ravel()
+        serialized: Dict[str, Any] = {
+            "mask": mask.tolist(),
+            "shape": list(value.shape),
+            "dtype": str(value.dtype),
+        }
+        if value.dtype == np.dtype("O"):
+            items = [
+                None if masked else item
+                for item, masked in zip(value.data.ravel().tolist(), mask)
+            ]
+            serialized["data"] = self.convert_to_serializable(items)
+            serialized["types"] = [
+                self._get_nested_types(item, in_dict=True) for item in items
+            ]
+        else:
+            serialized["data"] = self.convert_to_serializable(value.filled().ravel())
+        return serialized
+
+    def _deserialize_masked_array(self, data: Dict[str, Any]) -> np.ma.MaskedArray:
+        shape = tuple(data["shape"])
+        mask = np.array(data["mask"], dtype=bool).reshape(shape)
+        values: np.ndarray
+        if "types" in data:
+            items = [
+                self.convert_from_serializable(item, item_type)
+                for item, item_type in zip(data["data"], data["types"])
+            ]
+            # Filled one by one: np.array would turn list or tuple elements into dimensions.
+            values = np.empty(len(items), dtype=object)
+            for i, item in enumerate(items):
+                values[i] = item
+        else:
+            values = np.array(data["data"], dtype=np.dtype(data["dtype"]))
+        return np.ma.MaskedArray(values.reshape(shape), mask=mask)
 
     @staticmethod
     def _empty_ndarray_form(value: np.ndarray) -> Optional[Dict[str, Any]]:
@@ -370,6 +418,7 @@ class NumpySerializerMixin(SerializerMixin):
             ("RandomState", self._deserialize_randomstate),
             ("Generator", self._deserialize_generator),
             ("_ArrayFunctionDispatcher", self._deserialize_numpy_function),
+            ("MaskedArray", self._deserialize_masked_array),
             # NumPy ufuncs (np.log1p, scipy.special.expit) are tagged "ufunc" and loaded
             # by name under the function allowlist.
             ("ufunc", self._deserialize_function),

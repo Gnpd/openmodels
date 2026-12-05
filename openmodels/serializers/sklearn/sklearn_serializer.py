@@ -18,7 +18,6 @@ from typing import (
     Optional,
     Union,
 )
-import functools
 import numpy as np
 import inspect
 
@@ -156,16 +155,6 @@ LOSS_CLASS_REGISTRY = {
 # Loss constructor args that aren't fitted state: the array API namespace and device
 # (scikit-learn >= 1.9). Never saved; older scikit-learn constructors reject them.
 _LOSS_RUNTIME_ARGS = {"xp", "device"}
-
-# Type tags a functools.partial's function may have: the function kinds the function allowlist
-# loads (see SerializerMixin._deserialize_function and _deserialize_numpy_function).
-_PARTIAL_FUNC_TYPES = {
-    "function",
-    "ufunc",
-    "builtin_function_or_method",
-    "method",
-    "_ArrayFunctionDispatcher",
-}
 
 # What a scorer (make_scorer(...), get_scorer(name)) holds on scikit-learn 1.6.1-1.9.1. The
 # first four are saved; 1.6/1.7's _deprecation_msg is only the text of a warning for deprecated
@@ -627,17 +616,14 @@ class SklearnSerializer(
             (Kernel, self._serialize_kernel),
             (Tree, self._serialize_tree),
             (TreePredictor, self._serialize_tree_predictor),
-            # Before np.ndarray: a masked array is an ndarray subclass.
-            (np.ma.MaskedArray, self._serialize_masked_array),
             (np.ndarray, self._serialize_estimators_collection),
             (_CalibratedClassifier, self._serialize_calibrated_classifier),
             (_BisectingTree, self._serialize_bisecting_tree),
             (_CurveScorer, self._serialize_curve_scorer),
             (_Scorer, self._serialize_scorer),
             (_CFNode, self._serialize_cfnode),
-            # Callable, so these must come before the generic function handler in super().
+            # Callable, so it must come before the generic function handler in super().
             (make_column_selector, self._serialize_column_selector),
-            (functools.partial, self._serialize_partial),
             (_SPLITTER_BASES, self._serialize_cv_splitter),
             (DistanceMetric, self._refuse_distance_metric),
             ((SGDOptimizer, AdamOptimizer), self._serialize_mlp_optimizer),
@@ -663,7 +649,6 @@ class SklearnSerializer(
                 ("_Scorer", self._deserialize_scorer),
                 ("_CFNode", self._deserialize_cfnode),
                 ("make_column_selector", self._deserialize_column_selector),
-                ("partial", self._deserialize_partial),
                 ("cv_splitter", self._deserialize_cv_splitter),
                 (
                     "SGDOptimizer",
@@ -673,7 +658,6 @@ class SklearnSerializer(
                     "AdamOptimizer",
                     lambda v: self._deserialize_mlp_optimizer(v, AdamOptimizer),
                 ),
-                ("MaskedArray", self._deserialize_masked_array),
             ]
             + loss_handlers
             + estimator_handlers
@@ -712,48 +696,6 @@ class SklearnSerializer(
         node.left = self._deserialize_bisecting_tree(data["left"])
         node.right = self._deserialize_bisecting_tree(data["right"])
         return node
-
-    def _serialize_masked_array(self, value: np.ma.MaskedArray) -> Dict[str, Any]:
-        """
-        A masked array (a search's cv_results_["param_*"] columns): data, mask, shape and
-        dtype. Masked slots are written as the array's fill value, or None for object arrays,
-        whose elements (strings, None, dicts, estimators, ...) are typed one by one.
-        """
-        mask = np.ma.getmaskarray(value).ravel()
-        serialized: Dict[str, Any] = {
-            "mask": mask.tolist(),
-            "shape": list(value.shape),
-            "dtype": str(value.dtype),
-        }
-        if value.dtype == np.dtype("O"):
-            items = [
-                None if masked else item
-                for item, masked in zip(value.data.ravel().tolist(), mask)
-            ]
-            serialized["data"] = self.convert_to_serializable(items)
-            serialized["types"] = [
-                self._get_nested_types(item, in_dict=True) for item in items
-            ]
-        else:
-            serialized["data"] = self.convert_to_serializable(value.filled().ravel())
-        return serialized
-
-    def _deserialize_masked_array(self, data: Dict[str, Any]) -> np.ma.MaskedArray:
-        shape = tuple(data["shape"])
-        mask = np.array(data["mask"], dtype=bool).reshape(shape)
-        values: np.ndarray
-        if "types" in data:
-            items = [
-                self.convert_from_serializable(item, item_type)
-                for item, item_type in zip(data["data"], data["types"])
-            ]
-            # Filled one by one: np.array would turn list or tuple elements into dimensions.
-            values = np.empty(len(items), dtype=object)
-            for i, item in enumerate(items):
-                values[i] = item
-        else:
-            values = np.array(data["data"], dtype=np.dtype(data["dtype"]))
-        return np.ma.MaskedArray(values.reshape(shape), mask=mask)
 
     def _serialize_calibrated_classifier(
         self, obj: _CalibratedClassifier
@@ -1355,11 +1297,10 @@ class SklearnSerializer(
     ) -> List[Any]:
         # Accept both numpy arrays and lists of estimators
         if isinstance(value, np.ndarray):
-            if (
-                value.dtype == np.dtype("O")
-                and value.size > 0
-                and isinstance(value.ravel()[0], BaseEstimator)
-            ):
+            # The value's type tag decides (see _node_type), so the payload matches it: a
+            # masked array is tagged "MaskedArray" even when it holds estimators (a search's
+            # cv_results_["param_clf"]), and NumPy's _serialize_ndarray writes it.
+            if self._node_type(value) == "estimators_collection":
                 return [
                     [self.convert_to_serializable(est) for est in row] for row in value
                 ]
@@ -1459,90 +1400,6 @@ class SklearnSerializer(
         if isinstance(value, list):
             return [self._deserialize_kernel_value(v) for v in value]
         return value
-
-    def _to_typed_payload(self, key: str, parts: Dict[str, Any]) -> Dict[str, Any]:
-        """
-        `{key: parts, "types", "dtypes"}`: a dict of an object's parts saved as a typed dict,
-        so each part is saved and restored like any other value (arrays, NumPy scalars,
-        RandomState, tuples...). The shape of the `partial` and `cv_splitter` tags.
-        """
-        return {
-            key: self.convert_to_serializable(parts),
-            "types": self._get_nested_types(parts),
-            "dtypes": self._get_nested_dtypes(parts),
-        }
-
-    def _from_typed_payload(self, key: str, value: Any) -> Dict[str, Any]:
-        """Inverse of `_to_typed_payload`: the restored parts dict."""
-        if not isinstance(value, dict) or not isinstance(value.get(key), dict):
-            raise DeserializationError(f"Invalid {key} in the model file")
-        try:
-            parts = self.convert_from_serializable(
-                value[key], value.get("types", "dict"), value.get("dtypes")
-            )
-        except DeserializationError:
-            raise
-        except (TypeError, ValueError, OverflowError) as e:
-            # A value that doesn't fit its own type entry (e.g. null typed as float).
-            raise DeserializationError(f"Invalid {key} in the model file: {e}") from e
-        if not isinstance(parts, dict):
-            raise DeserializationError(f"Invalid {key} in the model file")
-        return parts
-
-    def _serialize_partial(self, value: functools.partial) -> Dict[str, Any]:
-        """
-        Serialize a `functools.partial` (e.g. HistGradientBoosting's categorical
-        `_preprocessor` holds `FunctionTransformer(partial(check_array, ...))`) as a typed dict
-        of its function, positional args and keywords, so each part is saved and restored like
-        any other value. The function must be one `_deserialize_function` can load: a partial
-        is a way of calling a function, not of storing other callable objects.
-        """
-        parts = {
-            "func": value.func,
-            "args": list(value.args),
-            "keywords": dict(value.keywords),
-        }
-        typed = self._to_typed_payload("partial", parts)
-        types = typed["types"]
-        func_type = types["dict"]["func"] if isinstance(types, dict) else None
-        if func_type not in _PARTIAL_FUNC_TYPES:
-            raise SerializationError(
-                f"Can't serialize {value!r}: a partial's function must be a function, not "
-                f"{type(value.func).__name__}"
-            )
-        return typed
-
-    def _deserialize_partial(self, value: Any) -> functools.partial:
-        """
-        Inverse of `_serialize_partial`. The function goes through the same allowlist as any
-        function reference (`_deserialize_function`); its tag is checked first, so the file
-        can't make it some other callable. The args and keywords are the file's, as for a
-        `FunctionTransformer`'s `kw_args`.
-        """
-        types = value.get("types") if isinstance(value, dict) else None
-        func_type = (
-            types.get("dict", {}).get("func") if isinstance(types, dict) else None
-        )
-        if func_type not in _PARTIAL_FUNC_TYPES or not isinstance(
-            value.get("partial"), dict
-        ):
-            raise DeserializationError(
-                f"Invalid functools.partial in the model file (function type {func_type!r})"
-            )
-        parts = self._from_typed_payload("partial", value)
-        func, args, keywords = (
-            parts.get("func"),
-            parts.get("args", []),
-            parts.get("keywords", {}),
-        )
-        if (
-            not callable(func)
-            or not isinstance(args, (list, tuple))
-            or not isinstance(keywords, dict)
-            or not all(isinstance(k, str) for k in keywords)
-        ):
-            raise DeserializationError("Invalid functools.partial in the model file")
-        return functools.partial(func, *args, **keywords)
 
     def _refuse_distance_metric(self, value: DistanceMetric) -> NoReturn:
         """
@@ -1804,7 +1661,7 @@ class SklearnSerializer(
         typed = self._to_typed_payload("scorer", parts)
         types = typed["types"]
         func_type = types["dict"]["score_func"] if isinstance(types, dict) else None
-        if func_type not in _PARTIAL_FUNC_TYPES:
+        if func_type not in self._function_tags():
             raise SerializationError(
                 f"Can't serialize {scorer!r}: its metric must be a function, not "
                 f"{type(scorer._score_func).__name__}"
@@ -1822,7 +1679,7 @@ class SklearnSerializer(
         func_type = (
             types.get("dict", {}).get("score_func") if isinstance(types, dict) else None
         )
-        if func_type not in _PARTIAL_FUNC_TYPES:
+        if func_type not in self._function_tags():
             raise DeserializationError(
                 f"Invalid scorer in the model file (metric type {func_type!r})"
             )

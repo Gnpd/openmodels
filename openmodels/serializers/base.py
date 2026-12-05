@@ -3,10 +3,11 @@ The serialization engine: `SerializerMixin`.
 
 It dispatches each value to a handler (`convert_to_serializable`, `convert_from_serializable`),
 builds and reads the type maps that record what each saved value was, and handles Python's own
-types (slice, set, type, functions). Mixins add handlers and type tags for other libraries' types
+types (slice, set, type, functions, functools.partial). Mixins add handlers and type tags for other libraries' types
 by subclassing it: NumPy's and SciPy's are in `openmodels.serializers.mixins`.
 """
 
+import functools
 import importlib
 import warnings
 from collections import UserList
@@ -281,6 +282,98 @@ class SerializerMixin:
             candidates=self._function_module_candidates(),
         )
 
+    def _function_tags(self) -> Set[str]:
+        """Type tags a saved function may have: the tags whose loader is a function loader
+        under the allowlist. A `partial`'s (or a scorer's) function must have one of them, so
+        a file can't make it some other callable. NumPy adds its ufuncs and array functions.
+        """
+        return {"function", "builtin_function_or_method", "method"}
+
+    # --- Typed payloads: an object saved as a typed dict of its parts ---
+    def _to_typed_payload(self, key: str, parts: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        `{key: parts, "types", "dtypes"}`: a dict of an object's parts saved as a typed dict,
+        so each part is saved and restored like any other value (arrays, NumPy scalars,
+        RandomState, tuples...). The shape of the `partial` and `cv_splitter` tags.
+        """
+        return {
+            key: self.convert_to_serializable(parts),
+            "types": self._get_nested_types(parts),
+            "dtypes": self._get_nested_dtypes(parts),
+        }
+
+    def _from_typed_payload(self, key: str, value: Any) -> Dict[str, Any]:
+        """Inverse of `_to_typed_payload`: the restored parts dict."""
+        if not isinstance(value, dict) or not isinstance(value.get(key), dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        try:
+            parts = self.convert_from_serializable(
+                value[key], value.get("types", "dict"), value.get("dtypes")
+            )
+        except DeserializationError:
+            raise
+        except (TypeError, ValueError, OverflowError) as e:
+            # A value that doesn't fit its own type entry (e.g. null typed as float).
+            raise DeserializationError(f"Invalid {key} in the model file: {e}") from e
+        if not isinstance(parts, dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        return parts
+
+    def _serialize_partial(self, value: functools.partial) -> Dict[str, Any]:
+        """
+        Serialize a `functools.partial` (e.g. HistGradientBoosting's categorical
+        `_preprocessor` holds `FunctionTransformer(partial(check_array, ...))`) as a typed dict
+        of its function, positional args and keywords, so each part is saved and restored like
+        any other value. The function must be one `_deserialize_function` can load: a partial
+        is a way of calling a function, not of storing other callable objects.
+        """
+        parts = {
+            "func": value.func,
+            "args": list(value.args),
+            "keywords": dict(value.keywords),
+        }
+        typed = self._to_typed_payload("partial", parts)
+        types = typed["types"]
+        func_type = types["dict"]["func"] if isinstance(types, dict) else None
+        if func_type not in self._function_tags():
+            raise SerializationError(
+                f"Can't serialize {value!r}: a partial's function must be a function, not "
+                f"{type(value.func).__name__}"
+            )
+        return typed
+
+    def _deserialize_partial(self, value: Any) -> functools.partial:
+        """
+        Inverse of `_serialize_partial`. The function goes through the same allowlist as any
+        function reference (`_deserialize_function`); its tag is checked first, so the file
+        can't make it some other callable. The args and keywords are the file's, as for a
+        `FunctionTransformer`'s `kw_args`.
+        """
+        types = value.get("types") if isinstance(value, dict) else None
+        func_type = (
+            types.get("dict", {}).get("func") if isinstance(types, dict) else None
+        )
+        if func_type not in self._function_tags() or not isinstance(
+            value.get("partial"), dict
+        ):
+            raise DeserializationError(
+                f"Invalid functools.partial in the model file (function type {func_type!r})"
+            )
+        parts = self._from_typed_payload("partial", value)
+        func, args, keywords = (
+            parts.get("func"),
+            parts.get("args", []),
+            parts.get("keywords", {}),
+        )
+        if (
+            not callable(func)
+            or not isinstance(args, (list, tuple))
+            or not isinstance(keywords, dict)
+            or not all(isinstance(k, str) for k in keywords)
+        ):
+            raise DeserializationError("Invalid functools.partial in the model file")
+        return functools.partial(func, *args, **keywords)
+
     # --- Type maps (save side; the load side is _deserialize_typed_dict and the handlers) ---
     def _node_type(self, item: Any) -> Any:
         """
@@ -543,6 +636,8 @@ class SerializerMixin:
             (slice, self._serialize_slice),
             ((set, frozenset), self._serialize_set),
             (type, self._serialize_type),
+            # Callable: before the generic function handler.
+            (functools.partial, self._serialize_partial),
             (Callable, self._serialize_function),
         ]
 
@@ -558,6 +653,7 @@ class SerializerMixin:
             ("type", self._deserialize_type),
             ("tuple", tuple),
             ("dict", self._deserialize_dict),
+            ("partial", self._deserialize_partial),
             ("function", self._deserialize_function),
             # C builtins (abs) are tagged by their own type name, and bound methods
             # (np.random.rand) "method"; _deserialize_function accepts them under the
