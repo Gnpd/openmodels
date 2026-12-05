@@ -48,13 +48,13 @@ def _resolve(node, module_name, is_package):
     return [target]
 
 
-def forbidden_imports(source, module_name, is_package=False):
+def forbidden_imports(source, module_name, is_package=False, forbidden=FORBIDDEN):
     """(line, imported module) for every import of a forbidden module in `source`."""
     found = []
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             for name in _resolve(node, module_name, is_package):
-                if any(name == f or name.startswith(f + ".") for f in FORBIDDEN):
+                if any(name == f or name.startswith(f + ".") for f in forbidden):
                     found.append((node.lineno, name))
     return found
 
@@ -126,3 +126,18 @@ def test_exempt_entry_point_really_imports_sklearn():
         init.read_text(encoding="utf-8"), PACKAGE, is_package=True
     )
     assert found != []
+
+
+# The engine and the function allowlist know no library at all: NumPy's and SciPy's types,
+# tags and function roots come from their mixins (openmodels.serializers.mixins).
+PURE_PYTHON = ("base.py", "_function_allowlist.py")
+
+
+@pytest.mark.parametrize("name", PURE_PYTHON)
+def test_engine_imports_no_library(name):
+    found = forbidden_imports(
+        (ROOT / name).read_text(encoding="utf-8"),
+        _module_name(ROOT / name),
+        forbidden=FORBIDDEN + ("numpy", "scipy", "openmodels.serializers.mixins"),
+    )
+    assert found == [], f"{name} imports {found}"

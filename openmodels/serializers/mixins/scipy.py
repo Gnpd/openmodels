@@ -1,7 +1,7 @@
 """SciPy types: sparse matrices and arrays, interp1d, BSpline, frozen distributions."""
 
 import warnings
-from typing import Any, Dict
+from typing import Any, Dict, Set, Tuple
 
 import numpy as np
 import scipy.sparse as sp  # type: ignore
@@ -24,6 +24,14 @@ _SCIPY_DIST_KEYS = frozenset({"dist_name", "args", "kwargs"})
 
 
 class ScipySerializerMixin(SerializerMixin):
+    # --- Functions (see SerializerMixin and _function_allowlist) ---
+    def _allowed_function_roots(self) -> Set[str]:
+        return super()._allowed_function_roots() | {"scipy"}
+
+    def _function_module_candidates(self) -> Tuple[str, ...]:
+        # SciPy's ufuncs have no __module__ of their own.
+        return ("scipy.special",) + super()._function_module_candidates()
+
     # --- Type maps ---
     def _node_type(self, item: Any) -> Any:
         tag = super()._node_type(item)

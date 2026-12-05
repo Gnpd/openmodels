@@ -2,7 +2,7 @@
 
 import ast
 import sys
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Set, Tuple
 
 import numpy as np
 
@@ -36,6 +36,17 @@ _NUMPY_SCALAR_TYPES["bool_"] = np.bool_
 
 
 class NumpySerializerMixin(SerializerMixin):
+    # --- Functions (see SerializerMixin and _function_allowlist) ---
+    def _allowed_function_roots(self) -> Set[str]:
+        return super()._allowed_function_roots() | {"numpy"}
+
+    def _function_module_candidates(self) -> Tuple[str, ...]:
+        return ("numpy",) + super()._function_module_candidates()
+
+    def _is_function_object(self, obj: Any) -> bool:
+        # NumPy ufuncs, NumPy's own (np.log1p) and SciPy's (scipy.special.expit).
+        return isinstance(obj, np.ufunc) or super()._is_function_object(obj)
+
     # --- Helpers ---
     def _node_type(self, item: Any) -> Any:
         tag = super()._node_type(item)
@@ -359,4 +370,7 @@ class NumpySerializerMixin(SerializerMixin):
             ("RandomState", self._deserialize_randomstate),
             ("Generator", self._deserialize_generator),
             ("_ArrayFunctionDispatcher", self._deserialize_numpy_function),
+            # NumPy ufuncs (np.log1p, scipy.special.expit) are tagged "ufunc" and loaded
+            # by name under the function allowlist.
+            ("ufunc", self._deserialize_function),
         ] + super()._get_deserializer_handlers()

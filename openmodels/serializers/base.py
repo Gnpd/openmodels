@@ -8,40 +8,16 @@ by subclassing it: NumPy's and SciPy's are in `openmodels.serializers.mixins`.
 """
 
 import importlib
-import inspect
-import sys
 import warnings
 from collections import UserList
-from types import ModuleType
-
-import numpy as np
-
-from typing import Any, Optional, Callable, Dict, List, Set, Union
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
 
 from openmodels.exceptions import DeserializationError, SerializationError
-
-# Top-level packages whose (already-imported) functions a model file may reference, e.g. a
-# ufunc such as numpy.log1p. A serializer adds its own framework's package (SklearnSerializer
-# adds "sklearn", for score functions such as sklearn.feature_selection.chi2) by overriding
-# `_allowed_function_roots`.
-DEFAULT_FUNCTION_ROOTS = frozenset({"numpy", "scipy"})
-
-# Modules searched for a function that doesn't record its own `__module__` (SciPy's ufuncs,
-# e.g. scipy.special.expit). Only already-imported modules are searched.
-_FUNCTION_MODULE_CANDIDATES = ("numpy", "scipy.special")
-
-
-def _find_function_module(func: Any) -> Optional[str]:
-    """Name of the module (among `_FUNCTION_MODULE_CANDIDATES`) that exposes `func` under its
-    own `__name__`, or None."""
-    name = getattr(func, "__name__", None)
-    if not isinstance(name, str):
-        return None
-    for module_name in _FUNCTION_MODULE_CANDIDATES:
-        if getattr(sys.modules.get(module_name), name, None) is func:
-            return module_name
-    return None
-
+from openmodels.serializers._function_allowlist import (
+    function_reference,
+    is_python_function,
+    resolve_function,
+)
 
 # Keys of a saved slice (see SerializerMixin._serialize_slice).
 _SLICE_KEYS = frozenset({"start", "stop", "step"})
@@ -269,92 +245,41 @@ class SerializerMixin:
         )
         return float
 
-    def _serialize_function(self, func: Callable) -> Dict[str, str]:
-        """Serialize a Python function by its module and name."""
-        name = getattr(func, "__name__", None)
-        module = getattr(func, "__module__", None) or _find_function_module(func)
-        if not isinstance(name, str) or module is None:
-            raise SerializationError(
-                f"Can't serialize callable {func!r}: it has no importable module and name"
-            )
-        # A bound method can only be saved by name when its module exposes that very method
-        # (np.random.rand is the global RandomState's); otherwise the object it's bound to,
-        # e.g. a fitted scaler's fit_transform, would be lost.
-        if (
-            inspect.ismethod(func)
-            and getattr(sys.modules.get(module), name, None) is not func
-        ):
-            raise SerializationError(
-                f"Can't serialize bound method {func!r}: only functions a module exposes by "
-                f"name can be saved, not methods of an object"
-            )
-        return {"module": module, "name": name}
-
+    # --- Functions (the policy's hooks; the rules are in _function_allowlist) ---
     def _allowed_function_roots(self) -> Set[str]:
         """Top-level packages whose already-imported modules may provide deserialized
-        functions. Subclasses extend this (e.g. with the packages of registered estimators).
-        """
-        return set(DEFAULT_FUNCTION_ROOTS)
+        functions: none here. Each mixin adds its library's (NumPy "numpy", SciPy "scipy",
+        SklearnSerializer "sklearn" and the packages of registered estimators)."""
+        return set()
 
     def _is_trusted_function_module(self, module_name: str) -> bool:
         """Whether the user explicitly trusted this module, allowing it to be imported.
         Nothing is trusted by default."""
         return False
 
+    def _is_function_object(self, obj: Any) -> bool:
+        """What a loaded function may be: a plain function, a builtin or a bound method
+        here; NumPy adds its ufuncs."""
+        return is_python_function(obj)
+
+    def _function_module_candidates(self) -> Tuple[str, ...]:
+        """Modules searched, in order, for a function without a `__module__` of its own:
+        none here; NumPy adds "numpy", SciPy "scipy.special" (its ufuncs have none)."""
+        return ()
+
+    def _serialize_function(self, func: Callable) -> Dict[str, str]:
+        """Serialize a Python function by its module and name."""
+        return function_reference(func, self._function_module_candidates())
+
     def _deserialize_function(self, data: Dict[str, str]) -> Callable:
-        """
-        Deserialize a Python function from its module and name.
-
-        The file names the module, so it is untrusted: the function is only looked up in a
-        module that is already imported and belongs to an allowed top-level package
-        (`_allowed_function_roots`), and only modules the user explicitly trusted
-        (`_is_trusted_function_module`) may be imported. Importing an arbitrary module would
-        run its import-time side effects. Private names, ``__main__`` modules and anything
-        that isn't a plain function, builtin, NumPy ufunc or a bound method the module exposes
-        by name (np.random.rand) are refused.
-
-        The function's own module (its ``__module__``) must be allowed the same way, since
-        allowed modules re-export functions from elsewhere: sklearn.datasets._base.makedirs
-        is os.makedirs, and sklearn.utils._testing.check_output is subprocess.check_output.
-        """
-        module_name, name = data.get("module"), data.get("name")
-        obj = None
-        if (
-            isinstance(module_name, str)
-            and isinstance(name, str)
-            and not name.startswith("_")
-            and "__main__" not in module_name.split(".")
-        ):
-            module: Optional[ModuleType] = None
-            if self._is_trusted_function_module(module_name):
-                module = importlib.import_module(module_name)
-            elif module_name.split(".")[0] in self._allowed_function_roots():
-                module = sys.modules.get(module_name)
-            obj = getattr(module, name, None) if module is not None else None
-        if not (
-            inspect.isfunction(obj)
-            or inspect.isbuiltin(obj)
-            or isinstance(obj, np.ufunc)
-            or inspect.ismethod(obj)
-        ):
-            raise DeserializationError(
-                f"function '{module_name}.{name}' is not allowed; pass "
-                f"trusted_function_modules=[...] to permit it"
-            )
-        own_module = getattr(obj, "__module__", None) or _find_function_module(obj)
-        if not (
-            isinstance(own_module, str)
-            and "__main__" not in own_module.split(".")
-            and (
-                self._is_trusted_function_module(own_module)
-                or own_module.split(".")[0] in self._allowed_function_roots()
-            )
-        ):
-            raise DeserializationError(
-                f"function '{module_name}.{name}' is defined in '{own_module}', which is "
-                f"not allowed; pass trusted_function_modules=[...] to permit it"
-            )
-        return obj
+        """A saved function, under this serializer's policy (see `_function_allowlist`)."""
+        return resolve_function(
+            data,
+            roots=self._allowed_function_roots(),
+            is_trusted=self._is_trusted_function_module,
+            is_function_object=self._is_function_object,
+            candidates=self._function_module_candidates(),
+        )
 
     # --- Type maps (save side; the load side is _deserialize_typed_dict and the handlers) ---
     def _node_type(self, item: Any) -> Any:
@@ -634,10 +559,9 @@ class SerializerMixin:
             ("tuple", tuple),
             ("dict", self._deserialize_dict),
             ("function", self._deserialize_function),
-            # NumPy ufuncs (np.log1p, scipy.special.expit) and C builtins (abs) are tagged by
-            # their own type name, and bound methods (np.random.rand) "method";
-            # _deserialize_function accepts them under the allowlist.
-            ("ufunc", self._deserialize_function),
+            # C builtins (abs) are tagged by their own type name, and bound methods
+            # (np.random.rand) "method"; _deserialize_function accepts them under the
+            # allowlist. NumPy adds "ufunc".
             ("builtin_function_or_method", self._deserialize_function),
             ("method", self._deserialize_function),
         ]
