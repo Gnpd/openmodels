@@ -137,7 +137,7 @@ class SerializerMixin:
     def convert_to_serializable(self, value):
         """Recursively convert values into JSON-serializable types."""
         # First check custom handlers
-        for typ, handler in self._get_serializer_handlers():
+        for typ, handler in self._handler_tables()[0]:
             if isinstance(value, typ):
                 return handler(value)
 
@@ -230,11 +230,11 @@ class SerializerMixin:
                 return set(items) if set_kind == "set" else frozenset(items)
 
         if isinstance(value_type, str):
-            for typ_name, handler in self._get_deserializer_handlers():
-                if typ_name == value_type:
-                    if value_type == "ndarray":
-                        return handler(value, value_dtype)
-                    return handler(value)
+            handler = self._handler_tables()[1].get(value_type)
+            if handler is not None:
+                if value_type == "ndarray":
+                    return handler(value, value_dtype)
+                return handler(value)
 
         return value
 
@@ -463,6 +463,33 @@ class SerializerMixin:
         return value
 
     # --- Handlers ---
+    def _handler_tables(self):
+        """The save list and the tag -> handler lookup, built once per serializer.
+
+        Rebuilding them for every converted value took a large share of save and load time.
+        They're built on first use, not in __init__ (the mixins have none, and
+        SklearnSerializer's load tags come from the estimator registry its __init__ sets
+        up), from `_get_serializer_handlers` / `_get_deserializer_handlers`, so overriding
+        those still works. The first handler listed for a tag wins, as in the list walk this
+        replaces.
+        """
+        tables = self.__dict__.get("_handler_tables_cache")
+        if tables is None:
+            load: Dict[str, Callable] = {}
+            for tag, handler in self._get_deserializer_handlers():
+                load.setdefault(tag, handler)
+            tables = (tuple(self._get_serializer_handlers()), load)
+            self._handler_tables_cache = tables
+        return tables
+
+    def __getstate__(self):
+        """Pickle and copy a serializer without its cached handler tables: they hold
+        lambdas, which can't be pickled, and they're bound to this instance, so a copy
+        would keep calling the original. The copy rebuilds them on first use."""
+        state = self.__dict__.copy()
+        state.pop("_handler_tables_cache", None)
+        return state
+
     def _get_serializer_handlers(self):
         """Each mixin extends this list."""
         return [
