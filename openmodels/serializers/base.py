@@ -3,8 +3,12 @@ The serialization engine: `SerializerMixin`.
 
 It dispatches each value to a handler (`convert_to_serializable`, `convert_from_serializable`),
 builds and reads the type maps that record what each saved value was, and handles Python's own
-types (slice, set, type, functions, functools.partial). Mixins add handlers and type tags for other libraries' types
-by subclassing it: NumPy's and SciPy's are in `openmodels.serializers.mixins`.
+types (slice, set, type, functions, functools.partial). Mixins add handlers and type tags for
+other libraries' types by subclassing it: NumPy's and SciPy's are in
+`openmodels.serializers.mixins`, scikit-learn's in `openmodels.serializers.sklearn.mixins`.
+
+This module knows no library: it imports neither NumPy, SciPy nor scikit-learn
+(test_layering.py checks it).
 """
 
 import functools
@@ -55,8 +59,8 @@ def _is_plain_type(tag: Any) -> bool:
 
 
 class UnsupportedValueError(SerializationError):
-    """A value no handler serializes. `SklearnSerializer` re-raises it as a
-    `SerializationError` naming the estimator param or attribute that holds it."""
+    """A value no handler serializes. A serializer may re-raise it with more context
+    (`SklearnSerializer` names the estimator param or attribute that holds it)."""
 
     def __init__(self, value: Any):
         self.type_name = f"{type(value).__module__}.{type(value).__qualname__}"
@@ -67,9 +71,36 @@ class UnsupportedValueError(SerializationError):
 
 class SerializerMixin:
     """
-    Base mixin providing recursive serialization and native Python object
-    serialization with a dispatch mechanism. Other mixins only need to implement
-    `_get_handlers()` and serialization helpers.
+    The dispatch engine and Python's own types. Every mixin subclasses it.
+
+    **Handlers.** A mixin adds a type by returning its pairs before its bases':
+
+        def _get_serializer_handlers(self):
+            return [(MyType, self._serialize_my_type)] + super()._get_serializer_handlers()
+
+        def _get_deserializer_handlers(self):
+            return [("MyType", self._deserialize_my_type)] + super()._get_deserializer_handlers()
+
+    Saving walks the save list and the first `isinstance` match wins; loading looks the type
+    tag up, and the first handler listed for a tag wins. So a class's own handlers come
+    before its bases', and in a class combining mixins the order of its base classes is the
+    save order (`SklearnSerializer` documents and tests its list, see test_handler_order.py).
+    The tables are built once per instance (`_handler_tables`).
+
+    **Type tags.** What a value is saved as is recorded in the type maps. A mixin whose type
+    isn't tagged by its class name overrides `_node_type` (and, for dict subclasses written as
+    dicts, `_typed_dict_tag`), returning its tag or `super()`'s.
+
+    **Other hooks**, each cooperative (`super()` first, so the shared layers answer first or
+    extend the answer): `_get_dtype` and `_get_nested_dtypes` (dtype entries), `_plain_key`
+    (dict keys of library scalar types), `_resolve_type_name` (type-valued params),
+    `_restore_dict_value` (pre-v4 untyped dict values), and the function policy:
+    `_allowed_function_roots`, `_is_trusted_function_module`, `_is_function_object`,
+    `_function_module_candidates`, `_function_tags`. A mixin that grants trust in a package
+    is the one that knows it (NumPy's mixin trusts "numpy").
+
+    A mixin has no `__init__`; one that needs another's method declares it as a bare
+    annotation (e.g. `_deserialize_core: Callable[...]`), which mypy checks.
     """
 
     def convert_to_serializable(self, value):
@@ -250,7 +281,8 @@ class SerializerMixin:
     def _allowed_function_roots(self) -> Set[str]:
         """Top-level packages whose already-imported modules may provide deserialized
         functions: none here. Each mixin adds its library's (NumPy "numpy", SciPy "scipy",
-        SklearnSerializer "sklearn" and the packages of registered estimators)."""
+        every scikit-learn mixin "sklearn"); `SklearnSerializer` adds the packages of
+        registered estimators."""
         return set()
 
     def _is_trusted_function_module(self, module_name: str) -> bool:
@@ -607,9 +639,9 @@ class SerializerMixin:
         """The save list and the tag -> handler lookup, built once per serializer.
 
         Rebuilding them for every converted value took a large share of save and load time.
-        They're built on first use, not in __init__ (the mixins have none, and
-        SklearnSerializer's load tags come from the estimator registry its __init__ sets
-        up), from `_get_serializer_handlers` / `_get_deserializer_handlers`, so overriding
+        They're built on first use, not in __init__ (the mixins have none, and a
+        serializer's load tags may come from state its __init__ sets up, like
+        SklearnSerializer's estimator registry), from `_get_serializer_handlers` / `_get_deserializer_handlers`, so overriding
         those still works. The first handler listed for a tag wins, as in the list walk this
         replaces.
         """

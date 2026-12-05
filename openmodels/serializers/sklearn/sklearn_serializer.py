@@ -1,8 +1,20 @@
 """
-Scikit-learn model serializer for the OpenModels library.
+Scikit-learn model serializer for the OpenModels library: `SklearnSerializer`.
 
-This module provides a serializer for scikit-learn models, allowing them to be
-converted to and from dictionary representations.
+It turns an estimator into a dictionary (params, fitted attributes, their type maps and a
+metadata block) and back. This module holds the orchestration; the rest of the package:
+
+- `mixins/`: one mixin per family of scikit-learn types (trees, losses, kernels, scorers,
+  CV splitters, ...), each with its save and load handlers. Their order in the class's base
+  list is the save order.
+- `_estimators.py`: the built-in estimator registry and the tested scikit-learn versions.
+- `_attributes.py`: which fitted attributes are saved.
+- `_load_hooks.py`: what runs on an estimator after it's loaded (rebuilds, checks, warnings),
+  in order.
+- `_state_validation.py`, `_tree_validation.py`: checks that loaded state is consistent.
+
+NumPy, SciPy and Python types come from the shared layer (`openmodels.serializers.base` and
+`openmodels.serializers.mixins`), which knows nothing of scikit-learn.
 """
 
 from typing import (

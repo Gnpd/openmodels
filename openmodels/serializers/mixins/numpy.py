@@ -218,8 +218,8 @@ class NumpySerializerMixin(SerializerMixin):
         every dimension after the first 0, so (0, 5) is [], which loads as (0,). None for
         any other array, including the empty ones the lists do rebuild, (0,) or (2, 0).
 
-        Only written where the reader decodes the value by its `ndarray` tag (see
-        `SklearnSerializer._keep_empty_array_shapes`); handlers that rebuild their own
+        Only written where the reader decodes the value by its `ndarray` tag, which the
+        serializer decides (`SklearnSerializer._keep_empty_array_shapes`); handlers that rebuild their own
         arrays (Tree, TreePredictor, ...) keep getting lists.
         """
         if value.size == 0 and np.shape(value.tolist()) != value.shape:
