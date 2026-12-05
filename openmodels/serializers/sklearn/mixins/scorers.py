@@ -61,8 +61,9 @@ class ScorerSerializerMixin(SklearnTypeMixin):
         """
         A `_CurveScorer` is saved by the name of the registered scorer it matches, for older
         readers. `TunedThresholdClassifierCV` rebuilds its own from `scoring` on load anyway
-        (`_rebuild_derived_attributes`), so one that matches no registered scorer
-        (`scoring=make_scorer(...)`, saved with a null name) loads as None and is rebuilt there.
+        (`_load_hooks.rebuild_tuned_threshold_curve_scorer`), so one that matches no
+        registered scorer (`scoring=make_scorer(...)`, saved with a null name) loads as None
+        and is rebuilt there.
         """
         score_func_name = data.get("score_func") if isinstance(data, dict) else None
         if score_func_name is None:

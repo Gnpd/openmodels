@@ -231,7 +231,7 @@ def attribute_exceptions(cls: type) -> List[str]:
 GENERIC_PRIVATE_ATTRIBUTES: List[str] = ["_n_features_out"]
 
 # Private state inference needs that isn't saved but rebuilt on load, by
-# `SklearnSerializer._rebuild_neighbors_tree`. Not used by loading itself: it tells
+# `_load_hooks.rebuild_neighbors_tree`. Not used by loading itself: it tells
 # `openmodels.utils.estimator_checks.check_inference_state_is_public` which private state
 # survives a round trip, besides `ATTRIBUTE_EXCEPTIONS` and `GENERIC_PRIVATE_ATTRIBUTES`. Keyed
 # like `ATTRIBUTE_EXCEPTIONS` (see `restored_on_load`); a test checks every entry is needed.
@@ -303,7 +303,7 @@ def extract_attributes(
     }
 
     # A neighbors estimator's search tree is rebuilt on load from its own state (see
-    # SklearnSerializer._rebuild_neighbors_tree), so a stored tree is never used. A KDTree is still written
+    # _load_hooks.rebuild_neighbors_tree), so a stored tree is never used. A KDTree is still written
     # only so openmodels 0.2.2 can read the file; no older reader can load a BallTree, so
     # it's left out (smaller files).
     if isinstance(estimator, NeighborsBase) and isinstance(
@@ -312,7 +312,7 @@ def extract_attributes(
         del attributes["_tree"]
 
     # A search's scorer_ is rebuilt on load from its `scoring` param (see
-    # SklearnSerializer._rebuild_derived_attributes). Scorer objects can't be written: a multi-metric
+    # _load_hooks.rebuild_search_scorer). Scorer objects can't be written: a multi-metric
     # scorer_ (a dict of them) made saving fail.
     if isinstance(estimator, BaseSearchCV):
         attributes.pop("scorer_", None)

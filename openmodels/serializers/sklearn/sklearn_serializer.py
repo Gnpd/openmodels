@@ -22,35 +22,13 @@ import inspect
 
 
 import sklearn
-from sklearn.compose import ColumnTransformer
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
-from sklearn.ensemble._gb import BaseGradientBoosting
-from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
-from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
-from sklearn.svm._base import BaseLibSVM
-from sklearn.metrics._scorer import _MultimetricScorer
-from sklearn.metrics import (
-    check_scoring,
-)
 from sklearn.base import BaseEstimator, check_is_fitted
 from sklearn.exceptions import NotFittedError
 from sklearn.utils import Bunch
-from sklearn.neighbors import BallTree, KDTree, KernelDensity
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
-from sklearn.ensemble import (
-    HistGradientBoostingClassifier,
-    HistGradientBoostingRegressor,
-)
 
 # Private, but its tree-building code (NeighborsBase._fit) is identical across TESTED_VERSIONS;
-# see _rebuild_neighbors_tree.
+# see _load_hooks.rebuild_neighbors_tree.
 from sklearn.neighbors._base import NeighborsBase
-
-# Private, but `_get_scorers` (how fit builds scorer_ from `scoring`) is identical across
-# TESTED_VERSIONS; see _rebuild_derived_attributes.
-from sklearn.model_selection._search import BaseSearchCV
-from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptron
-from sklearn.model_selection import TunedThresholdClassifierCV
 
 from openmodels.exceptions import (
     SerializationError,
@@ -70,9 +48,9 @@ from openmodels.serializers.sklearn._estimators import (  # noqa: F401 (re-expor
     check_sklearn_version,
     supported_estimators,
 )
-from openmodels.serializers.sklearn._state_validation import validate_fitted_state
-from openmodels.serializers.sklearn._tree_validation import (
-    validate_feature_widths,
+from openmodels.serializers.sklearn._load_hooks import (
+    NEIGHBORS_TREE_INPUTS,
+    POST_LOAD_HOOKS,
 )
 from openmodels.protocols import ModelSerializer
 from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see below)
@@ -107,26 +85,6 @@ from openmodels.serializers.sklearn.mixins.trees import TreeSerializerMixin
 import warnings
 
 ConverterFunc = Callable[[Any], Any]
-
-# Fitted attributes a neighbors estimator's search tree is rebuilt from on load.
-_NEIGHBORS_TREE_INPUTS = (
-    "_fit_X",
-    "_fit_method",
-    "effective_metric_",
-    "effective_metric_params_",
-)
-
-
-def _same_random_state(a: np.random.RandomState, b: np.random.RandomState) -> bool:
-    """Whether two RandomStates would draw the same numbers from here on."""
-    state_a, state_b = a.get_state(legacy=False), b.get_state(legacy=False)
-    return (
-        state_a["bit_generator"] == state_b["bit_generator"]
-        and np.array_equal(state_a["state"]["key"], state_b["state"]["key"])
-        and state_a["state"]["pos"] == state_b["state"]["pos"]
-        and state_a["has_gauss"] == state_b["has_gauss"]
-        and state_a["gauss"] == state_b["gauss"]
-    )
 
 
 def _restore_tuple_param(estimator_cls: type, name: str, value: Any) -> Any:
@@ -458,219 +416,6 @@ class SklearnSerializer(
         ]
         return super()._get_deserializer_handlers() + estimator_handlers
 
-    # --- Sklearn specific serializers/deserializers ---
-    def _rebuild_kernel_density_tree(self, model: BaseEstimator) -> None:
-        """
-        Rebuild a KernelDensity's `tree_` exactly as `KernelDensity.fit` builds it: the loaded
-        tree's class, data and sample weights, plus the estimator's `metric`, `leaf_size` and
-        `metric_params` (which the loaded tree, built with defaults, lacks).
-        """
-        tree = getattr(model, "tree_", None)
-        if not isinstance(model, KernelDensity) or not isinstance(
-            tree, (KDTree, BallTree)
-        ):
-            return
-        sample_weight = tree.sample_weight
-        model.tree_ = type(tree)(
-            np.asarray(tree.data),
-            metric=model.metric,
-            leaf_size=model.leaf_size,
-            sample_weight=None if sample_weight is None else np.asarray(sample_weight),
-            **(model.metric_params or {}),
-        )
-
-    def _rebuild_neighbors_tree(self, model: BaseEstimator) -> None:
-        """
-        Rebuild a neighbors estimator's search tree (`_tree`) from its own fitted state,
-        exactly as `NeighborsBase._fit` builds it: `KDTree`/`BallTree` over `_fit_X` with
-        `leaf_size`, `effective_metric_` and `effective_metric_params_`. The tree is
-        deterministic in those inputs, so the result is identical to the original.
-
-        Rebuilding instead of restoring a stored tree means files never need to carry one:
-        regressors never stored `_tree` at all, and the trees older files did store were
-        rebuilt as `KDTree(data)`, dropping the metric and leaf_size (wrong neighbors for any
-        non-euclidean metric). Models fitted with `brute` (e.g. on sparse data) have no tree,
-        and files missing any of the inputs are left as they are.
-        """
-        if not isinstance(model, NeighborsBase) or not all(
-            hasattr(model, attr) for attr in _NEIGHBORS_TREE_INPUTS
-        ):
-            return
-        fit_method = model._fit_method
-        if fit_method not in ("kd_tree", "ball_tree"):
-            model._tree = None  # "brute", as NeighborsBase._fit sets it
-            return
-        tree_cls = KDTree if fit_method == "kd_tree" else BallTree
-        model._tree = tree_cls(
-            model._fit_X,
-            model.leaf_size,
-            metric=model.effective_metric_,
-            **model.effective_metric_params_,
-        )
-
-    def _rebuild_derived_attributes(self, model: BaseEstimator) -> None:
-        """
-        Recompute private attributes that `fit` derives from fitted state openmodels does save,
-        exactly as `fit` computes them, so files without them (every file written by 0.2.x)
-        load complete:
-
-        - The loss of gradient boosting (`GradientBoosting*`, `HistGradientBoosting*`: `_loss`)
-          and of GLMs (`PoissonRegressor`, `GammaRegressor`, `TweedieRegressor`: `_base_loss`),
-          always, from the estimator's own params via `_get_loss`, as `fit` builds it. The
-          saved loss is only for older readers: files written before 0.3.0 saved `PinballLoss`'s
-          `quantile` as null and `HalfTweedieLoss`'s `power` as 0.0 (silently changing
-          `TweedieRegressor.score`). `sample_weight` only changes the loss during training,
-          never its link.
-        - `GradientBoosting*._rng`, which `warm_start` draws from: NumPy's global RandomState
-          when `random_state` is None (never stored), and the `random_state` object itself when
-          that's a RandomState (see `_restore_gradient_boosting_rng`).
-        - `HistGradientBoosting*._n_features`, needed by `staged_predict*`: the input width.
-        - An MLP's `_best_coefs`/`_best_intercepts` (never saved): the very lists `coefs_` and
-          `intercepts_` are. That's what scikit-learn leaves after an early-stopping fit, and
-          training updates both in place, so a warm_start fit that doesn't improve restores
-          the current weights. (After a fit without early stopping they're scikit-learn's
-          initial weights, which it never reads unless early stopping is turned on later.)
-        - `HistGradientBoosting*._scorer`, which `warm_start` scores early stopping with when
-          `scoring` isn't "loss": built from `scoring` by `check_scoring`, as the first `fit` does.
-        - `LabelPropagation`/`LabelSpreading` with `kernel="knn"`: `nn_fit`, set to None, which
-          makes scikit-learn rebuild it from `X_` on first use, exactly as `fit` built it.
-        - libsvm estimators with `kernel="precomputed"`: `support_vectors_` is an empty
-          `(0, 0)` array, which a file stores as `[]` and loads back 1-D. libsvm needs it 2-D.
-        - `LinearDiscriminantAnalysis._max_components`, needed by `transform`.
-        - A search's (`GridSearchCV`, ...) `scorer_`, needed by `score`: built from its `scoring`
-          param by `_get_scorers`, as `fit` does. It's never saved (see
-          `_attributes.extract_attributes`).
-        - `TunedThresholdClassifierCV._curve_scorer`, whose `pos_label` `predict` reads: always,
-          from `scoring` by `_get_curve_scorer`, as `fit` builds it. The saved one only records
-          a registered scorer's name, for older readers; it loses a `make_scorer`'s function
-          and kwargs.
-        """
-        if isinstance(
-            model, (HistGradientBoostingClassifier, HistGradientBoostingRegressor)
-        ) and hasattr(model, "n_trees_per_iteration_"):
-            model._loss = model._get_loss(sample_weight=None)
-            if not hasattr(model, "_n_features"):
-                model._n_features = model.n_features_in_
-            # Early stopping on a metric scores with `_scorer`, which fit only builds on the
-            # first call and warm_start reuses: built here from `scoring`, as that call does.
-            model._scorer = (
-                check_scoring(model, model.scoring)
-                if getattr(model, "do_early_stopping_", False)
-                and not (isinstance(model.scoring, str) and model.scoring == "loss")
-                else None
-            )
-        if isinstance(model, BaseMultilayerPerceptron) and hasattr(model, "coefs_"):
-            if model.early_stopping or not hasattr(model, "_best_coefs"):
-                model._best_coefs = model.coefs_
-                model._best_intercepts = model.intercepts_
-        if isinstance(model, BaseGradientBoosting) and hasattr(model, "estimators_"):
-            model._loss = model._get_loss(sample_weight=None)
-            self._restore_gradient_boosting_rng(model)
-        if isinstance(model, _GeneralizedLinearRegressor) and hasattr(model, "coef_"):
-            model._base_loss = model._get_loss()
-        if (
-            isinstance(model, BaseLabelPropagation)
-            and model.kernel == "knn"
-            and hasattr(model, "X_")
-            and not hasattr(model, "nn_fit")
-        ):
-            model.nn_fit = None
-        if (
-            isinstance(model, BaseLibSVM)
-            and model.kernel == "precomputed"
-            and np.asarray(getattr(model, "support_vectors_", [[]])).size == 0
-        ):
-            model.support_vectors_ = np.empty((0, 0), dtype=np.float64)
-        if (
-            isinstance(model, LinearDiscriminantAnalysis)
-            and hasattr(model, "classes_")
-            and not hasattr(model, "_max_components")
-        ):
-            max_components = min(len(model.classes_) - 1, model.n_features_in_)
-            model._max_components = (
-                max_components if model.n_components is None else model.n_components
-            )
-        if (
-            isinstance(model, BaseSearchCV)
-            and hasattr(model, "multimetric_")
-            and not hasattr(model, "scorer_")
-        ):
-            scorers, _ = model._get_scorers()
-            model.scorer_ = (
-                scorers._scorers if isinstance(scorers, _MultimetricScorer) else scorers
-            )
-        if isinstance(model, TunedThresholdClassifierCV) and hasattr(
-            model, "estimator_"
-        ):
-            model._curve_scorer = model._get_curve_scorer()
-
-    @staticmethod
-    def _restore_gradient_boosting_rng(model: BaseEstimator) -> None:
-        """
-        Gradient boosting's `_rng` is `check_random_state(random_state)` from the first fit,
-        so with random_state=None it's NumPy's global RandomState (never stored, see
-        `_attributes.extract_attributes`; files before 0.3.0 never stored it either), and with
-        a RandomState param it's that very object, which warm_start's validation split also
-        draws from. A file holds the two as separate copies; they're the same object again
-        when their states match, as they did at save.
-        """
-        rng, param = getattr(model, "_rng", None), model.random_state
-        if rng is None and param is None:
-            model._rng = np.random.mtrand._rand
-        elif (
-            isinstance(rng, np.random.RandomState)
-            and isinstance(param, np.random.RandomState)
-            and _same_random_state(rng, param)
-        ):
-            model._rng = param
-
-    def _warn_unrecoverable_state(
-        self, model: BaseEstimator, attributes: Dict[str, Any]
-    ) -> None:
-        """
-        Warn about fitted state that older files never stored and that can't be derived on
-        load. Checked per node on what the node holds, because the format version is only
-        recorded on the root and these estimators are usually nested (e.g. in a Pipeline).
-        Saving the loaded model again doesn't help: the state is gone, so it has to be refitted.
-        """
-        if (
-            isinstance(model, (OneHotEncoder, OrdinalEncoder))
-            and attributes.get("_infrequent_enabled")
-            and "_infrequent_indices" not in attributes
-        ):
-            warnings.warn(
-                f"This {type(model).__name__} uses infrequent categories (min_frequency or "
-                "max_categories) and was saved before openmodels 0.3.0, which didn't store "
-                "which categories are infrequent, so transform and inverse_transform will "
-                "fail. Fit it again and save it with this version.",
-                UserWarning,
-            )
-        tree = attributes.get("tree_")
-        if (
-            isinstance(model, KernelDensity)
-            and isinstance(tree, dict)
-            and "sample_weight" not in tree
-        ):
-            warnings.warn(
-                "This KernelDensity was saved before openmodels 0.2.3, which didn't store "
-                "sample weights. If it was fitted with sample_weight, its densities are now "
-                "wrong: they're computed as if unweighted. Fit it again and save it with this "
-                "version.",
-                UserWarning,
-            )
-        if (
-            isinstance(model, ColumnTransformer)
-            and "transformers_" in attributes
-            and "_transformer_to_input_indices" not in attributes
-        ):
-            warnings.warn(
-                "This ColumnTransformer was saved before openmodels 0.2.3, which didn't store "
-                "its column index map, so transform on DataFrames, get_feature_names_out and "
-                'set_output(transform="pandas") will fail. Fit it again and save it with this '
-                "version.",
-                UserWarning,
-            )
-
     def _serialize_core(self, model: BaseEstimator) -> Dict[str, Any]:
         """
         Serialize a scikit-learn estimator to a dictionary, without the root-only
@@ -899,7 +644,7 @@ class SklearnSerializer(
         # A neighbors estimator's search tree is rebuilt after the loop from the estimator's
         # own state; a stored one (which lacks the metric and leaf_size) isn't loaded then.
         rebuilds_tree = isinstance(model, NeighborsBase) and all(
-            key in data["attributes"] for key in _NEIGHBORS_TREE_INPUTS
+            key in data["attributes"] for key in NEIGHBORS_TREE_INPUTS
         )
         for attribute, value in data["attributes"].items():
             attr_type = data["attribute_types"].get(attribute)
@@ -915,16 +660,8 @@ class SklearnSerializer(
                 self.convert_from_serializable(value, attr_type, attr_dtype),
             )
 
-        if estimator_class == "Birch" and self._pending_birch_leaf_links():
-            self._resolve_birch_leaf_links()
-        self._rebuild_neighbors_tree(model)
-        self._rebuild_kernel_density_tree(model)
-        # Before anything below reads the loaded state (e.g. n_features_in_).
-        validate_feature_widths(model)
-        self._rebuild_derived_attributes(model)
-        # After the rebuild: the gradient boosting check runs the init step, which needs _loss.
-        validate_fitted_state(model)
-        self._check_mlp_optimizer(model)
-        self._warn_unrecoverable_state(model, data["attributes"])
+        # Rebuilds, validations and warnings, in order (see _load_hooks).
+        for hook in POST_LOAD_HOOKS:
+            hook(self, model, data)
 
         return model

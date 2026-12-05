@@ -160,8 +160,8 @@ class TreeSerializerMixin(SklearnTypeMixin):
         Serialize a KDTree/BallTree as the inputs it's rebuilt from: its data and its sample
         weights (None when unweighted). The weights are stored only inside the tree - e.g.
         KernelDensity keeps them nowhere else. The metric and leaf_size live on the owning
-        estimator, which rebuilds the tree with them on load (`_rebuild_neighbors_tree`,
-        `_rebuild_kernel_density_tree`). dtype is captured explicitly (same reasoning as
+        estimator, which rebuilds the tree with them on load (`_load_hooks.rebuild_neighbors_tree`,
+        `rebuild_kernel_density_tree`). dtype is captured explicitly (same reasoning as
         _serialize_bisecting_tree) so non-float64 data isn't silently widened by JSON.
         """
         data = np.array(value.data)

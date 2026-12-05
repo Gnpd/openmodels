@@ -77,7 +77,7 @@ class LossSerializerMixin(SklearnTypeMixin):
         scikit-learn accepts (a file may come from another version). A parameter saved as
         null whose constructor default isn't None (`quantile` in files written before 0.3.0)
         falls back to the default; estimators that own a loss rebuild it from their own params
-        afterwards anyway (`_rebuild_derived_attributes`).
+        afterwards anyway (`_load_hooks`).
         """
         loss_cls = LOSS_CLASS_REGISTRY[loss_name]
         accepted = inspect.signature(loss_cls.__init__).parameters
