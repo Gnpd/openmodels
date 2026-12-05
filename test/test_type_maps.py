@@ -7,11 +7,13 @@ who owns what, and that the hooks apply at any depth.
 """
 
 import numpy as np
+import pytest
 import scipy.sparse as sp
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import KFold
 from sklearn.utils import Bunch
 
+from openmodels.exceptions import SerializationError
 from openmodels.serializers.base import SerializerMixin
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
 from openmodels.serializers.mixins.scipy import ScipySerializerMixin
@@ -28,7 +30,16 @@ def test_shared_layer_tags_containers_only():
     # Python's bool tag), which is why NumpySerializerMixin tags it "bool_".
     type_name = type(np.bool_(True)).__name__
     assert bare._get_nested_types(np.bool_(True)) == type_name
-    assert bare._get_dtype(np.zeros(2)) == ""
+    # Dtype entries: none for an array (no NumPy), "" for a non-empty list.
+    assert bare._get_dtype(np.zeros(2)) is None
+    assert bare._get_dtype([1, 2]) == ""
+    # NumPy scalar keys and type names are the NumPy mixin's.
+    with pytest.raises(SerializationError, match="dict key"):
+        bare._key_to_text(np.int64(3))
+    assert NumpySerializerMixin()._key_to_text(np.int64(3)) == "3"
+    with pytest.warns(UserWarning, match="loading it as float"):
+        assert bare._deserialize_type({"type_name": "int64"}) is float
+    assert NumpySerializerMixin()._deserialize_type({"type_name": "int64"}) is np.int64
     assert bare._get_nested_dtypes({"a": np.zeros(2)}) is None
 
 

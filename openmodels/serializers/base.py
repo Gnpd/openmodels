@@ -47,31 +47,11 @@ def _find_function_module(func: Any) -> Optional[str]:
 _SLICE_KEYS = frozenset({"start", "stop", "step"})
 
 # Python builtin types a type-valued param (e.g. `dtype=float`) may name; NumPy scalar types
-# are resolved separately (see SerializerMixin._deserialize_type).
+# are resolved by NumpySerializerMixin._resolve_type_name.
 _BUILTIN_TYPES: Dict[str, type] = {
     t.__name__: t
     for t in (int, float, bool, str, bytes, complex, tuple, list, dict, object)
 }
-
-
-def _key_to_text(key: Any) -> str:
-    """
-    A dict key as the text JSON requires for object keys: strings unchanged; ints, floats,
-    bools, None and NumPy scalars as `str()`. Their type is recorded in the dict's type entry
-    ("key_types") and restored by `SerializerMixin._text_to_key`. Dicts in values written
-    without a type entry (kernels, Birch nodes, tree predictors, ...) only ever have string
-    keys. Other keys (tuples, ...) can't be written.
-    """
-    if isinstance(key, str):
-        return key
-    if isinstance(key, (np.integer, np.floating, np.bool_)):
-        key = key.item()
-    if key is None or isinstance(key, (int, float)):  # bool is an int
-        return str(key)
-    raise SerializationError(
-        f"Can't serialize dict key {key!r} of type {type(key).__name__}: only str, int, "
-        f"float, bool and None keys are supported"
-    )
 
 
 def _set_items(value: Union[set, frozenset]) -> List[Any]:
@@ -127,7 +107,7 @@ class SerializerMixin:
             # Keys are written as text, as JSON requires; a non-string key's type is recorded
             # in the dict's type entry ("key_types", see SerializerMixin._get_dict_types).
             serialized = {
-                _key_to_text(k): self.convert_to_serializable(v)
+                self._key_to_text(k): self.convert_to_serializable(v)
                 for k, v in value.items()
             }
             if len(serialized) != len(value):
@@ -219,6 +199,31 @@ class SerializerMixin:
 
         return value
 
+    # --- Dict keys ---
+    def _plain_key(self, key: Any) -> Any:
+        """Hook: a library's scalar dict key as the Python value it stands for (NumPy turns
+        np.int64(3) into 3); other keys unchanged."""
+        return key
+
+    def _key_to_text(self, key: Any) -> str:
+        """
+        A dict key as the text JSON requires for object keys: strings unchanged; ints, floats,
+        bools and None (and, through `_plain_key`, library scalars such as NumPy's) as `str()`.
+        Their type is recorded in the dict's type entry ("key_types") and restored by
+        `_text_to_key`. Dicts in values written without a type entry (kernels, Birch nodes,
+        tree predictors, ...) only ever have string keys. Other keys (tuples, ...) can't be
+        written.
+        """
+        if isinstance(key, str):
+            return key
+        key = self._plain_key(key)
+        if key is None or isinstance(key, (int, float)):  # bool is an int
+            return str(key)
+        raise SerializationError(
+            f"Can't serialize dict key {key!r} of type {type(key).__name__}: only str, int, "
+            f"float, bool and None keys are supported"
+        )
+
     # --- Python-native specific serializers/deserializers ---
     def _serialize_slice(self, value: slice):
         return {"start": value.start, "stop": value.stop, "step": value.step}
@@ -242,42 +247,21 @@ class SerializerMixin:
     def _serialize_type(self, value: type):
         return {"type_name": value.__name__}
 
+    def _resolve_type_name(self, name: Any) -> Optional[type]:
+        """Hook: the type a saved type name stands for, or None if unknown. Here, Python's
+        builtins (`_BUILTIN_TYPES`); NumPy adds its scalar types."""
+        return _BUILTIN_TYPES[name] if name in _BUILTIN_TYPES else None
+
     def _deserialize_type(self, value):
         """
-        Resolve a type written by `_serialize_type` (its `__name__`, e.g. a `dtype=np.int64`
-        param) back to the type: a Python builtin from `_BUILTIN_TYPES`, else a NumPy scalar
-        type. Only canonical NumPy names (`np.dtype(name).type.__name__ == name`) are
-        accepted, since that's all the writer produces; aliases like "f8" and structured specs
-        like "i4,f8" are not. `np.dtype` only parses the name - nothing is imported or called.
-        NumPy's abstract scalar types (`np.number`, `np.integer`, ...), which aren't dtypes, are
-        resolved as `np.<name>` when that is an `np.generic` subclass with that exact name.
-        An unknown name falls back to `float`, as before, but with a warning.
+        Resolve a type written by `_serialize_type` (its `__name__`, e.g. a `dtype=float` or
+        `dtype=np.int64` param) back to the type, through `_resolve_type_name`. An unknown
+        name falls back to `float`, as before, but with a warning.
         """
         name = value.get("type_name")
-        if name in _BUILTIN_TYPES:
-            return _BUILTIN_TYPES[name]
-        try:
-            numpy_type = np.dtype(name).type
-        except (TypeError, ValueError):
-            numpy_type = None
-        if (
-            numpy_type is not None
-            and numpy_type is not np.void
-            and numpy_type.__name__ == name
-        ):
-            return numpy_type
-        abstract_type = (
-            getattr(np, name, None)
-            if isinstance(name, str) and not name.startswith("_")
-            else None
-        )
-        if (
-            isinstance(abstract_type, type)
-            and issubclass(abstract_type, np.generic)
-            and abstract_type is not np.void
-            and abstract_type.__name__ == name
-        ):
-            return abstract_type
+        resolved = self._resolve_type_name(name)
+        if resolved is not None:
+            return resolved
         warnings.warn(
             f"Unknown type '{name}' in the model file; loading it as float. The loaded "
             f"model may behave differently from the original.",
@@ -390,8 +374,13 @@ class SerializerMixin:
         return None
 
     def _get_dtype(self, value: Any) -> Any:
-        """Hook: the dtype hint of a top-level value; "" (none). NumPy adds array dtypes."""
-        return ""
+        """
+        Hook: the dtype entry of a top-level value in the dtypes map, or None for no entry.
+        A non-empty list gets "" (no hint); NumPy gives arrays and lists of numbers theirs.
+        """
+        if isinstance(value, (list, tuple)) and value:
+            return ""
+        return None
 
     def _get_nested_types(self, item: Any, in_dict: bool = False) -> Any:
         """
@@ -465,11 +454,11 @@ class SerializerMixin:
         back as that class.
         """
         value_types = {
-            _key_to_text(key): self._get_nested_types(value, in_dict=True)
+            self._key_to_text(key): self._get_nested_types(value, in_dict=True)
             for key, value in item.items()
         }
         key_types = {
-            _key_to_text(key): self._get_nested_types(key)
+            self._key_to_text(key): self._get_nested_types(key)
             for key in item
             if not isinstance(key, str)
         }
@@ -489,7 +478,7 @@ class SerializerMixin:
         """
         if isinstance(item, dict):
             dtypes = {
-                _key_to_text(key): dtype
+                self._key_to_text(key): dtype
                 for key, value in item.items()
                 if (dtype := self._get_nested_dtypes(value)) is not None
             }
@@ -507,17 +496,13 @@ class SerializerMixin:
         types_map = {
             key: self._get_nested_types(value) for key, value in values_dict.items()
         }
-        dtypes_map = {
-            key: self._get_dtype(value)
-            for key, value in values_dict.items()
-            if isinstance(value, np.ndarray)
-            or (isinstance(value, (list, tuple)) and value)  # non-empty list/tuple
-        }
-
-        # Ensure tuples are not included in dtypes_map
+        dtypes_map = {}
         for key, value in values_dict.items():
-            if isinstance(value, tuple):
-                dtypes_map.pop(key, None)  # Remove tuples from dtypes_map
+            # A top-level tuple never gets a dtype entry.
+            if not isinstance(value, tuple):
+                dtype = self._get_dtype(value)
+                if dtype is not None:
+                    dtypes_map[key] = dtype
 
         # A typed dict's dtypes mirror its values (see _get_nested_dtypes).
         for key, value in values_dict.items():

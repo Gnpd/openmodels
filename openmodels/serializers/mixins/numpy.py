@@ -63,8 +63,8 @@ class NumpySerializerMixin(SerializerMixin):
 
     def _get_dtype(self, value: Any) -> Any:
         """
-        Get the dtype of a numpy array, otherwise return empty string. A list of arrays gets
-        one dtype per element (see `_get_element_dtypes`).
+        The dtype entry of a numpy array, or of a non-empty list/tuple ("" when there's no
+        hint). A list of arrays gets one dtype per element (see `_get_element_dtypes`).
         """
         if isinstance(value, np.ndarray):
             return str(value.dtype)  # Get the actual numpy dtype
@@ -77,7 +77,49 @@ class NumpySerializerMixin(SerializerMixin):
                 return "int32"  # Use int32 for integer lists
             elif isinstance(first_elem, (float, np.floating)):
                 return "float64"  # Use float64 for float lists
-        return ""
+            return ""
+        return super()._get_dtype(value)
+
+    def _plain_key(self, key: Any) -> Any:
+        if isinstance(key, (np.integer, np.floating, np.bool_)):
+            return key.item()
+        return super()._plain_key(key)
+
+    def _resolve_type_name(self, name: Any) -> Optional[type]:
+        """
+        After Python's builtins, a NumPy scalar type (e.g. a `dtype=np.int64` param). Only
+        canonical NumPy names (`np.dtype(name).type.__name__ == name`) are accepted, since
+        that's all the writer produces; aliases like "f8" and structured specs like "i4,f8"
+        are not. `np.dtype` only parses the name - nothing is imported or called. NumPy's
+        abstract scalar types (`np.number`, `np.integer`, ...), which aren't dtypes, are
+        resolved as `np.<name>` when that is an `np.generic` subclass with that exact name.
+        """
+        resolved = super()._resolve_type_name(name)
+        if resolved is not None:
+            return resolved
+        try:
+            numpy_type = np.dtype(name).type
+        except (TypeError, ValueError):
+            numpy_type = None
+        if (
+            numpy_type is not None
+            and numpy_type is not np.void
+            and numpy_type.__name__ == name
+        ):
+            return numpy_type
+        abstract_type = (
+            getattr(np, name, None)
+            if isinstance(name, str) and not name.startswith("_")
+            else None
+        )
+        if (
+            isinstance(abstract_type, type)
+            and issubclass(abstract_type, np.generic)
+            and abstract_type is not np.void
+            and abstract_type.__name__ == name
+        ):
+            return abstract_type
+        return None
 
     def _get_element_dtypes(self, value: Any) -> Any:
         """
