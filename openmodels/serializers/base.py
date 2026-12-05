@@ -33,8 +33,10 @@ _SPARSE_ARRAY_TYPES = tuple(getattr(sp, f"{f}_array") for f in _SPARSE_FORMATS)
 _SPARSE_TYPES = _SPARSE_MATRIX_TYPES + _SPARSE_ARRAY_TYPES
 
 # Top-level packages whose (already-imported) functions a model file may reference, e.g. a
-# SelectKBest score_func such as sklearn.feature_selection.chi2.
-DEFAULT_FUNCTION_ROOTS = frozenset({"numpy", "scipy", "sklearn"})
+# ufunc such as numpy.log1p. A serializer adds its own framework's package (SklearnSerializer
+# adds "sklearn", for score functions such as sklearn.feature_selection.chi2) by overriding
+# `_allowed_function_roots`.
+DEFAULT_FUNCTION_ROOTS = frozenset({"numpy", "scipy"})
 
 # Type of NumPy's array functions (np.mean, np.std, np.linalg.norm, ...).
 _NUMPY_ARRAY_FUNCTION_TYPE = type(np.mean)
