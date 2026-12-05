@@ -1,0 +1,351 @@
+{
+ "environment": {
+  "machine": "ARM64",
+  "numpy": "2.4.6",
+  "python": "3.11.9",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1"
+ },
+ "expected": [
+  [
+   0.6320130132438366,
+   0.36798698675616326
+  ],
+  [
+   0.1486921553347993,
+   0.8513078446652007
+  ],
+  [
+   0.16041700881274623,
+   0.8395829911872538
+  ],
+  [
+   0.40517646071086777,
+   0.5948235392891322
+  ],
+  [
+   0.48360565357310614,
+   0.5163943464268939
+  ]
+ ],
+ "input": {
+  "array": [
+   [
+    -1.0126398190520092,
+    0.7627681840089594,
+    -0.659043439757671,
+    -1.0890344352371168
+   ],
+   [
+    4.729648870153625,
+    -2.1944977304168947,
+    2.8367375100898062,
+    0.03625974169359078
+   ],
+   [
+    0.9562182795136153,
+    0.43104639558401103,
+    2.8581827861515827,
+    -0.8144055613581664
+   ],
+   [
+    0.9154574796404977,
+    -1.6444429412637138,
+    1.426424092545594,
+    1.0475853374178141
+   ],
+   [
+    0.3967033076153039,
+    -1.6367181870526686,
+    1.01115176980407,
+    0.4268960203372312
+   ]
+  ]
+ },
+ "method": "predict_proba",
+ "model": {
+  "attribute_dtypes": {
+   "calibrated_classifiers_": "",
+   "classes_": "int64"
+  },
+  "attribute_types": {
+   "calibrated_classifiers_": [
+    "_CalibratedClassifier",
+    "_CalibratedClassifier"
+   ],
+   "classes_": "ndarray",
+   "n_features_in_": "int"
+  },
+  "attributes": {
+   "calibrated_classifiers_": [
+    {
+     "calibrators": [
+      {
+       "attribute_dtypes": {},
+       "attribute_types": {
+        "a_": "float64",
+        "b_": "float64"
+       },
+       "attributes": {
+        "a_": -1.5104442951528771,
+        "b_": -0.32997599117187393
+       },
+       "estimator_class": "_SigmoidCalibration",
+       "estimator_package": "sklearn",
+       "param_dtypes": {},
+       "param_types": {},
+       "params": {}
+      }
+     ],
+     "classes": [
+      0,
+      1
+     ],
+     "estimator": {
+      "attribute_dtypes": {
+       "classes_": "int64",
+       "coef_": "float64",
+       "intercept_": "float64",
+       "n_iter_": "int32"
+      },
+      "attribute_types": {
+       "classes_": "ndarray",
+       "coef_": "ndarray",
+       "intercept_": "ndarray",
+       "n_features_in_": "int",
+       "n_iter_": "ndarray"
+      },
+      "attributes": {
+       "classes_": [
+        0,
+        1
+       ],
+       "coef_": [
+        [
+         0.21096854840351767,
+         0.28982125670698156,
+         0.4764626562514122,
+         0.04103738312953053
+        ]
+       ],
+       "intercept_": [
+        -0.2630981339284141
+       ],
+       "n_features_in_": 4,
+       "n_iter_": [
+        7
+       ]
+      },
+      "estimator_class": "LogisticRegression",
+      "estimator_package": "sklearn",
+      "param_dtypes": {},
+      "param_types": {
+       "C": "float",
+       "class_weight": "NoneType",
+       "dual": "bool",
+       "fit_intercept": "bool",
+       "intercept_scaling": "int",
+       "l1_ratio": "float",
+       "max_iter": "int",
+       "n_jobs": "NoneType",
+       "penalty": "str",
+       "random_state": "NoneType",
+       "solver": "str",
+       "tol": "float",
+       "verbose": "int",
+       "warm_start": "bool"
+      },
+      "params": {
+       "C": 1.0,
+       "class_weight": null,
+       "dual": false,
+       "fit_intercept": true,
+       "intercept_scaling": 1,
+       "l1_ratio": 0.0,
+       "max_iter": 100,
+       "n_jobs": null,
+       "penalty": "deprecated",
+       "random_state": null,
+       "solver": "lbfgs",
+       "tol": 0.0001,
+       "verbose": 0,
+       "warm_start": false
+      }
+     },
+     "method": "sigmoid"
+    },
+    {
+     "calibrators": [
+      {
+       "attribute_dtypes": {},
+       "attribute_types": {
+        "a_": "float64",
+        "b_": "float64"
+       },
+       "attributes": {
+        "a_": -0.5034251047990237,
+        "b_": 0.16510418001730118
+       },
+       "estimator_class": "_SigmoidCalibration",
+       "estimator_package": "sklearn",
+       "param_dtypes": {},
+       "param_types": {},
+       "params": {}
+      }
+     ],
+     "classes": [
+      0,
+      1
+     ],
+     "estimator": {
+      "attribute_dtypes": {
+       "classes_": "int64",
+       "coef_": "float64",
+       "intercept_": "float64",
+       "n_iter_": "int32"
+      },
+      "attribute_types": {
+       "classes_": "ndarray",
+       "coef_": "ndarray",
+       "intercept_": "ndarray",
+       "n_features_in_": "int",
+       "n_iter_": "ndarray"
+      },
+      "attributes": {
+       "classes_": [
+        0,
+        1
+       ],
+       "coef_": [
+        [
+         0.18911923077536555,
+         0.10879582626789439,
+         0.848938471207428,
+         -0.25867285660054207
+        ]
+       ],
+       "intercept_": [
+        -0.24830103146578114
+       ],
+       "n_features_in_": 4,
+       "n_iter_": [
+        9
+       ]
+      },
+      "estimator_class": "LogisticRegression",
+      "estimator_package": "sklearn",
+      "param_dtypes": {},
+      "param_types": {
+       "C": "float",
+       "class_weight": "NoneType",
+       "dual": "bool",
+       "fit_intercept": "bool",
+       "intercept_scaling": "int",
+       "l1_ratio": "float",
+       "max_iter": "int",
+       "n_jobs": "NoneType",
+       "penalty": "str",
+       "random_state": "NoneType",
+       "solver": "str",
+       "tol": "float",
+       "verbose": "int",
+       "warm_start": "bool"
+      },
+      "params": {
+       "C": 1.0,
+       "class_weight": null,
+       "dual": false,
+       "fit_intercept": true,
+       "intercept_scaling": 1,
+       "l1_ratio": 0.0,
+       "max_iter": 100,
+       "n_jobs": null,
+       "penalty": "deprecated",
+       "random_state": null,
+       "solver": "lbfgs",
+       "tol": 0.0001,
+       "verbose": 0,
+       "warm_start": false
+      }
+     },
+     "method": "sigmoid"
+    }
+   ],
+   "classes_": [
+    0,
+    1
+   ],
+   "n_features_in_": 4
+  },
+  "estimator_class": "CalibratedClassifierCV",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.584078+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {},
+  "param_types": {
+   "cv": "int",
+   "ensemble": "str",
+   "estimator": "LogisticRegression",
+   "method": "str",
+   "n_jobs": "NoneType"
+  },
+  "params": {
+   "cv": 2,
+   "ensemble": "auto",
+   "estimator": {
+    "estimator_class": "LogisticRegression",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "C": "float",
+     "class_weight": "NoneType",
+     "dual": "bool",
+     "fit_intercept": "bool",
+     "intercept_scaling": "int",
+     "l1_ratio": "float",
+     "max_iter": "int",
+     "n_jobs": "NoneType",
+     "penalty": "str",
+     "random_state": "NoneType",
+     "solver": "str",
+     "tol": "float",
+     "verbose": "int",
+     "warm_start": "bool"
+    },
+    "params": {
+     "C": 1.0,
+     "class_weight": null,
+     "dual": false,
+     "fit_intercept": true,
+     "intercept_scaling": 1,
+     "l1_ratio": 0.0,
+     "max_iter": 100,
+     "n_jobs": null,
+     "penalty": "deprecated",
+     "random_state": null,
+     "solver": "lbfgs",
+     "tol": 0.0001,
+     "verbose": 0,
+     "warm_start": false
+    }
+   },
+   "method": "sigmoid",
+   "n_jobs": null
+  }
+ },
+ "serializer_kwargs": {}
+}

@@ -1,0 +1,443 @@
+{
+ "environment": {
+  "machine": "ARM64",
+  "numpy": "2.4.6",
+  "python": "3.11.9",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1"
+ },
+ "expected": [
+  [
+   0.5153682154024647,
+   0.4846317845975353
+  ],
+  [
+   0.05133838720612116,
+   0.9486616127938788
+  ],
+  [
+   0.06394833923361176,
+   0.9360516607663882
+  ],
+  [
+   0.23161694915504427,
+   0.7683830508449557
+  ],
+  [
+   0.29836262185511475,
+   0.7016373781448852
+  ]
+ ],
+ "input": {
+  "array": [
+   [
+    -1.0126398190520092,
+    0.7627681840089594,
+    -0.659043439757671,
+    -1.0890344352371168
+   ],
+   [
+    4.729648870153625,
+    -2.1944977304168947,
+    2.8367375100898062,
+    0.03625974169359078
+   ],
+   [
+    0.9562182795136153,
+    0.43104639558401103,
+    2.8581827861515827,
+    -0.8144055613581664
+   ],
+   [
+    0.9154574796404977,
+    -1.6444429412637138,
+    1.426424092545594,
+    1.0475853374178141
+   ],
+   [
+    0.3967033076153039,
+    -1.6367181870526686,
+    1.01115176980407,
+    0.4268960203372312
+   ]
+  ]
+ },
+ "method": "predict_proba",
+ "model": {
+  "attribute_dtypes": {
+   "cv_results_": {
+    "mean_fit_time": "float64",
+    "mean_score_time": "float64",
+    "mean_test_accuracy": "float64",
+    "mean_test_f1": "float64",
+    "rank_test_accuracy": "int32",
+    "rank_test_f1": "int32",
+    "split0_test_accuracy": "float64",
+    "split0_test_f1": "float64",
+    "split1_test_accuracy": "float64",
+    "split1_test_f1": "float64",
+    "split2_test_accuracy": "float64",
+    "split2_test_f1": "float64",
+    "std_fit_time": "float64",
+    "std_score_time": "float64",
+    "std_test_accuracy": "float64",
+    "std_test_f1": "float64"
+   }
+  },
+  "attribute_types": {
+   "best_estimator_": "LogisticRegression",
+   "best_index_": "int64",
+   "best_params_": "dict",
+   "best_score_": "float64",
+   "cv_results_": {
+    "dict": {
+     "mean_fit_time": "ndarray",
+     "mean_score_time": "ndarray",
+     "mean_test_accuracy": "ndarray",
+     "mean_test_f1": "ndarray",
+     "param_C": "MaskedArray",
+     "params": [
+      "dict",
+      "dict"
+     ],
+     "rank_test_accuracy": "ndarray",
+     "rank_test_f1": "ndarray",
+     "split0_test_accuracy": "ndarray",
+     "split0_test_f1": "ndarray",
+     "split1_test_accuracy": "ndarray",
+     "split1_test_f1": "ndarray",
+     "split2_test_accuracy": "ndarray",
+     "split2_test_f1": "ndarray",
+     "std_fit_time": "ndarray",
+     "std_score_time": "ndarray",
+     "std_test_accuracy": "ndarray",
+     "std_test_f1": "ndarray"
+    }
+   },
+   "multimetric_": "bool",
+   "n_splits_": "int",
+   "refit_time_": "float"
+  },
+  "attributes": {
+   "best_estimator_": {
+    "attribute_dtypes": {
+     "classes_": "int64",
+     "coef_": "float64",
+     "intercept_": "float64",
+     "n_iter_": "int32"
+    },
+    "attribute_types": {
+     "classes_": "ndarray",
+     "coef_": "ndarray",
+     "intercept_": "ndarray",
+     "n_features_in_": "int",
+     "n_iter_": "ndarray"
+    },
+    "attributes": {
+     "classes_": [
+      0,
+      1
+     ],
+     "coef_": [
+      [
+       0.200406403445511,
+       0.17010094082928975,
+       0.6900017258950187,
+       -0.07264497339035585
+      ]
+     ],
+     "intercept_": [
+      0.38732792071911265
+     ],
+     "n_features_in_": 4,
+     "n_iter_": [
+      7
+     ]
+    },
+    "estimator_class": "LogisticRegression",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "C": "float",
+     "class_weight": {
+      "dict": {
+       "0": "float",
+       "1": "float"
+      },
+      "key_types": {
+       "0": "int",
+       "1": "int"
+      }
+     },
+     "dual": "bool",
+     "fit_intercept": "bool",
+     "intercept_scaling": "int",
+     "l1_ratio": "float",
+     "max_iter": "int",
+     "n_jobs": "NoneType",
+     "penalty": "str",
+     "random_state": "NoneType",
+     "solver": "str",
+     "tol": "float",
+     "verbose": "int",
+     "warm_start": "bool"
+    },
+    "params": {
+     "C": 1.0,
+     "class_weight": {
+      "0": 1.0,
+      "1": 2.0
+     },
+     "dual": false,
+     "fit_intercept": true,
+     "intercept_scaling": 1,
+     "l1_ratio": 0.0,
+     "max_iter": 100,
+     "n_jobs": null,
+     "penalty": "deprecated",
+     "random_state": null,
+     "solver": "lbfgs",
+     "tol": 0.0001,
+     "verbose": 0,
+     "warm_start": false
+    }
+   },
+   "best_index_": 1,
+   "best_params_": {
+    "C": 1.0
+   },
+   "best_score_": 0.6333333333333333,
+   "cv_results_": {
+    "mean_fit_time": [
+     0.0009025732676188151,
+     0.0006757577260335287
+    ],
+    "mean_score_time": [
+     0.0013440450032552083,
+     0.0012698968251546223
+    ],
+    "mean_test_accuracy": [
+     0.55,
+     0.6333333333333333
+    ],
+    "mean_test_f1": [
+     0.6581196581196581,
+     0.6954156954156954
+    ],
+    "param_C": {
+     "data": [
+      0.1,
+      1.0
+     ],
+     "dtype": "float64",
+     "mask": [
+      false,
+      false
+     ],
+     "shape": [
+      2
+     ]
+    },
+    "params": [
+     {
+      "C": 0.1
+     },
+     {
+      "C": 1.0
+     }
+    ],
+    "rank_test_accuracy": [
+     2,
+     1
+    ],
+    "rank_test_f1": [
+     2,
+     1
+    ],
+    "split0_test_accuracy": [
+     0.5,
+     0.7
+    ],
+    "split0_test_f1": [
+     0.6153846153846154,
+     0.7272727272727273
+    ],
+    "split1_test_accuracy": [
+     0.6,
+     0.6
+    ],
+    "split1_test_f1": [
+     0.6923076923076923,
+     0.6666666666666666
+    ],
+    "split2_test_accuracy": [
+     0.55,
+     0.6
+    ],
+    "split2_test_f1": [
+     0.6666666666666666,
+     0.6923076923076923
+    ],
+    "std_fit_time": [
+     0.0006536976681094025,
+     0.0004779339864803185
+    ],
+    "std_score_time": [
+     0.00022478395070009451,
+     0.00021309840803943815
+    ],
+    "std_test_accuracy": [
+     0.04082482904638629,
+     0.04714045207910316
+    ],
+    "std_test_f1": [
+     0.03197997766473452,
+     0.02483973172206029
+    ]
+   },
+   "multimetric_": true,
+   "n_splits_": 3,
+   "refit_time_": 0.0010492801666259766
+  },
+  "estimator_class": "GridSearchCV",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.243863+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {},
+  "param_types": {
+   "cv": "cv_splitter",
+   "error_score": "float",
+   "estimator": "LogisticRegression",
+   "n_jobs": "NoneType",
+   "param_grid": "dict",
+   "pre_dispatch": "str",
+   "refit": "str",
+   "return_train_score": "bool",
+   "scoring": {
+    "dict": {
+     "accuracy": "str",
+     "f1": "_Scorer"
+    }
+   },
+   "verbose": "int"
+  },
+  "params": {
+   "cv": {
+    "cv_splitter": {
+     "class": "KFold",
+     "params": {
+      "n_splits": 3,
+      "random_state": 0,
+      "shuffle": true
+     }
+    },
+    "dtypes": null,
+    "types": {
+     "dict": {
+      "class": "str",
+      "params": "dict"
+     }
+    }
+   },
+   "error_score": NaN,
+   "estimator": {
+    "estimator_class": "LogisticRegression",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "C": "float",
+     "class_weight": {
+      "dict": {
+       "0": "float",
+       "1": "float"
+      },
+      "key_types": {
+       "0": "int",
+       "1": "int"
+      }
+     },
+     "dual": "bool",
+     "fit_intercept": "bool",
+     "intercept_scaling": "int",
+     "l1_ratio": "float",
+     "max_iter": "int",
+     "n_jobs": "NoneType",
+     "penalty": "str",
+     "random_state": "NoneType",
+     "solver": "str",
+     "tol": "float",
+     "verbose": "int",
+     "warm_start": "bool"
+    },
+    "params": {
+     "C": 1.0,
+     "class_weight": {
+      "0": 1.0,
+      "1": 2.0
+     },
+     "dual": false,
+     "fit_intercept": true,
+     "intercept_scaling": 1,
+     "l1_ratio": 0.0,
+     "max_iter": 100,
+     "n_jobs": null,
+     "penalty": "deprecated",
+     "random_state": null,
+     "solver": "lbfgs",
+     "tol": 0.0001,
+     "verbose": 0,
+     "warm_start": false
+    }
+   },
+   "n_jobs": null,
+   "param_grid": {
+    "C": [
+     0.1,
+     1.0
+    ]
+   },
+   "pre_dispatch": "2*n_jobs",
+   "refit": "accuracy",
+   "return_train_score": false,
+   "scoring": {
+    "accuracy": "accuracy",
+    "f1": {
+     "dtypes": null,
+     "scorer": {
+      "kwargs": {},
+      "response_method": "predict",
+      "score_func": {
+       "module": "sklearn.metrics._classification",
+       "name": "f1_score"
+      },
+      "sign": 1
+     },
+     "types": {
+      "dict": {
+       "kwargs": "dict",
+       "response_method": "str",
+       "score_func": "function",
+       "sign": "int"
+      }
+     }
+    }
+   },
+   "verbose": 0
+  }
+ },
+ "serializer_kwargs": {}
+}

@@ -1,0 +1,273 @@
+{
+ "environment": {
+  "machine": "ARM64",
+  "numpy": "2.4.6",
+  "python": "3.11.9",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1"
+ },
+ "expected": [
+  [
+   0.0,
+   1.0,
+   1.0,
+   1.0,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   0.0,
+   1.0,
+   0.0
+  ],
+  [
+   0.0,
+   1.0,
+   0.0,
+   0.0,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   1.0,
+   1.0,
+   0.0
+  ],
+  [
+   0.0,
+   0.0,
+   1.0,
+   0.0,
+   0.0
+  ]
+ ],
+ "input": {
+  "array": [
+   [
+    1.8675579901499675,
+    0.977277879876411,
+    2.240893199201458
+   ],
+   [
+    0.1513572082976979,
+    0.10321885179355784,
+    0.9500884175255894
+   ],
+   [
+    1.4940790731576061,
+    0.20515826376580087,
+    0.33367432737426683
+   ],
+   [
+    0.4001572083672233,
+    0.9787379841057392,
+    1.764052345967664
+   ],
+   [
+    0.144043571160878,
+    1.454273506962975,
+    0.41059850193837233
+   ]
+  ]
+ },
+ "method": "transform",
+ "model": {
+  "attribute_dtypes": {},
+  "attribute_types": {},
+  "attributes": {},
+  "estimator_class": "Pipeline",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.555947+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {
+   "steps": ""
+  },
+  "param_types": {
+   "memory": "NoneType",
+   "steps": [
+    [
+     "str",
+     "FunctionTransformer"
+    ],
+    [
+     "str",
+     "FunctionTransformer"
+    ],
+    [
+     "str",
+     "FunctionTransformer"
+    ]
+   ],
+   "transform_input": "NoneType",
+   "verbose": "bool"
+  },
+  "params": {
+   "memory": null,
+   "steps": [
+    [
+     "functiontransformer-1",
+     {
+      "attribute_dtypes": {},
+      "attribute_types": {
+       "n_features_in_": "int"
+      },
+      "attributes": {
+       "n_features_in_": 3
+      },
+      "estimator_class": "FunctionTransformer",
+      "estimator_package": "sklearn",
+      "param_dtypes": {},
+      "param_types": {
+       "accept_sparse": "bool",
+       "check_inverse": "bool",
+       "feature_names_out": "NoneType",
+       "func": "ufunc",
+       "inv_kw_args": "NoneType",
+       "inverse_func": "NoneType",
+       "kw_args": "NoneType",
+       "validate": "bool"
+      },
+      "params": {
+       "accept_sparse": false,
+       "check_inverse": true,
+       "feature_names_out": null,
+       "func": {
+        "module": "numpy",
+        "name": "log1p"
+       },
+       "inv_kw_args": null,
+       "inverse_func": null,
+       "kw_args": null,
+       "validate": false
+      }
+     }
+    ],
+    [
+     "functiontransformer-2",
+     {
+      "attribute_dtypes": {},
+      "attribute_types": {
+       "n_features_in_": "int"
+      },
+      "attributes": {
+       "n_features_in_": 3
+      },
+      "estimator_class": "FunctionTransformer",
+      "estimator_package": "sklearn",
+      "param_dtypes": {},
+      "param_types": {
+       "accept_sparse": "bool",
+       "check_inverse": "bool",
+       "feature_names_out": "NoneType",
+       "func": "_ArrayFunctionDispatcher",
+       "inv_kw_args": "NoneType",
+       "inverse_func": "NoneType",
+       "kw_args": "NoneType",
+       "validate": "bool"
+      },
+      "params": {
+       "accept_sparse": false,
+       "check_inverse": true,
+       "feature_names_out": null,
+       "func": {
+        "module": "numpy",
+        "numpy_function": "round"
+       },
+       "inv_kw_args": null,
+       "inverse_func": null,
+       "kw_args": null,
+       "validate": false
+      }
+     }
+    ],
+    [
+     "functiontransformer-3",
+     {
+      "attribute_dtypes": {},
+      "attribute_types": {
+       "n_features_in_": "int"
+      },
+      "attributes": {
+       "n_features_in_": 3
+      },
+      "estimator_class": "FunctionTransformer",
+      "estimator_package": "sklearn",
+      "param_dtypes": {},
+      "param_types": {
+       "accept_sparse": "bool",
+       "check_inverse": "bool",
+       "feature_names_out": "NoneType",
+       "func": "_ArrayFunctionDispatcher",
+       "inv_kw_args": "NoneType",
+       "inverse_func": "NoneType",
+       "kw_args": {
+        "dict": {
+         "pad_width": {
+          "tuple": [
+           {
+            "tuple": [
+             "int",
+             "int"
+            ]
+           },
+           {
+            "tuple": [
+             "int",
+             "int"
+            ]
+           }
+          ]
+         }
+        }
+       },
+       "validate": "bool"
+      },
+      "params": {
+       "accept_sparse": false,
+       "check_inverse": true,
+       "feature_names_out": null,
+       "func": {
+        "module": "numpy",
+        "numpy_function": "pad"
+       },
+       "inv_kw_args": null,
+       "inverse_func": null,
+       "kw_args": {
+        "pad_width": [
+         [
+          0,
+          0
+         ],
+         [
+          1,
+          1
+         ]
+        ]
+       },
+       "validate": false
+      }
+     }
+    ]
+   ],
+   "transform_input": null,
+   "verbose": false
+  }
+ },
+ "serializer_kwargs": {}
+}

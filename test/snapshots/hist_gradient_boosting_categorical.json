@@ -1,0 +1,1968 @@
+{
+ "environment": {
+  "machine": "ARM64",
+  "numpy": "2.4.6",
+  "python": "3.11.9",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1"
+ },
+ "expected": [
+  [
+   0.49777807996027024,
+   0.5022219200397298
+  ],
+  [
+   0.507846881210183,
+   0.49215311878981705
+  ],
+  [
+   0.45889763646002524,
+   0.5411023635399748
+  ],
+  [
+   0.507846881210183,
+   0.49215311878981705
+  ],
+  [
+   0.5466845403013401,
+   0.45331545969866
+  ]
+ ],
+ "input": {
+  "array": [
+   [
+    0.0,
+    0.7627681840089594,
+    -0.659043439757671,
+    -1.0890344352371168
+   ],
+   [
+    1.0,
+    -2.1944977304168947,
+    2.8367375100898062,
+    0.03625974169359078
+   ],
+   [
+    1.0,
+    0.43104639558401103,
+    2.8581827861515827,
+    -0.8144055613581664
+   ],
+   [
+    1.0,
+    -1.6444429412637138,
+    1.426424092545594,
+    1.0475853374178141
+   ],
+   [
+    1.0,
+    -1.6367181870526686,
+    1.01115176980407,
+    0.4268960203372312
+   ]
+  ]
+ },
+ "method": "predict_proba",
+ "model": {
+  "attribute_dtypes": {
+   "_baseline_prediction": "float64",
+   "_predictors": "",
+   "classes_": "int64",
+   "is_categorical_": "bool",
+   "train_score_": "float64",
+   "validation_score_": "float64"
+  },
+  "attribute_types": {
+   "_baseline_prediction": "ndarray",
+   "_bin_mapper": "_BinMapper",
+   "_feature_subsample_rng": "Generator",
+   "_predictors": [
+    [
+     "TreePredictor"
+    ],
+    [
+     "TreePredictor"
+    ],
+    [
+     "TreePredictor"
+    ]
+   ],
+   "_preprocessor": "ColumnTransformer",
+   "_random_seed": "uint64",
+   "classes_": "ndarray",
+   "do_early_stopping_": "bool",
+   "is_categorical_": "ndarray",
+   "n_features_in_": "int",
+   "n_trees_per_iteration_": "int",
+   "train_score_": "ndarray",
+   "validation_score_": "ndarray"
+  },
+  "attributes": {
+   "_baseline_prediction": [
+    [
+     0.0
+    ]
+   ],
+   "_bin_mapper": {
+    "attribute_dtypes": {
+     "bin_thresholds_": "",
+     "is_categorical_": "uint8",
+     "n_bins_non_missing_": "uint32"
+    },
+    "attribute_types": {
+     "bin_thresholds_": [
+      "ndarray",
+      "ndarray",
+      "ndarray",
+      "ndarray"
+     ],
+     "is_categorical_": "ndarray",
+     "missing_values_bin_idx_": "int",
+     "n_bins_non_missing_": "ndarray"
+    },
+    "attributes": {
+     "bin_thresholds_": [
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -2.6391363308058984,
+       -2.3007774164434918,
+       -2.1951588107221447,
+       -2.1419162690425253,
+       -2.058568209449213,
+       -1.894944114819019,
+       -1.7032647798357412,
+       -1.6405805641581912,
+       -1.5500666290741418,
+       -1.4391867867802186,
+       -1.4064279550389425,
+       -1.3742127840409948,
+       -1.3422027783851895,
+       -1.286164483286353,
+       -1.2267618581776885,
+       -1.2135620270841034,
+       -1.2106254655616009,
+       -1.1779065697163797,
+       -1.0598160638164777,
+       -0.9706841212525582,
+       -0.9442959949440719,
+       -0.9173089637126678,
+       -0.8319076969075412,
+       -0.7467417341597056,
+       -0.7028962399544177,
+       -0.6356417995476052,
+       -0.5967626661912441,
+       -0.5302559106842185,
+       -0.4480821376946288,
+       -0.41208740757883017,
+       -0.3916829038176439,
+       -0.3374753492229174,
+       -0.2368636630022537,
+       -0.17413212513333065,
+       -0.15888690971878078,
+       -0.09063847623168991,
+       0.001231613884753735,
+       0.08662594308427235,
+       0.226360080832895,
+       0.3493710392260548,
+       0.40684981571139983,
+       0.44995724613440125,
+       0.534991554240944,
+       0.6819415979030279,
+       0.8277929997845415,
+       0.9556347919552843,
+       1.0712663049193378,
+       1.2394547129076114,
+       1.3615534290190536,
+       1.442993825982436,
+       1.5592776377811801,
+       1.6430672774159518,
+       1.6853950683304293,
+       1.7351370836453297,
+       1.7932986252363043,
+       2.015552209021637,
+       2.3464822949906043,
+       2.5820640073679346,
+       3.302232208500042
+      ],
+      [
+       -1.9072817733139276,
+       -1.8638292758967094,
+       -1.7501666167053274,
+       -1.549893424019,
+       -1.3702503427300805,
+       -1.2866646966197632,
+       -1.2728207530061288,
+       -1.2056313026204164,
+       -1.1334918123065707,
+       -1.1187853674238162,
+       -1.0985722940881946,
+       -1.0580629735049185,
+       -0.9723281335607294,
+       -0.8360087339639088,
+       -0.7095929984756246,
+       -0.6370600093626367,
+       -0.5821851652486375,
+       -0.482079369403509,
+       -0.39168211525584234,
+       -0.3204906086358358,
+       -0.17510825933075647,
+       -0.029381830888133176,
+       0.05883549045854369,
+       0.1040995177533956,
+       0.11351000761234026,
+       0.17665697948165937,
+       0.427870901398946,
+       0.6985747406861509,
+       0.781742840748734,
+       0.8398322047984046,
+       0.9022890854639686,
+       0.9482731270256687,
+       0.9982495703887388,
+       1.0140405510462136,
+       1.0258840254873227,
+       1.0697515047878645,
+       1.121086231759968,
+       1.1497048138576813,
+       1.1894057195781462,
+       1.2375306228597935,
+       1.2622280307054385,
+       1.2727917070680301,
+       1.3280454618546518,
+       1.401618200940776,
+       1.452057903358099,
+       1.4950039701289892,
+       1.523914394387833,
+       1.5472327124768745,
+       1.6965055470310342,
+       1.835639469801968,
+       1.9466477284848795,
+       2.1607265120110215,
+       2.2786216183738564,
+       2.3432248527179227,
+       2.414425358171881,
+       2.517539254902486,
+       2.649112523211349,
+       2.7670750097517764,
+       2.8474601481206943
+      ],
+      [
+       -2.649786002926827,
+       -1.7611165622085312,
+       -1.6253951374577174,
+       -1.456951152299828,
+       -1.395867191328068,
+       -1.3857019951782434,
+       -1.361683802677233,
+       -1.2511815275386944,
+       -1.1241203800049777,
+       -1.075914678008823,
+       -1.0015742314979514,
+       -0.9133799050912622,
+       -0.8504059146626586,
+       -0.8052957002614574,
+       -0.7800497556961249,
+       -0.7459856955279547,
+       -0.7104141477017383,
+       -0.6827776805068511,
+       -0.6512133467638229,
+       -0.5638575058484192,
+       -0.48516575339127244,
+       -0.46601946393522425,
+       -0.4481588081692381,
+       -0.43021666312174867,
+       -0.40319122350761083,
+       -0.37268866363909375,
+       -0.35756970989320314,
+       -0.3069601864575194,
+       -0.25966791318956267,
+       -0.2210071680139032,
+       -0.1818651347621481,
+       -0.17426847201259094,
+       -0.09100332143432494,
+       0.011705174983428247,
+       0.04331522894153219,
+       0.08311320704127406,
+       0.12459009769542828,
+       0.15478162490695416,
+       0.20241038166951522,
+       0.24627115998934815,
+       0.3089226602155043,
+       0.3597682285922899,
+       0.39627373302329727,
+       0.4744418749713143,
+       0.6068248239876113,
+       0.6945173712521364,
+       0.7053811973269928,
+       0.7664280894462208,
+       0.829491533206909,
+       0.8845553932170549,
+       0.9568558107479792,
+       0.9966809120086597,
+       1.0284149341661852,
+       1.0776050077463726,
+       1.122725771852691,
+       1.167543365244211,
+       1.2181404219322034,
+       1.3322635528095912,
+       1.6734265409869602
+      ]
+     ],
+     "is_categorical_": [
+      1,
+      0,
+      0,
+      0
+     ],
+     "missing_values_bin_idx_": 255,
+     "n_bins_non_missing_": [
+      2,
+      60,
+      60,
+      60
+     ]
+    },
+    "estimator_class": "_BinMapper",
+    "estimator_package": "sklearn",
+    "param_dtypes": {
+     "is_categorical": "bool",
+     "known_categories": ""
+    },
+    "param_types": {
+     "is_categorical": "ndarray",
+     "known_categories": [
+      "ndarray",
+      "NoneType",
+      "NoneType",
+      "NoneType"
+     ],
+     "n_bins": "int",
+     "n_threads": "int",
+     "random_state": "uint64",
+     "subsample": "int"
+    },
+    "params": {
+     "is_categorical": [
+      true,
+      false,
+      false,
+      false
+     ],
+     "known_categories": [
+      [
+       0.0,
+       1.0
+      ],
+      null,
+      null,
+      null
+     ],
+     "n_bins": 256,
+     "n_threads": 12,
+     "random_state": 2357136044,
+     "subsample": 200000
+    }
+   },
+   "_feature_subsample_rng": {
+    "bit_generator": "PCG64",
+    "state": {
+     "has_uint32": 1,
+     "state": {
+      "inc": "37578304507891636540176530949674252119",
+      "state": "290940674189089972963637627991736886582"
+     },
+     "uinteger": 1746192240
+    }
+   },
+   "_predictors": [
+    [
+     {
+      "binned_left_cat_bitsets": [],
+      "nodes": [
+       [
+        0.0,
+        60,
+        1,
+        -0.9442959949440719,
+        0,
+        1,
+        2,
+        3.5897435897435894,
+        0,
+        0,
+        20,
+        0,
+        0
+       ],
+       [
+        -0.06666666666666665,
+        21,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ],
+       [
+        0.035897435897435895,
+        39,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ]
+      ],
+      "raw_left_cat_bitsets": []
+     }
+    ],
+    [
+     {
+      "binned_left_cat_bitsets": [],
+      "nodes": [
+       [
+        0.0,
+        60,
+        2,
+        1.121086231759968,
+        1,
+        1,
+        2,
+        8.612109744831363,
+        0,
+        0,
+        36,
+        0,
+        0
+       ],
+       [
+        -0.05975786853954848,
+        37,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ],
+       [
+        0.09613569452338398,
+        23,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ]
+      ],
+      "raw_left_cat_bitsets": []
+     }
+    ],
+    [
+     {
+      "binned_left_cat_bitsets": [],
+      "nodes": [
+       [
+        0.0,
+        60,
+        1,
+        -0.9442959949440719,
+        0,
+        1,
+        2,
+        2.9838087986043407,
+        0,
+        0,
+        20,
+        0,
+        0
+       ],
+       [
+        -0.060859129933201,
+        21,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ],
+       [
+        0.032748171305515425,
+        39,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ]
+      ],
+      "raw_left_cat_bitsets": []
+     }
+    ]
+   ],
+   "_preprocessor": {
+    "attribute_dtypes": {
+     "_columns": "",
+     "transformers_": ""
+    },
+    "attribute_types": {
+     "_columns": [
+      "ndarray",
+      "ndarray"
+     ],
+     "_remainder": [
+      "str",
+      "str",
+      [
+       "bool",
+       "bool",
+       "bool",
+       "bool"
+      ]
+     ],
+     "_transformer_to_input_indices": "dict",
+     "n_features_in_": "int",
+     "output_indices_": {
+      "dict": {
+       "encoder": "slice",
+       "numerical": "slice",
+       "remainder": "slice"
+      }
+     },
+     "sparse_output_": "bool",
+     "transformers_": [
+      [
+       "str",
+       "OrdinalEncoder",
+       "ndarray"
+      ],
+      [
+       "str",
+       "FunctionTransformer",
+       "ndarray"
+      ],
+      [
+       "str",
+       "str",
+       [
+        "bool",
+        "bool",
+        "bool",
+        "bool"
+       ]
+      ]
+     ]
+    },
+    "attributes": {
+     "_columns": [
+      [
+       true,
+       false,
+       false,
+       false
+      ],
+      [
+       false,
+       true,
+       true,
+       true
+      ]
+     ],
+     "_remainder": [
+      "remainder",
+      "drop",
+      [
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     "_transformer_to_input_indices": {
+      "encoder": [
+       0
+      ],
+      "numerical": [
+       1,
+       2,
+       3
+      ],
+      "remainder": []
+     },
+     "n_features_in_": 4,
+     "output_indices_": {
+      "encoder": {
+       "start": 0,
+       "step": null,
+       "stop": 1
+      },
+      "numerical": {
+       "start": 1,
+       "step": null,
+       "stop": 4
+      },
+      "remainder": {
+       "start": 0,
+       "step": null,
+       "stop": 0
+      }
+     },
+     "sparse_output_": false,
+     "transformers_": [
+      [
+       "encoder",
+       {
+        "attribute_dtypes": {
+         "categories_": ""
+        },
+        "attribute_types": {
+         "_infrequent_enabled": "bool",
+         "_missing_indices": "dict",
+         "categories_": [
+          "ndarray"
+         ],
+         "n_features_in_": "int"
+        },
+        "attributes": {
+         "_infrequent_enabled": false,
+         "_missing_indices": {},
+         "categories_": [
+          [
+           0.0,
+           1.0
+          ]
+         ],
+         "n_features_in_": 1
+        },
+        "estimator_class": "OrdinalEncoder",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "categories": "str",
+         "dtype": "type",
+         "encoded_missing_value": "float",
+         "handle_unknown": "str",
+         "max_categories": "NoneType",
+         "min_frequency": "NoneType",
+         "unknown_value": "float"
+        },
+        "params": {
+         "categories": "auto",
+         "dtype": {
+          "type_name": "float64"
+         },
+         "encoded_missing_value": NaN,
+         "handle_unknown": "use_encoded_value",
+         "max_categories": null,
+         "min_frequency": null,
+         "unknown_value": NaN
+        }
+       },
+       [
+        true,
+        false,
+        false,
+        false
+       ]
+      ],
+      [
+       "numerical",
+       {
+        "attribute_dtypes": {},
+        "attribute_types": {
+         "n_features_in_": "int"
+        },
+        "attributes": {
+         "n_features_in_": 3
+        },
+        "estimator_class": "FunctionTransformer",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "accept_sparse": "bool",
+         "check_inverse": "bool",
+         "feature_names_out": "NoneType",
+         "func": "partial",
+         "inv_kw_args": "NoneType",
+         "inverse_func": "NoneType",
+         "kw_args": "NoneType",
+         "validate": "bool"
+        },
+        "params": {
+         "accept_sparse": false,
+         "check_inverse": true,
+         "feature_names_out": null,
+         "func": {
+          "dtypes": null,
+          "partial": {
+           "args": [],
+           "func": {
+            "module": "sklearn.utils.validation",
+            "name": "check_array"
+           },
+           "keywords": {
+            "dtype": [
+             {
+              "type_name": "float64"
+             }
+            ],
+            "ensure_all_finite": false
+           }
+          },
+          "types": {
+           "dict": {
+            "args": [],
+            "func": "function",
+            "keywords": {
+             "dict": {
+              "dtype": [
+               "type"
+              ],
+              "ensure_all_finite": "bool"
+             }
+            }
+           }
+          }
+         },
+         "inv_kw_args": null,
+         "inverse_func": null,
+         "kw_args": null,
+         "validate": false
+        }
+       },
+       [
+        false,
+        true,
+        true,
+        true
+       ]
+      ],
+      [
+       "remainder",
+       "drop",
+       [
+        false,
+        false,
+        false,
+        false
+       ]
+      ]
+     ]
+    },
+    "estimator_class": "ColumnTransformer",
+    "estimator_package": "sklearn",
+    "param_dtypes": {
+     "transformers": ""
+    },
+    "param_types": {
+     "n_jobs": "NoneType",
+     "remainder": "str",
+     "sparse_threshold": "float",
+     "transformer_weights": "NoneType",
+     "transformers": [
+      [
+       "str",
+       "OrdinalEncoder",
+       "ndarray"
+      ],
+      [
+       "str",
+       "FunctionTransformer",
+       "ndarray"
+      ]
+     ],
+     "verbose": "bool",
+     "verbose_feature_names_out": "bool"
+    },
+    "params": {
+     "n_jobs": null,
+     "remainder": "drop",
+     "sparse_threshold": 0.3,
+     "transformer_weights": null,
+     "transformers": [
+      [
+       "encoder",
+       {
+        "estimator_class": "OrdinalEncoder",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "categories": "str",
+         "dtype": "type",
+         "encoded_missing_value": "float",
+         "handle_unknown": "str",
+         "max_categories": "NoneType",
+         "min_frequency": "NoneType",
+         "unknown_value": "float"
+        },
+        "params": {
+         "categories": "auto",
+         "dtype": {
+          "type_name": "float64"
+         },
+         "encoded_missing_value": NaN,
+         "handle_unknown": "use_encoded_value",
+         "max_categories": null,
+         "min_frequency": null,
+         "unknown_value": NaN
+        }
+       },
+       [
+        true,
+        false,
+        false,
+        false
+       ]
+      ],
+      [
+       "numerical",
+       {
+        "attribute_dtypes": {},
+        "attribute_types": {},
+        "attributes": {},
+        "estimator_class": "FunctionTransformer",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "accept_sparse": "bool",
+         "check_inverse": "bool",
+         "feature_names_out": "NoneType",
+         "func": "partial",
+         "inv_kw_args": "NoneType",
+         "inverse_func": "NoneType",
+         "kw_args": "NoneType",
+         "validate": "bool"
+        },
+        "params": {
+         "accept_sparse": false,
+         "check_inverse": true,
+         "feature_names_out": null,
+         "func": {
+          "dtypes": null,
+          "partial": {
+           "args": [],
+           "func": {
+            "module": "sklearn.utils.validation",
+            "name": "check_array"
+           },
+           "keywords": {
+            "dtype": [
+             {
+              "type_name": "float64"
+             }
+            ],
+            "ensure_all_finite": false
+           }
+          },
+          "types": {
+           "dict": {
+            "args": [],
+            "func": "function",
+            "keywords": {
+             "dict": {
+              "dtype": [
+               "type"
+              ],
+              "ensure_all_finite": "bool"
+             }
+            }
+           }
+          }
+         },
+         "inv_kw_args": null,
+         "inverse_func": null,
+         "kw_args": null,
+         "validate": false
+        }
+       },
+       [
+        false,
+        true,
+        true,
+        true
+       ]
+      ]
+     ],
+     "verbose": false,
+     "verbose_feature_names_out": true
+    }
+   },
+   "_random_seed": 2357136044,
+   "classes_": [
+    0,
+    1
+   ],
+   "do_early_stopping_": false,
+   "is_categorical_": [
+    true,
+    false,
+    false,
+    false
+   ],
+   "n_features_in_": 4,
+   "n_trees_per_iteration_": 1,
+   "train_score_": [],
+   "validation_score_": []
+  },
+  "estimator_class": "HistGradientBoostingClassifier",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.113969+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {
+   "categorical_features": "int32"
+  },
+  "param_types": {
+   "categorical_features": [
+    "int"
+   ],
+   "class_weight": "NoneType",
+   "early_stopping": "str",
+   "interaction_cst": "NoneType",
+   "l2_regularization": "float",
+   "learning_rate": "float",
+   "loss": "str",
+   "max_bins": "int",
+   "max_depth": "NoneType",
+   "max_features": "float",
+   "max_iter": "int",
+   "max_leaf_nodes": "int",
+   "min_samples_leaf": "int",
+   "monotonic_cst": "NoneType",
+   "n_iter_no_change": "int",
+   "random_state": "int",
+   "scoring": "str",
+   "tol": "float",
+   "validation_fraction": "float",
+   "verbose": "int",
+   "warm_start": "bool"
+  },
+  "params": {
+   "categorical_features": [
+    0
+   ],
+   "class_weight": null,
+   "early_stopping": "auto",
+   "interaction_cst": null,
+   "l2_regularization": 0.0,
+   "learning_rate": 0.1,
+   "loss": "log_loss",
+   "max_bins": 255,
+   "max_depth": null,
+   "max_features": 0.5,
+   "max_iter": 3,
+   "max_leaf_nodes": 31,
+   "min_samples_leaf": 20,
+   "monotonic_cst": null,
+   "n_iter_no_change": 10,
+   "random_state": 0,
+   "scoring": "loss",
+   "tol": 1e-07,
+   "validation_fraction": 0.1,
+   "verbose": 0,
+   "warm_start": false
+  }
+ },
+ "resaved": {
+  "attribute_dtypes": {
+   "_baseline_prediction": "float64",
+   "_predictors": "",
+   "classes_": "int64",
+   "is_categorical_": "bool",
+   "train_score_": "float64",
+   "validation_score_": "float64"
+  },
+  "attribute_types": {
+   "_baseline_prediction": "ndarray",
+   "_bin_mapper": "_BinMapper",
+   "_feature_subsample_rng": "Generator",
+   "_predictors": [
+    [
+     "TreePredictor"
+    ],
+    [
+     "TreePredictor"
+    ],
+    [
+     "TreePredictor"
+    ]
+   ],
+   "_preprocessor": "ColumnTransformer",
+   "_random_seed": "uint64",
+   "classes_": "ndarray",
+   "do_early_stopping_": "bool",
+   "is_categorical_": "ndarray",
+   "n_features_in_": "int",
+   "n_trees_per_iteration_": "int",
+   "train_score_": "ndarray",
+   "validation_score_": "ndarray"
+  },
+  "attributes": {
+   "_baseline_prediction": [
+    [
+     0.0
+    ]
+   ],
+   "_bin_mapper": {
+    "attribute_dtypes": {
+     "bin_thresholds_": "",
+     "is_categorical_": "uint8",
+     "n_bins_non_missing_": "uint32"
+    },
+    "attribute_types": {
+     "bin_thresholds_": [
+      "ndarray",
+      "ndarray",
+      "ndarray",
+      "ndarray"
+     ],
+     "is_categorical_": "ndarray",
+     "missing_values_bin_idx_": "int",
+     "n_bins_non_missing_": "ndarray"
+    },
+    "attributes": {
+     "bin_thresholds_": [
+      [
+       0.0,
+       1.0
+      ],
+      [
+       -2.6391363308058984,
+       -2.3007774164434918,
+       -2.1951588107221447,
+       -2.1419162690425253,
+       -2.058568209449213,
+       -1.894944114819019,
+       -1.7032647798357412,
+       -1.6405805641581912,
+       -1.5500666290741418,
+       -1.4391867867802186,
+       -1.4064279550389425,
+       -1.3742127840409948,
+       -1.3422027783851895,
+       -1.286164483286353,
+       -1.2267618581776885,
+       -1.2135620270841034,
+       -1.2106254655616009,
+       -1.1779065697163797,
+       -1.0598160638164777,
+       -0.9706841212525582,
+       -0.9442959949440719,
+       -0.9173089637126678,
+       -0.8319076969075412,
+       -0.7467417341597056,
+       -0.7028962399544177,
+       -0.6356417995476052,
+       -0.5967626661912441,
+       -0.5302559106842185,
+       -0.4480821376946288,
+       -0.41208740757883017,
+       -0.3916829038176439,
+       -0.3374753492229174,
+       -0.2368636630022537,
+       -0.17413212513333065,
+       -0.15888690971878078,
+       -0.09063847623168991,
+       0.001231613884753735,
+       0.08662594308427235,
+       0.226360080832895,
+       0.3493710392260548,
+       0.40684981571139983,
+       0.44995724613440125,
+       0.534991554240944,
+       0.6819415979030279,
+       0.8277929997845415,
+       0.9556347919552843,
+       1.0712663049193378,
+       1.2394547129076114,
+       1.3615534290190536,
+       1.442993825982436,
+       1.5592776377811801,
+       1.6430672774159518,
+       1.6853950683304293,
+       1.7351370836453297,
+       1.7932986252363043,
+       2.015552209021637,
+       2.3464822949906043,
+       2.5820640073679346,
+       3.302232208500042
+      ],
+      [
+       -1.9072817733139276,
+       -1.8638292758967094,
+       -1.7501666167053274,
+       -1.549893424019,
+       -1.3702503427300805,
+       -1.2866646966197632,
+       -1.2728207530061288,
+       -1.2056313026204164,
+       -1.1334918123065707,
+       -1.1187853674238162,
+       -1.0985722940881946,
+       -1.0580629735049185,
+       -0.9723281335607294,
+       -0.8360087339639088,
+       -0.7095929984756246,
+       -0.6370600093626367,
+       -0.5821851652486375,
+       -0.482079369403509,
+       -0.39168211525584234,
+       -0.3204906086358358,
+       -0.17510825933075647,
+       -0.029381830888133176,
+       0.05883549045854369,
+       0.1040995177533956,
+       0.11351000761234026,
+       0.17665697948165937,
+       0.427870901398946,
+       0.6985747406861509,
+       0.781742840748734,
+       0.8398322047984046,
+       0.9022890854639686,
+       0.9482731270256687,
+       0.9982495703887388,
+       1.0140405510462136,
+       1.0258840254873227,
+       1.0697515047878645,
+       1.121086231759968,
+       1.1497048138576813,
+       1.1894057195781462,
+       1.2375306228597935,
+       1.2622280307054385,
+       1.2727917070680301,
+       1.3280454618546518,
+       1.401618200940776,
+       1.452057903358099,
+       1.4950039701289892,
+       1.523914394387833,
+       1.5472327124768745,
+       1.6965055470310342,
+       1.835639469801968,
+       1.9466477284848795,
+       2.1607265120110215,
+       2.2786216183738564,
+       2.3432248527179227,
+       2.414425358171881,
+       2.517539254902486,
+       2.649112523211349,
+       2.7670750097517764,
+       2.8474601481206943
+      ],
+      [
+       -2.649786002926827,
+       -1.7611165622085312,
+       -1.6253951374577174,
+       -1.456951152299828,
+       -1.395867191328068,
+       -1.3857019951782434,
+       -1.361683802677233,
+       -1.2511815275386944,
+       -1.1241203800049777,
+       -1.075914678008823,
+       -1.0015742314979514,
+       -0.9133799050912622,
+       -0.8504059146626586,
+       -0.8052957002614574,
+       -0.7800497556961249,
+       -0.7459856955279547,
+       -0.7104141477017383,
+       -0.6827776805068511,
+       -0.6512133467638229,
+       -0.5638575058484192,
+       -0.48516575339127244,
+       -0.46601946393522425,
+       -0.4481588081692381,
+       -0.43021666312174867,
+       -0.40319122350761083,
+       -0.37268866363909375,
+       -0.35756970989320314,
+       -0.3069601864575194,
+       -0.25966791318956267,
+       -0.2210071680139032,
+       -0.1818651347621481,
+       -0.17426847201259094,
+       -0.09100332143432494,
+       0.011705174983428247,
+       0.04331522894153219,
+       0.08311320704127406,
+       0.12459009769542828,
+       0.15478162490695416,
+       0.20241038166951522,
+       0.24627115998934815,
+       0.3089226602155043,
+       0.3597682285922899,
+       0.39627373302329727,
+       0.4744418749713143,
+       0.6068248239876113,
+       0.6945173712521364,
+       0.7053811973269928,
+       0.7664280894462208,
+       0.829491533206909,
+       0.8845553932170549,
+       0.9568558107479792,
+       0.9966809120086597,
+       1.0284149341661852,
+       1.0776050077463726,
+       1.122725771852691,
+       1.167543365244211,
+       1.2181404219322034,
+       1.3322635528095912,
+       1.6734265409869602
+      ]
+     ],
+     "is_categorical_": [
+      1,
+      0,
+      0,
+      0
+     ],
+     "missing_values_bin_idx_": 255,
+     "n_bins_non_missing_": [
+      2,
+      60,
+      60,
+      60
+     ]
+    },
+    "estimator_class": "_BinMapper",
+    "estimator_package": "sklearn",
+    "param_dtypes": {
+     "is_categorical": "bool",
+     "known_categories": ""
+    },
+    "param_types": {
+     "is_categorical": "ndarray",
+     "known_categories": [
+      "ndarray",
+      "NoneType",
+      "NoneType",
+      "NoneType"
+     ],
+     "n_bins": "int",
+     "n_threads": "int",
+     "random_state": "uint64",
+     "subsample": "int"
+    },
+    "params": {
+     "is_categorical": [
+      true,
+      false,
+      false,
+      false
+     ],
+     "known_categories": [
+      [
+       0.0,
+       1.0
+      ],
+      null,
+      null,
+      null
+     ],
+     "n_bins": 256,
+     "n_threads": 12,
+     "random_state": 2357136044,
+     "subsample": 200000
+    }
+   },
+   "_feature_subsample_rng": {
+    "bit_generator": "PCG64",
+    "state": {
+     "has_uint32": 1,
+     "state": {
+      "inc": "37578304507891636540176530949674252119",
+      "state": "290940674189089972963637627991736886582"
+     },
+     "uinteger": 1746192240
+    }
+   },
+   "_predictors": [
+    [
+     {
+      "binned_left_cat_bitsets": [],
+      "nodes": [
+       [
+        0.0,
+        60,
+        1,
+        -0.9442959949440719,
+        0,
+        1,
+        2,
+        3.5897435897435894,
+        0,
+        0,
+        20,
+        0,
+        0
+       ],
+       [
+        -0.06666666666666665,
+        21,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ],
+       [
+        0.035897435897435895,
+        39,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ]
+      ],
+      "raw_left_cat_bitsets": []
+     }
+    ],
+    [
+     {
+      "binned_left_cat_bitsets": [],
+      "nodes": [
+       [
+        0.0,
+        60,
+        2,
+        1.121086231759968,
+        1,
+        1,
+        2,
+        8.612109744831363,
+        0,
+        0,
+        36,
+        0,
+        0
+       ],
+       [
+        -0.05975786853954848,
+        37,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ],
+       [
+        0.09613569452338398,
+        23,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ]
+      ],
+      "raw_left_cat_bitsets": []
+     }
+    ],
+    [
+     {
+      "binned_left_cat_bitsets": [],
+      "nodes": [
+       [
+        0.0,
+        60,
+        1,
+        -0.9442959949440719,
+        0,
+        1,
+        2,
+        2.9838087986043407,
+        0,
+        0,
+        20,
+        0,
+        0
+       ],
+       [
+        -0.060859129933201,
+        21,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ],
+       [
+        0.032748171305515425,
+        39,
+        0,
+        0.0,
+        0,
+        0,
+        0,
+        -1.0,
+        1,
+        1,
+        0,
+        0,
+        0
+       ]
+      ],
+      "raw_left_cat_bitsets": []
+     }
+    ]
+   ],
+   "_preprocessor": {
+    "attribute_dtypes": {
+     "_columns": "",
+     "_remainder": "",
+     "transformers_": ""
+    },
+    "attribute_types": {
+     "_columns": [
+      "ndarray",
+      "ndarray"
+     ],
+     "_remainder": [
+      "str",
+      "str",
+      [
+       "bool",
+       "bool",
+       "bool",
+       "bool"
+      ]
+     ],
+     "_transformer_to_input_indices": "dict",
+     "n_features_in_": "int",
+     "output_indices_": {
+      "dict": {
+       "encoder": "slice",
+       "numerical": "slice",
+       "remainder": "slice"
+      }
+     },
+     "sparse_output_": "bool",
+     "transformers_": [
+      [
+       "str",
+       "OrdinalEncoder",
+       "ndarray"
+      ],
+      [
+       "str",
+       "FunctionTransformer",
+       "ndarray"
+      ],
+      [
+       "str",
+       "str",
+       [
+        "bool",
+        "bool",
+        "bool",
+        "bool"
+       ]
+      ]
+     ]
+    },
+    "attributes": {
+     "_columns": [
+      [
+       true,
+       false,
+       false,
+       false
+      ],
+      [
+       false,
+       true,
+       true,
+       true
+      ]
+     ],
+     "_remainder": [
+      "remainder",
+      "drop",
+      [
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     "_transformer_to_input_indices": {
+      "encoder": [
+       0
+      ],
+      "numerical": [
+       1,
+       2,
+       3
+      ],
+      "remainder": []
+     },
+     "n_features_in_": 4,
+     "output_indices_": {
+      "encoder": {
+       "start": 0,
+       "step": null,
+       "stop": 1
+      },
+      "numerical": {
+       "start": 1,
+       "step": null,
+       "stop": 4
+      },
+      "remainder": {
+       "start": 0,
+       "step": null,
+       "stop": 0
+      }
+     },
+     "sparse_output_": false,
+     "transformers_": [
+      [
+       "encoder",
+       {
+        "attribute_dtypes": {
+         "categories_": ""
+        },
+        "attribute_types": {
+         "_infrequent_enabled": "bool",
+         "_missing_indices": "dict",
+         "categories_": [
+          "ndarray"
+         ],
+         "n_features_in_": "int"
+        },
+        "attributes": {
+         "_infrequent_enabled": false,
+         "_missing_indices": {},
+         "categories_": [
+          [
+           0.0,
+           1.0
+          ]
+         ],
+         "n_features_in_": 1
+        },
+        "estimator_class": "OrdinalEncoder",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "categories": "str",
+         "dtype": "type",
+         "encoded_missing_value": "float",
+         "handle_unknown": "str",
+         "max_categories": "NoneType",
+         "min_frequency": "NoneType",
+         "unknown_value": "float"
+        },
+        "params": {
+         "categories": "auto",
+         "dtype": {
+          "type_name": "float64"
+         },
+         "encoded_missing_value": NaN,
+         "handle_unknown": "use_encoded_value",
+         "max_categories": null,
+         "min_frequency": null,
+         "unknown_value": NaN
+        }
+       },
+       [
+        true,
+        false,
+        false,
+        false
+       ]
+      ],
+      [
+       "numerical",
+       {
+        "attribute_dtypes": {},
+        "attribute_types": {
+         "n_features_in_": "int"
+        },
+        "attributes": {
+         "n_features_in_": 3
+        },
+        "estimator_class": "FunctionTransformer",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "accept_sparse": "bool",
+         "check_inverse": "bool",
+         "feature_names_out": "NoneType",
+         "func": "partial",
+         "inv_kw_args": "NoneType",
+         "inverse_func": "NoneType",
+         "kw_args": "NoneType",
+         "validate": "bool"
+        },
+        "params": {
+         "accept_sparse": false,
+         "check_inverse": true,
+         "feature_names_out": null,
+         "func": {
+          "dtypes": null,
+          "partial": {
+           "args": [],
+           "func": {
+            "module": "sklearn.utils.validation",
+            "name": "check_array"
+           },
+           "keywords": {
+            "dtype": [
+             {
+              "type_name": "float64"
+             }
+            ],
+            "ensure_all_finite": false
+           }
+          },
+          "types": {
+           "dict": {
+            "args": [],
+            "func": "function",
+            "keywords": {
+             "dict": {
+              "dtype": [
+               "type"
+              ],
+              "ensure_all_finite": "bool"
+             }
+            }
+           }
+          }
+         },
+         "inv_kw_args": null,
+         "inverse_func": null,
+         "kw_args": null,
+         "validate": false
+        }
+       },
+       [
+        false,
+        true,
+        true,
+        true
+       ]
+      ],
+      [
+       "remainder",
+       "drop",
+       [
+        false,
+        false,
+        false,
+        false
+       ]
+      ]
+     ]
+    },
+    "estimator_class": "ColumnTransformer",
+    "estimator_package": "sklearn",
+    "param_dtypes": {
+     "transformers": ""
+    },
+    "param_types": {
+     "n_jobs": "NoneType",
+     "remainder": "str",
+     "sparse_threshold": "float",
+     "transformer_weights": "NoneType",
+     "transformers": [
+      [
+       "str",
+       "OrdinalEncoder",
+       "ndarray"
+      ],
+      [
+       "str",
+       "FunctionTransformer",
+       "ndarray"
+      ]
+     ],
+     "verbose": "bool",
+     "verbose_feature_names_out": "bool"
+    },
+    "params": {
+     "n_jobs": null,
+     "remainder": "drop",
+     "sparse_threshold": 0.3,
+     "transformer_weights": null,
+     "transformers": [
+      [
+       "encoder",
+       {
+        "estimator_class": "OrdinalEncoder",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "categories": "str",
+         "dtype": "type",
+         "encoded_missing_value": "float",
+         "handle_unknown": "str",
+         "max_categories": "NoneType",
+         "min_frequency": "NoneType",
+         "unknown_value": "float"
+        },
+        "params": {
+         "categories": "auto",
+         "dtype": {
+          "type_name": "float64"
+         },
+         "encoded_missing_value": NaN,
+         "handle_unknown": "use_encoded_value",
+         "max_categories": null,
+         "min_frequency": null,
+         "unknown_value": NaN
+        }
+       },
+       [
+        true,
+        false,
+        false,
+        false
+       ]
+      ],
+      [
+       "numerical",
+       {
+        "attribute_dtypes": {},
+        "attribute_types": {},
+        "attributes": {},
+        "estimator_class": "FunctionTransformer",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "accept_sparse": "bool",
+         "check_inverse": "bool",
+         "feature_names_out": "NoneType",
+         "func": "partial",
+         "inv_kw_args": "NoneType",
+         "inverse_func": "NoneType",
+         "kw_args": "NoneType",
+         "validate": "bool"
+        },
+        "params": {
+         "accept_sparse": false,
+         "check_inverse": true,
+         "feature_names_out": null,
+         "func": {
+          "dtypes": null,
+          "partial": {
+           "args": [],
+           "func": {
+            "module": "sklearn.utils.validation",
+            "name": "check_array"
+           },
+           "keywords": {
+            "dtype": [
+             {
+              "type_name": "float64"
+             }
+            ],
+            "ensure_all_finite": false
+           }
+          },
+          "types": {
+           "dict": {
+            "args": [],
+            "func": "function",
+            "keywords": {
+             "dict": {
+              "dtype": [
+               "type"
+              ],
+              "ensure_all_finite": "bool"
+             }
+            }
+           }
+          }
+         },
+         "inv_kw_args": null,
+         "inverse_func": null,
+         "kw_args": null,
+         "validate": false
+        }
+       },
+       [
+        false,
+        true,
+        true,
+        true
+       ]
+      ]
+     ],
+     "verbose": false,
+     "verbose_feature_names_out": true
+    }
+   },
+   "_random_seed": 2357136044,
+   "classes_": [
+    0,
+    1
+   ],
+   "do_early_stopping_": false,
+   "is_categorical_": [
+    true,
+    false,
+    false,
+    false
+   ],
+   "n_features_in_": 4,
+   "n_trees_per_iteration_": 1,
+   "train_score_": [],
+   "validation_score_": []
+  },
+  "estimator_class": "HistGradientBoostingClassifier",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.119969+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {
+   "categorical_features": "int32"
+  },
+  "param_types": {
+   "categorical_features": [
+    "int"
+   ],
+   "class_weight": "NoneType",
+   "early_stopping": "str",
+   "interaction_cst": "NoneType",
+   "l2_regularization": "float",
+   "learning_rate": "float",
+   "loss": "str",
+   "max_bins": "int",
+   "max_depth": "NoneType",
+   "max_features": "float",
+   "max_iter": "int",
+   "max_leaf_nodes": "int",
+   "min_samples_leaf": "int",
+   "monotonic_cst": "NoneType",
+   "n_iter_no_change": "int",
+   "random_state": "int",
+   "scoring": "str",
+   "tol": "float",
+   "validation_fraction": "float",
+   "verbose": "int",
+   "warm_start": "bool"
+  },
+  "params": {
+   "categorical_features": [
+    0
+   ],
+   "class_weight": null,
+   "early_stopping": "auto",
+   "interaction_cst": null,
+   "l2_regularization": 0.0,
+   "learning_rate": 0.1,
+   "loss": "log_loss",
+   "max_bins": 255,
+   "max_depth": null,
+   "max_features": 0.5,
+   "max_iter": 3,
+   "max_leaf_nodes": 31,
+   "min_samples_leaf": 20,
+   "monotonic_cst": null,
+   "n_iter_no_change": 10,
+   "random_state": 0,
+   "scoring": "loss",
+   "tol": 1e-07,
+   "validation_fraction": 0.1,
+   "verbose": 0,
+   "warm_start": false
+  }
+ },
+ "serializer_kwargs": {}
+}

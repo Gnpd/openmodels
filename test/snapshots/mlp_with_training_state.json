@@ -1,0 +1,807 @@
+{
+ "environment": {
+  "machine": "ARM64",
+  "numpy": "2.4.6",
+  "python": "3.11.9",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1"
+ },
+ "expected": [
+  [
+   0.44957703739816646,
+   0.5504229626018335
+  ],
+  [
+   0.11949000944581023,
+   0.8805099905541898
+  ],
+  [
+   0.18263835863719513,
+   0.8173616413628049
+  ],
+  [
+   0.37445274251658367,
+   0.6255472574834163
+  ],
+  [
+   0.5842115796890281,
+   0.4157884203109719
+  ]
+ ],
+ "input": {
+  "array": [
+   [
+    -1.0126398190520092,
+    0.7627681840089594,
+    -0.659043439757671,
+    -1.0890344352371168
+   ],
+   [
+    4.729648870153625,
+    -2.1944977304168947,
+    2.8367375100898062,
+    0.03625974169359078
+   ],
+   [
+    0.9562182795136153,
+    0.43104639558401103,
+    2.8581827861515827,
+    -0.8144055613581664
+   ],
+   [
+    0.9154574796404977,
+    -1.6444429412637138,
+    1.426424092545594,
+    1.0475853374178141
+   ],
+   [
+    0.3967033076153039,
+    -1.6367181870526686,
+    1.01115176980407,
+    0.4268960203372312
+   ]
+  ]
+ },
+ "method": "predict_proba",
+ "model": {
+  "attribute_dtypes": {
+   "classes_": "int64",
+   "coefs_": "",
+   "intercepts_": "",
+   "loss_curve_": "float64"
+  },
+  "attribute_types": {
+   "_label_binarizer": "LabelBinarizer",
+   "_no_improvement_count": "int",
+   "_optimizer": "AdamOptimizer",
+   "best_loss_": "float64",
+   "best_validation_score_": "NoneType",
+   "classes_": "ndarray",
+   "coefs_": [
+    "ndarray",
+    "ndarray"
+   ],
+   "intercepts_": [
+    "ndarray",
+    "ndarray"
+   ],
+   "loss_": "float64",
+   "loss_curve_": [
+    "float64",
+    "float64",
+    "float64",
+    "float64",
+    "float64"
+   ],
+   "n_features_in_": "int",
+   "n_iter_": "int",
+   "n_layers_": "int",
+   "n_outputs_": "int",
+   "out_activation_": "str",
+   "t_": "int",
+   "validation_scores_": "NoneType"
+  },
+  "attributes": {
+   "_label_binarizer": {
+    "attribute_dtypes": {
+     "classes_": "int64"
+    },
+    "attribute_types": {
+     "classes_": "ndarray",
+     "sparse_input_": "bool",
+     "y_type_": "str"
+    },
+    "attributes": {
+     "classes_": [
+      0,
+      1
+     ],
+     "sparse_input_": false,
+     "y_type_": "binary"
+    },
+    "estimator_class": "LabelBinarizer",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "neg_label": "int",
+     "pos_label": "int",
+     "sparse_output": "bool"
+    },
+    "params": {
+     "neg_label": 0,
+     "pos_label": 1,
+     "sparse_output": false
+    }
+   },
+   "_no_improvement_count": 0,
+   "_optimizer": {
+    "dtypes": {
+     "ms": [
+      "float64",
+      "float64",
+      "float64",
+      "float64"
+     ],
+     "vs": [
+      "float64",
+      "float64",
+      "float64",
+      "float64"
+     ]
+    },
+    "optimizer": {
+     "beta_1": 0.9,
+     "beta_2": 0.999,
+     "epsilon": 1e-08,
+     "learning_rate": 0.00017249884690452813,
+     "learning_rate_init": 0.001,
+     "ms": [
+      [
+       [
+        0.042151923251246164,
+        -0.02494562134875513,
+        -0.0016703231976895072,
+        -0.043983256192508494
+       ],
+       [
+        -0.034144688944488986,
+        0.02269106491982074,
+        -0.00265523181672689,
+        0.04474037712501614
+       ],
+       [
+        -0.03287873832515656,
+        -0.022201594344950927,
+        0.0028404851401712884,
+        -0.06509593798651588
+       ],
+       [
+        0.01170378316631414,
+        0.02096253720898416,
+        0.0006282054324332284,
+        -0.0022501943968793064
+       ]
+      ],
+      [
+       [
+        -0.008524397370311675
+       ],
+       [
+        0.03916399360156742
+       ],
+       [
+        -0.01958651506301253
+       ],
+       [
+        0.05068912757037921
+       ]
+      ],
+      [
+       -0.009960403128118215,
+       0.016398930721361192,
+       0.0013961031565596829,
+       0.009543028706081556
+      ],
+      [
+       0.022651467331548845
+      ]
+     ],
+     "t": 5,
+     "vs": [
+      [
+       [
+        5.2821705362733514e-05,
+        1.857008665032465e-05,
+        8.330900566986485e-08,
+        5.769831998499037e-05
+       ],
+       [
+        3.465141276764158e-05,
+        1.5381746171895367e-05,
+        2.113698949363689e-07,
+        5.971732916976966e-05
+       ],
+       [
+        3.2249370739426134e-05,
+        1.4723591206583863e-05,
+        2.421708633717915e-07,
+        0.0001263755784980134
+       ],
+       [
+        4.080643086718482e-06,
+        1.3096754562632867e-05,
+        1.182413122871166e-08,
+        1.5011487183236935e-07
+       ]
+      ],
+      [
+       [
+        2.158902459688794e-06
+       ],
+       [
+        4.580117995870371e-05
+       ],
+       [
+        1.1483732282373421e-05
+       ],
+       [
+        7.678074150375696e-05
+       ]
+      ],
+      [
+       2.9657149208269114e-06,
+       8.021419336000787e-06,
+       5.8375880494531723e-08,
+       2.7209422200705887e-06
+      ],
+      [
+       1.5299149177102475e-05
+      ]
+     ]
+    },
+    "types": {
+     "dict": {
+      "beta_1": "float",
+      "beta_2": "float",
+      "epsilon": "float",
+      "learning_rate": "float64",
+      "learning_rate_init": "float",
+      "ms": [
+       "ndarray",
+       "ndarray",
+       "ndarray",
+       "ndarray"
+      ],
+      "t": "int",
+      "vs": [
+       "ndarray",
+       "ndarray",
+       "ndarray",
+       "ndarray"
+      ]
+     }
+    }
+   },
+   "best_loss_": 0.6969685342602783,
+   "best_validation_score_": null,
+   "classes_": [
+    0,
+    1
+   ],
+   "coefs_": [
+    [
+     [
+      0.07954652745002226,
+      0.3777158953648608,
+      0.18298753149320582,
+      0.08273750721228956
+     ],
+     [
+      -0.12723257949069255,
+      0.2477001565234835,
+      -0.1031100732450777,
+      0.6735734550117763
+     ],
+     [
+      0.8080847653170908,
+      -0.19688923604505115,
+      0.500291720057417,
+      0.05504510544046269
+     ],
+     [
+      0.11285787920197707,
+      0.7321567082538585,
+      -0.7479795441194842,
+      -0.7101093795724599
+     ]
+    ],
+    [
+     [
+      1.0536018056777925
+     ],
+     [
+      0.6504272517304004
+     ],
+     [
+      -0.07940071716620314
+     ],
+     [
+      0.6096130660566732
+     ]
+    ]
+   ],
+   "intercepts_": [
+    [
+     -0.826010942762382,
+     0.5711170045314674,
+     0.47678867275629244,
+     0.6358841246507986
+    ],
+    [
+     -0.841316656437232
+    ]
+   ],
+   "loss_": 0.6969685342602783,
+   "loss_curve_": [
+    0.7023791659457591,
+    0.7010146060993938,
+    0.6996579054050842,
+    0.6983091784223884,
+    0.6969685342602783
+   ],
+   "n_features_in_": 4,
+   "n_iter_": 5,
+   "n_layers_": 3,
+   "n_outputs_": 1,
+   "out_activation_": "logistic",
+   "t_": 300,
+   "validation_scores_": null
+  },
+  "estimator_class": "MLPClassifier",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.426692+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {},
+  "param_types": {
+   "activation": "str",
+   "alpha": "float",
+   "batch_size": "str",
+   "beta_1": "float",
+   "beta_2": "float",
+   "early_stopping": "bool",
+   "epsilon": "float",
+   "hidden_layer_sizes": [
+    "int"
+   ],
+   "learning_rate": "str",
+   "learning_rate_init": "float",
+   "max_fun": "int",
+   "max_iter": "int",
+   "momentum": "float",
+   "n_iter_no_change": "int",
+   "nesterovs_momentum": "bool",
+   "power_t": "float",
+   "random_state": "int",
+   "shuffle": "bool",
+   "solver": "str",
+   "tol": "float",
+   "validation_fraction": "float",
+   "verbose": "bool",
+   "warm_start": "bool"
+  },
+  "params": {
+   "activation": "relu",
+   "alpha": 0.0001,
+   "batch_size": "auto",
+   "beta_1": 0.9,
+   "beta_2": 0.999,
+   "early_stopping": false,
+   "epsilon": 1e-08,
+   "hidden_layer_sizes": [
+    4
+   ],
+   "learning_rate": "constant",
+   "learning_rate_init": 0.001,
+   "max_fun": 15000,
+   "max_iter": 5,
+   "momentum": 0.9,
+   "n_iter_no_change": 10,
+   "nesterovs_momentum": true,
+   "power_t": 0.5,
+   "random_state": 0,
+   "shuffle": true,
+   "solver": "adam",
+   "tol": 0.0001,
+   "validation_fraction": 0.1,
+   "verbose": false,
+   "warm_start": false
+  }
+ },
+ "resaved": {
+  "attribute_dtypes": {
+   "classes_": "int64",
+   "coefs_": "",
+   "intercepts_": "",
+   "loss_curve_": "float64"
+  },
+  "attribute_types": {
+   "_label_binarizer": "LabelBinarizer",
+   "_no_improvement_count": "int",
+   "_optimizer": "AdamOptimizer",
+   "best_loss_": "float64",
+   "best_validation_score_": "NoneType",
+   "classes_": "ndarray",
+   "coefs_": [
+    "ndarray",
+    "ndarray"
+   ],
+   "intercepts_": [
+    "ndarray",
+    "ndarray"
+   ],
+   "loss_": "float64",
+   "loss_curve_": [
+    "float64",
+    "float64",
+    "float64",
+    "float64",
+    "float64"
+   ],
+   "n_features_in_": "int",
+   "n_iter_": "int",
+   "n_layers_": "int",
+   "n_outputs_": "int",
+   "out_activation_": "str",
+   "t_": "int",
+   "validation_scores_": "NoneType"
+  },
+  "attributes": {
+   "_label_binarizer": {
+    "attribute_dtypes": {
+     "classes_": "int64"
+    },
+    "attribute_types": {
+     "classes_": "ndarray",
+     "sparse_input_": "bool",
+     "y_type_": "str"
+    },
+    "attributes": {
+     "classes_": [
+      0,
+      1
+     ],
+     "sparse_input_": false,
+     "y_type_": "binary"
+    },
+    "estimator_class": "LabelBinarizer",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "neg_label": "int",
+     "pos_label": "int",
+     "sparse_output": "bool"
+    },
+    "params": {
+     "neg_label": 0,
+     "pos_label": 1,
+     "sparse_output": false
+    }
+   },
+   "_no_improvement_count": 0,
+   "_optimizer": {
+    "dtypes": {
+     "ms": [
+      "float64",
+      "float64",
+      "float64",
+      "float64"
+     ],
+     "vs": [
+      "float64",
+      "float64",
+      "float64",
+      "float64"
+     ]
+    },
+    "optimizer": {
+     "beta_1": 0.9,
+     "beta_2": 0.999,
+     "epsilon": 1e-08,
+     "learning_rate": 0.00017249884690452813,
+     "learning_rate_init": 0.001,
+     "ms": [
+      [
+       [
+        0.042151923251246164,
+        -0.02494562134875513,
+        -0.0016703231976895072,
+        -0.043983256192508494
+       ],
+       [
+        -0.034144688944488986,
+        0.02269106491982074,
+        -0.00265523181672689,
+        0.04474037712501614
+       ],
+       [
+        -0.03287873832515656,
+        -0.022201594344950927,
+        0.0028404851401712884,
+        -0.06509593798651588
+       ],
+       [
+        0.01170378316631414,
+        0.02096253720898416,
+        0.0006282054324332284,
+        -0.0022501943968793064
+       ]
+      ],
+      [
+       [
+        -0.008524397370311675
+       ],
+       [
+        0.03916399360156742
+       ],
+       [
+        -0.01958651506301253
+       ],
+       [
+        0.05068912757037921
+       ]
+      ],
+      [
+       -0.009960403128118215,
+       0.016398930721361192,
+       0.0013961031565596829,
+       0.009543028706081556
+      ],
+      [
+       0.022651467331548845
+      ]
+     ],
+     "t": 5,
+     "vs": [
+      [
+       [
+        5.2821705362733514e-05,
+        1.857008665032465e-05,
+        8.330900566986485e-08,
+        5.769831998499037e-05
+       ],
+       [
+        3.465141276764158e-05,
+        1.5381746171895367e-05,
+        2.113698949363689e-07,
+        5.971732916976966e-05
+       ],
+       [
+        3.2249370739426134e-05,
+        1.4723591206583863e-05,
+        2.421708633717915e-07,
+        0.0001263755784980134
+       ],
+       [
+        4.080643086718482e-06,
+        1.3096754562632867e-05,
+        1.182413122871166e-08,
+        1.5011487183236935e-07
+       ]
+      ],
+      [
+       [
+        2.158902459688794e-06
+       ],
+       [
+        4.580117995870371e-05
+       ],
+       [
+        1.1483732282373421e-05
+       ],
+       [
+        7.678074150375696e-05
+       ]
+      ],
+      [
+       2.9657149208269114e-06,
+       8.021419336000787e-06,
+       5.8375880494531723e-08,
+       2.7209422200705887e-06
+      ],
+      [
+       1.5299149177102475e-05
+      ]
+     ]
+    },
+    "types": {
+     "dict": {
+      "beta_1": "float",
+      "beta_2": "float",
+      "epsilon": "float",
+      "learning_rate": "float64",
+      "learning_rate_init": "float",
+      "ms": [
+       "ndarray",
+       "ndarray",
+       "ndarray",
+       "ndarray"
+      ],
+      "t": "int",
+      "vs": [
+       "ndarray",
+       "ndarray",
+       "ndarray",
+       "ndarray"
+      ]
+     }
+    }
+   },
+   "best_loss_": 0.6969685342602783,
+   "best_validation_score_": null,
+   "classes_": [
+    0,
+    1
+   ],
+   "coefs_": [
+    [
+     [
+      0.07954652745002226,
+      0.3777158953648608,
+      0.18298753149320582,
+      0.08273750721228956
+     ],
+     [
+      -0.12723257949069255,
+      0.2477001565234835,
+      -0.1031100732450777,
+      0.6735734550117763
+     ],
+     [
+      0.8080847653170908,
+      -0.19688923604505115,
+      0.500291720057417,
+      0.05504510544046269
+     ],
+     [
+      0.11285787920197707,
+      0.7321567082538585,
+      -0.7479795441194842,
+      -0.7101093795724599
+     ]
+    ],
+    [
+     [
+      1.0536018056777925
+     ],
+     [
+      0.6504272517304004
+     ],
+     [
+      -0.07940071716620314
+     ],
+     [
+      0.6096130660566732
+     ]
+    ]
+   ],
+   "intercepts_": [
+    [
+     -0.826010942762382,
+     0.5711170045314674,
+     0.47678867275629244,
+     0.6358841246507986
+    ],
+    [
+     -0.841316656437232
+    ]
+   ],
+   "loss_": 0.6969685342602783,
+   "loss_curve_": [
+    0.7023791659457591,
+    0.7010146060993938,
+    0.6996579054050842,
+    0.6983091784223884,
+    0.6969685342602783
+   ],
+   "n_features_in_": 4,
+   "n_iter_": 5,
+   "n_layers_": 3,
+   "n_outputs_": 1,
+   "out_activation_": "logistic",
+   "t_": 300,
+   "validation_scores_": null
+  },
+  "estimator_class": "MLPClassifier",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.428692+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {
+   "hidden_layer_sizes": "int32"
+  },
+  "param_types": {
+   "activation": "str",
+   "alpha": "float",
+   "batch_size": "str",
+   "beta_1": "float",
+   "beta_2": "float",
+   "early_stopping": "bool",
+   "epsilon": "float",
+   "hidden_layer_sizes": [
+    "int"
+   ],
+   "learning_rate": "str",
+   "learning_rate_init": "float",
+   "max_fun": "int",
+   "max_iter": "int",
+   "momentum": "float",
+   "n_iter_no_change": "int",
+   "nesterovs_momentum": "bool",
+   "power_t": "float",
+   "random_state": "int",
+   "shuffle": "bool",
+   "solver": "str",
+   "tol": "float",
+   "validation_fraction": "float",
+   "verbose": "bool",
+   "warm_start": "bool"
+  },
+  "params": {
+   "activation": "relu",
+   "alpha": 0.0001,
+   "batch_size": "auto",
+   "beta_1": 0.9,
+   "beta_2": 0.999,
+   "early_stopping": false,
+   "epsilon": 1e-08,
+   "hidden_layer_sizes": [
+    4
+   ],
+   "learning_rate": "constant",
+   "learning_rate_init": 0.001,
+   "max_fun": 15000,
+   "max_iter": 5,
+   "momentum": 0.9,
+   "n_iter_no_change": 10,
+   "nesterovs_momentum": true,
+   "power_t": 0.5,
+   "random_state": 0,
+   "shuffle": true,
+   "solver": "adam",
+   "tol": 0.0001,
+   "validation_fraction": 0.1,
+   "verbose": false,
+   "warm_start": false
+  }
+ },
+ "serializer_kwargs": {
+  "include_training_state": true
+ }
+}
