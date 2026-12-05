@@ -24,7 +24,6 @@ import numpy as np
 import inspect
 from scipy.sparse import issparse  # type: ignore
 
-from ._custom_estimator import iter_custom_estimators, load_custom_estimators
 
 import sklearn
 from sklearn.calibration import _CalibratedClassifier, _SigmoidCalibration
@@ -116,6 +115,7 @@ from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see bel
     check_package_versions,
     resolve_package_version,
 )
+from openmodels.serializers._registry import ClassRegistry, package_of as _package_of
 from openmodels.serializers.base import (
     NumpySerializerMixin,
     ScipySerializerMixin,
@@ -324,13 +324,6 @@ def _is_plain_type(tag: Any) -> bool:
     if isinstance(tag, list):
         return all(_is_plain_type(t) for t in tag)
     return False
-
-
-def _package_of(cls: type) -> str:
-    """Top-level package of a class (e.g. "sklearn", "chemotools", "__main__"). The full
-    module path isn't used: scikit-learn's real modules are private and renamed between
-    releases."""
-    return cls.__module__.split(".")[0]
 
 
 NOT_SUPPORTED_ESTIMATORS: list[str] = [
@@ -696,36 +689,16 @@ class SklearnSerializer(
                 f"{include_training_state!r}"
             )
         self._include_training_state = include_training_state
-        custom_pairs = (
-            list(iter_custom_estimators(custom_estimators)) if custom_estimators else []
+        self._registry = ClassRegistry(
+            ALL_ESTIMATORS, custom_estimators, base_class=BaseEstimator
         )
-        # Wrapped in a list: load_custom_estimators treats each list element as one source.
-        extra = (
-            load_custom_estimators([custom_pairs], ALL_ESTIMATORS)
-            if custom_pairs
-            else {}
-        )
-        # Bare-name index, custom classes winning: only for files without estimator_package
-        # (format v1-v3). _all_estimators is kept as an alias for anything reading it.
-        self._by_name: Dict[str, Type] = {**ALL_ESTIMATORS, **extra}
+        # The registry's own dicts, under the names code and tests read. _by_name is the
+        # bare-name index (custom classes winning), only for files without
+        # estimator_package (format v1-v3); _all_estimators is kept as an alias of it.
+        self._by_name: Dict[str, Type] = self._registry.by_name
         self._all_estimators = self._by_name
-        # (package, class name) index, built from the raw pairs (not `extra`, which merges
-        # same-named classes from different packages and keys by the caller-supplied name).
-        self._by_id: Dict[Tuple[str, str], Type] = {
-            (_package_of(cls), cls.__name__): cls for cls in ALL_ESTIMATORS.values()
-        }
-        for _, cls in custom_pairs:
-            key = (_package_of(cls), cls.__name__)
-            if key in self._by_id and self._by_id[key] is not cls:
-                warnings.warn(
-                    f"Estimator '{key[0]}.{key[1]}' is registered by two different classes; "
-                    f"preferring the later one.",
-                    UserWarning,
-                )
-            self._by_id[key] = cls
-        self._custom_packages: Set[str] = {
-            _package_of(cls) for _, cls in custom_pairs
-        } - {"__main__"}
+        self._by_id: Dict[Tuple[str, str], Type] = self._registry.by_id
+        self._custom_packages: Set[str] = self._registry.custom_packages
         self._trusted_function_modules: Tuple[str, ...] = tuple(
             trusted_function_modules
         )
@@ -777,9 +750,7 @@ class SklearnSerializer(
         cls = self._by_name.get(name)
         if cls is None:
             raise UnsupportedEstimatorError(f"Unknown estimator class '{name}'")
-        if name not in self._ambiguity_warned and (
-            sum(1 for _, other in self._by_id if other == name) > 1
-        ):
+        if name not in self._ambiguity_warned and (self._registry.is_ambiguous(name)):
             self._ambiguity_warned.add(name)
             warnings.warn(
                 f"'{name}' resolved to {_package_of(cls)} (custom estimators win for files "
