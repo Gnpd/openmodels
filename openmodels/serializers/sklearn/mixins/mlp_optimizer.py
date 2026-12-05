@@ -1,5 +1,6 @@
 """An MLP's solver state (SGD velocities, Adam moments), for resuming training."""
 
+import functools
 from typing import Any, Dict
 
 from sklearn.base import BaseEstimator
@@ -81,14 +82,8 @@ class MLPOptimizerSerializerMixin(SklearnTypeMixin):
 
     def _get_deserializer_handlers(self):
         return [
-            (
-                "SGDOptimizer",
-                lambda v: self._deserialize_mlp_optimizer(v, SGDOptimizer),
-            ),
-            (
-                "AdamOptimizer",
-                lambda v: self._deserialize_mlp_optimizer(v, AdamOptimizer),
-            ),
+            (cls.__name__, functools.partial(self._deserialize_mlp_optimizer, cls=cls))
+            for cls in (SGDOptimizer, AdamOptimizer)
         ] + super()._get_deserializer_handlers()
 
     def _serialize_mlp_optimizer(self, value: Any) -> Dict[str, Any]:

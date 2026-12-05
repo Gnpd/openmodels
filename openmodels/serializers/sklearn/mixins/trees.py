@@ -1,5 +1,6 @@
 """Tree structures: decision trees, gradient-boosting predictors, search trees, bisecting trees."""
 
+import functools
 from typing import Any, Dict, Type, Union
 
 import numpy as np
@@ -34,8 +35,14 @@ class TreeSerializerMixin(SklearnTypeMixin):
     def _get_deserializer_handlers(self):
         return [
             ("Tree", self._deserialize_tree),
-            ("KDTree", lambda v: self._deserialize_search_tree(v, KDTree)),
-            ("BallTree", lambda v: self._deserialize_search_tree(v, BallTree)),
+            (
+                "KDTree",
+                functools.partial(self._deserialize_search_tree, tree_cls=KDTree),
+            ),
+            (
+                "BallTree",
+                functools.partial(self._deserialize_search_tree, tree_cls=BallTree),
+            ),
             ("TreePredictor", self._deserialize_tree_predictor),
             ("_BisectingTree", self._deserialize_bisecting_tree),
         ] + super()._get_deserializer_handlers()

@@ -1,5 +1,6 @@
 """scikit-learn's loss objects (`BaseLoss`): saved by class name, rebuilt from `LOSS_CLASS_REGISTRY`."""
 
+import functools
 import inspect
 from typing import Any, Dict
 
@@ -47,7 +48,7 @@ class LossSerializerMixin(SklearnTypeMixin):
 
     def _get_deserializer_handlers(self):
         return [
-            (loss_name, (lambda v, ln=loss_name: self._deserialize_loss(v, ln)))
+            (loss_name, functools.partial(self._deserialize_loss, loss_name=loss_name))
             for loss_name in LOSS_CLASS_REGISTRY.keys()
         ] + super()._get_deserializer_handlers()
 
