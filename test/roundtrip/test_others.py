@@ -6,10 +6,10 @@ from openmodels.serializers.sklearn.sklearn_serializer import (
     ALL_ESTIMATORS,
     NOT_SUPPORTED_ESTIMATORS,
 )
-from test.test_classification import CLASSIFIERS
-from test.test_clustering import CLUSTERS
-from test.test_regression import REGRESSORS
-from test.test_transformation import TRANSFORMERS
+from test.roundtrip.test_classification import CLASSIFIERS
+from test.roundtrip.test_clustering import CLUSTERS
+from test.roundtrip.test_regression import REGRESSORS
+from test.roundtrip.test_transformation import TRANSFORMERS
 from test._estimator_construction import CONSTRUCTOR_ARGS
 
 # Get all other estimators, filtering out not supported. Also excludes anything all_estimators()

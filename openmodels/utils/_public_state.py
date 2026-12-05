@@ -1,6 +1,6 @@
 """
 ``check_inference_state_is_public`` and what it needs. This module imports only scikit-learn,
-NumPy and SciPy, never openmodels (``test/test_utils_estimator_checks.py`` enforces it), so it
+NumPy and SciPy, never openmodels (``test/conformance/test_utils_estimator_checks.py`` enforces it), so it
 can be proposed to scikit-learn as is. ``openmodels.utils.estimator_checks`` re-exports the check
 and reuses the data and fitting steps.
 

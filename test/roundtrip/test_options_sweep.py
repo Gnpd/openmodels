@@ -26,7 +26,7 @@ from openmodels.serializers.sklearn.sklearn_serializer import (
     ALL_ESTIMATORS,
     SklearnSerializer,
 )
-from test.test_inference_parity import (
+from test.roundtrip.test_inference_parity import (
     ESTIMATOR_NAMES,
     FORMATS,
     INFERENCE_CALLS,

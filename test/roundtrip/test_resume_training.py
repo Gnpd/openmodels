@@ -29,8 +29,8 @@ from openmodels.serializers.sklearn.sklearn_serializer import (
     ALL_ESTIMATORS,
     SklearnSerializer,
 )
-from test import test_inference_parity as parity
-from test import test_options_sweep as options_sweep
+from test.roundtrip import test_inference_parity as parity
+from test.roundtrip import test_options_sweep as options_sweep
 
 pytestmark = pytest.mark.filterwarnings("ignore")
 

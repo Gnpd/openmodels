@@ -64,7 +64,7 @@ from openmodels.utils._inference import (
     _check_method,
     _has_method,
 )
-from test.test_inference_parity import FORMATS, _positional_args
+from test.roundtrip.test_inference_parity import FORMATS, _positional_args
 
 __all__ = ["CHECKS", "CONVENTION_CHECKS", "FORMATS", "Gap", "PackageSpec", "Case"]
 

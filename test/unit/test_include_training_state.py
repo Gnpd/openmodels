@@ -17,7 +17,7 @@ from sklearn.preprocessing import StandardScaler
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.format_registry import FormatRegistry
-from test import test_resume_training as resume
+from test.roundtrip import test_resume_training as resume
 
 FORMATS = sorted(FormatRegistry._converters)
 rng = np.random.RandomState(0)

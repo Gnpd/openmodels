@@ -289,6 +289,6 @@ def test_v2_producers_map_still_checked(monkeypatch):
 
 
 def test_supported_models_page_lists_the_tested_versions():
-    page = Path(__file__).parent.parent / "docs" / "supported_models.md"
+    page = Path(__file__).resolve().parents[2] / "docs" / "supported_models.md"
     listed = re.findall(r"\*\*(\d+\.\d+\.\d+)\*\*", page.read_text(encoding="utf-8"))
     assert sorted(listed) == sorted(TESTED_VERSIONS)

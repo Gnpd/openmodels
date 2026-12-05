@@ -1,4 +1,5 @@
 import json
+import re
 
 import numpy as np
 import pytest
@@ -160,7 +161,9 @@ def test_serialize_unencodable_param_raises_serialization_error(format_name):
     model = FunctionTransformer(kw_args={"w": _Unencodable()})
     with pytest.raises(
         SerializationError,
-        match=r"FunctionTransformer\.kw_args \(test\.test_core\._Unencodable\)",
+        match=re.escape(
+            f"FunctionTransformer.kw_args ({_Unencodable.__module__}._Unencodable)"
+        ),
     ):
         manager.serialize(model, format_name=format_name)
 

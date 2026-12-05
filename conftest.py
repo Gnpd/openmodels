@@ -20,6 +20,6 @@
 #      harmless bonus coverage) and not everything that fails is openmodels's fault (some fail
 #      identically against a bare, unpatched estimator - verify with roundtrip_fit removed
 #      before assuming a failure is a real serialization gap; see
-#      test/test_estimator_conformance.py's KNOWN_ROUNDTRIP_XFAILS for the established pattern
+#      test/conformance/test_estimator_conformance.py's KNOWN_ROUNDTRIP_XFAILS for the established pattern
 #      of documenting which is which, with reasons).
 pytest_plugins = ["sklearn.conftest"]

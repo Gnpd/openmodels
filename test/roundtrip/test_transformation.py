@@ -12,8 +12,8 @@ from openmodels.serializers.sklearn.sklearn_serializer import (
     NOT_SUPPORTED_ESTIMATORS,
     SklearnSerializer,
 )
-from test.test_regression import REGRESSORS
-from test.test_classification import CLASSIFIERS
+from test.roundtrip.test_regression import REGRESSORS
+from test.roundtrip.test_classification import CLASSIFIERS
 from test._estimator_construction import CONSTRUCTOR_ARGS
 
 # Get all transformer estimators, filtering out not supported ones and those that are also regressors/classifiers

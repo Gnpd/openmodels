@@ -1,6 +1,6 @@
 """Golden snapshots: saved files keep loading, and saving stays byte-identical.
 
-Each snapshot in `test/snapshots/` holds one fitted model as openmodels saved it (`model`), a
+Each snapshot in `test/unit/snapshots/` holds one fitted model as openmodels saved it (`model`), a
 fixed input and the outputs the model gave on it, and the environment that wrote it. Three
 checks, each ignoring the creation time and version strings:
 
@@ -23,7 +23,7 @@ attributes differ between versions) and are skipped on the others.
 
 To add a snapshot, add a case to CASES and run
 
-    OPENMODELS_WRITE_SNAPSHOTS=1 poetry run pytest test/test_serializer_snapshot.py
+    OPENMODELS_WRITE_SNAPSHOTS=1 poetry run pytest test/unit/test_serializer_snapshot.py
 
 which writes the missing files only; existing ones are never overwritten.
 """

@@ -196,7 +196,7 @@ def test_crafted_generators_do_not_crash_the_interpreter(tmp_path: Path):
         capture_output=True,
         text=True,
         timeout=120,
-        cwd=Path(__file__).resolve().parents[1],
+        cwd=Path(__file__).resolve().parents[2],
     )
     lines = result.stdout.splitlines()
     last = [line for line in lines if line.startswith("BEGIN")][-1:]
