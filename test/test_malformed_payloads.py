@@ -1,13 +1,9 @@
-"""How the shared load handlers react to malformed payloads today (characterization).
+"""How the shared load handlers react to malformed payloads.
 
-These tests record current behavior, good or bad, so that moving a handler to another module
-can't change it unnoticed. Some handlers validate field by field and raise a clear
-`DeserializationError`; others fail with whatever Python raises (`KeyError`, `AttributeError`,
-`TypeError`); a few accept anything. `SerializationManager` wraps every exception in a
-`DeserializationError`, but the message is the raw one.
-
-When a `fix(serializers)` commit makes a handler reject bad input clearly, it updates the
-expectation here on purpose. Any other change to this file during the refactor is a regression.
+A model file is untrusted, so every load handler rejects a malformed payload with a
+`DeserializationError` that names the type and what's wrong (`require_fields`, `require_list`
+in `openmodels.serializers.base`), never with whatever Python raises (`KeyError`,
+`AttributeError`, ...). The few payloads that still load are recorded at the end.
 
 Calls go through `SklearnSerializer`, which inherits every shared handler, so the tests keep
 working wherever the handlers live. Scalar tags (`int`, `float32`, ...) are left out: they call
@@ -20,76 +16,98 @@ import pytest
 from openmodels.exceptions import DeserializationError
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
-# (tag, payload, exception raised today)
+# (tag, payload, start of the error message)
 RAISES = [
     # --- Python types (SerializerMixin) ---
-    ("slice", 5, AttributeError),
-    ("slice", [1, 2], AttributeError),
-    ("set", 5, TypeError),
-    ("frozenset", 5, TypeError),
-    ("tuple", 5, TypeError),
-    ("type", 5, AttributeError),
-    ("type", "int", AttributeError),
-    ("function", 5, AttributeError),
-    ("function", {}, DeserializationError),
-    ("ufunc", {}, DeserializationError),
-    ("builtin_function_or_method", {}, DeserializationError),
-    ("method", {}, DeserializationError),
+    ("slice", 5, "Invalid slice in the model file: expected a dict"),
+    ("slice", [1, 2], "Invalid slice in the model file: expected a dict"),
+    ("slice", {}, "Invalid slice in the model file: missing"),
+    ("slice", {"a": 1}, "Invalid slice in the model file: missing"),
+    ("set", 5, "Invalid set in the model file: expected a list"),
+    ("set", [[1]], "Invalid set in the model file: unhashable"),
+    ("frozenset", 5, "Invalid frozenset in the model file: expected a list"),
+    ("tuple", 5, "Invalid tuple in the model file: expected a list"),
+    ("type", 5, "Invalid type in the model file: expected a dict"),
+    ("type", "int", "Invalid type in the model file: expected a dict"),
+    ("type", {}, "Invalid type in the model file: missing ['type_name']"),
+    ("function", 5, "Invalid function in the model file: expected a dict"),
+    ("function", {}, "Invalid function in the model file: missing"),
+    ("ufunc", {}, "Invalid function in the model file: missing"),
+    ("builtin_function_or_method", {}, "Invalid function in the model file: missing"),
+    ("method", {}, "Invalid function in the model file: missing"),
     # --- NumPy (NumpySerializerMixin) ---
-    ("ndarray", {}, DeserializationError),
-    ("ndarray", {"a": 1}, DeserializationError),
-    ("dtype", 5, TypeError),
-    ("dtype", {"a": 1}, TypeError),
-    ("RandomState", 5, DeserializationError),
-    ("RandomState", {}, DeserializationError),
-    ("Generator", 5, DeserializationError),
-    ("Generator", {}, DeserializationError),
-    ("_ArrayFunctionDispatcher", 5, AttributeError),
-    ("_ArrayFunctionDispatcher", {}, DeserializationError),
+    ("ndarray", {}, "Invalid empty array"),
+    ("ndarray", {"a": 1}, "Invalid empty array"),
+    ("dtype", 5, "Invalid dtype in the model file: expected text"),
+    ("dtype", {"a": 1}, "Invalid dtype in the model file: expected text"),
+    ("dtype", None, "Invalid dtype in the model file: expected text"),
+    ("dtype", "notatype", "Invalid dtype 'notatype'"),
+    ("RandomState", 5, ""),
+    ("RandomState", {}, ""),
+    ("Generator", 5, ""),
+    ("Generator", {}, ""),
+    ("_ArrayFunctionDispatcher", 5, "Invalid NumPy function in the model file"),
+    ("_ArrayFunctionDispatcher", {}, "Invalid NumPy function in the model file"),
     # --- SciPy (ScipySerializerMixin) ---
-    ("BSpline", 5, TypeError),
-    ("BSpline", {"t": [0]}, KeyError),
-    ("csr_matrix", 5, AttributeError),
-    ("csr_matrix", {"data": [1]}, KeyError),
-    ("interp1d", 5, TypeError),
-    ("interp1d", {"x": [0, 1]}, KeyError),
-    ("rv_continuous_frozen", 5, AttributeError),
-    ("rv_continuous_frozen", {}, DeserializationError),
-    ("rv_discrete_frozen", {}, DeserializationError),
+    ("BSpline", 5, "Invalid BSpline in the model file: expected a dict"),
+    ("BSpline", {"t": [0]}, "Invalid BSpline in the model file: missing ['c', 'k'"),
+    (
+        "BSpline",
+        {"t": [0], "c": [1], "k": "x", "extrapolate": True},
+        "Invalid BSpline in the model file:",
+    ),
+    ("csr_matrix", 5, "Invalid sparse matrix in the model file: expected a dict"),
+    ("csr_matrix", {"data": [1]}, "Invalid sparse matrix in the model file: missing"),
+    (
+        "csr_matrix",
+        {"data": [1], "indices": [5], "indptr": [0, 1], "shape": [1, 2]},
+        "Invalid sparse matrix in the model file: indices must be <",
+    ),
+    ("interp1d", 5, "Invalid interp1d in the model file: expected a dict"),
+    ("interp1d", {"x": [0, 1]}, "Invalid interp1d in the model file: missing ['y'"),
+    ("rv_continuous_frozen", 5, "Invalid distribution in the model file"),
+    ("rv_continuous_frozen", {}, "Invalid distribution in the model file: missing"),
+    (
+        "rv_continuous_frozen",
+        {"dist_name": "norm", "args": 5},
+        "Invalid norm distribution in the model file",
+    ),
+    ("rv_discrete_frozen", {}, "Invalid distribution in the model file: missing"),
 ]
 
 
 @pytest.mark.parametrize(
-    "tag, payload, error",
+    "tag, payload, message",
     RAISES,
     ids=[f"{t}-{p!r}" for t, p, _ in RAISES],
 )
-def test_malformed_payload_raises(tag, payload, error):
-    # The exact class: pytest.raises alone would also accept a subclass.
-    with pytest.raises(Exception) as excinfo:
+def test_malformed_payload_raises(tag, payload, message):
+    with pytest.raises(DeserializationError) as excinfo:
         SklearnSerializer().convert_from_serializable(payload, tag)
-    assert type(excinfo.value) is error
+    # The exact class: pytest.raises alone would also accept a subclass.
+    assert type(excinfo.value) is DeserializationError
+    assert str(excinfo.value).startswith(message)
 
 
-# Malformed payloads that load without an error today.
-def test_slice_accepts_any_dict():
-    s = SklearnSerializer()
-    assert s.convert_from_serializable({}, "slice") == slice(None)
-    assert s.convert_from_serializable({"a": 1}, "slice") == slice(None)
-
-
-def test_type_without_a_name_loads_as_float_with_a_warning():
-    with pytest.warns(UserWarning, match="Unknown type"):
-        assert SklearnSerializer().convert_from_serializable({}, "type") is float
-
-
+# Payloads that still load without an error.
 @pytest.mark.parametrize("payload", [5, "x", None])
 def test_ndarray_wraps_a_non_list_payload(payload):
+    """A 0-d array is saved as its scalar (`tolist()`), so a scalar payload is valid."""
     result = SklearnSerializer().convert_from_serializable(payload, "ndarray")
     assert isinstance(result, np.ndarray) and result.shape == ()
 
 
-def test_dtype_of_none_or_empty_dict():
+def test_type_with_an_unknown_name_loads_as_float_with_a_warning():
+    with pytest.warns(UserWarning, match="Unknown type"):
+        loaded = SklearnSerializer().convert_from_serializable(
+            {"type_name": "NoSuchType"}, "type"
+        )
+    assert loaded is float
+
+
+def test_structured_dtype_round_trips():
     s = SklearnSerializer()
-    assert s.convert_from_serializable(None, "dtype") == np.dtype("float64")
-    assert s.convert_from_serializable({}, "dtype").kind == "V"
+    dtype = np.dtype([("a", "<f4"), ("b", "<i8")])
+    assert (
+        s.convert_from_serializable(s.convert_to_serializable(dtype), "dtype") == dtype
+    )

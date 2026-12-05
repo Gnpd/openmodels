@@ -121,6 +121,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Loading a model that uses a scikit-learn class the installed scikit-learn doesn't have (e.g.
   temperature calibration on scikit-learn < 1.8) now says so, instead of suggesting
   `custom_estimators`
+- A malformed value in a model file (a missing field, or the wrong kind of value for its type,
+  e.g. a sparse matrix without `indices` or a slice that isn't a dict) failed with a raw
+  `KeyError`, `AttributeError` or `TypeError`, or, for a slice, loaded as `slice(None)`. It now
+  raises a `DeserializationError` naming the type and what's wrong, e.g.
+  `Invalid sparse matrix in the model file: missing ['indices', 'indptr', 'shape']`. A saved type
+  without its name no longer loads as `float`
+- A structured dtype value (e.g. `np.dtype([("a", "f4")])` as a param) couldn't be loaded
 
 ### Security
 

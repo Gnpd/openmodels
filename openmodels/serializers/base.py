@@ -15,7 +15,7 @@ import functools
 import importlib
 import warnings
 from collections import UserList
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple, Union
+from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple, Union
 
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.serializers._function_allowlist import (
@@ -56,6 +56,33 @@ def _is_plain_type(tag: Any) -> bool:
     if isinstance(tag, list):
         return all(_is_plain_type(t) for t in tag)
     return False
+
+
+def require_fields(value: Any, tag: str, fields: Collection[str]) -> Dict[str, Any]:
+    """
+    `value`, if it's a dict holding every one of `fields`; else a `DeserializationError` that
+    names the tag and what's wrong. For load handlers: the file is untrusted, and the
+    `KeyError` or `AttributeError` the handler would hit doesn't say which value was bad.
+    """
+    if not isinstance(value, dict):
+        raise DeserializationError(
+            f"Invalid {tag} in the model file: expected a dict, got {type(value).__name__}"
+        )
+    missing = [field for field in fields if field not in value]
+    if missing:
+        raise DeserializationError(
+            f"Invalid {tag} in the model file: missing {missing}"
+        )
+    return value
+
+
+def require_list(value: Any, tag: str) -> list:
+    """`value`, if it's a list; else a `DeserializationError` naming the tag."""
+    if not isinstance(value, list):
+        raise DeserializationError(
+            f"Invalid {tag} in the model file: expected a list, got {type(value).__name__}"
+        )
+    return value
 
 
 class UnsupportedValueError(SerializationError):
@@ -238,20 +265,40 @@ class SerializerMixin:
         return {"start": value.start, "stop": value.stop, "step": value.step}
 
     def _deserialize_slice(self, value):
+        require_fields(value, "slice", ("start", "stop", "step"))
         # slice() takes positional arguments only.
-        return slice(value.get("start"), value.get("stop"), value.get("step"))
+        return slice(value["start"], value["stop"], value["step"])
 
     def _serialize_set(self, value: Union[set, frozenset]) -> List[Any]:
         """A set or frozenset as a list (JSON and MessagePack have no set type), in
         `_set_items` order. Its type entry says which it was."""
         return [self.convert_to_serializable(v) for v in _set_items(value)]
 
-    def _deserialize_set(self, value: Any) -> set:
+    def _deserialize_tuple(self, value: Any) -> tuple:
+        return tuple(require_list(value, "tuple"))
+
+    @staticmethod
+    def _set_elements(value: Any, tag: str) -> Any:
         # A list, or a native set in YAML files written before sets were saved as lists.
-        return set(value)
+        if not isinstance(value, (list, set, frozenset)):
+            raise DeserializationError(
+                f"Invalid {tag} in the model file: expected a list, got {type(value).__name__}"
+            )
+        return value
+
+    def _deserialize_set(self, value: Any) -> set:
+        try:
+            return set(self._set_elements(value, "set"))
+        except TypeError as e:  # an unhashable element, e.g. a list
+            raise DeserializationError(f"Invalid set in the model file: {e}") from e
 
     def _deserialize_frozenset(self, value: Any) -> frozenset:
-        return frozenset(value)
+        try:
+            return frozenset(self._set_elements(value, "frozenset"))
+        except TypeError as e:
+            raise DeserializationError(
+                f"Invalid frozenset in the model file: {e}"
+            ) from e
 
     def _serialize_type(self, value: type):
         return {"type_name": value.__name__}
@@ -267,7 +314,7 @@ class SerializerMixin:
         `dtype=np.int64` param) back to the type, through `_resolve_type_name`. An unknown
         name falls back to `float`, as before, but with a warning.
         """
-        name = value.get("type_name")
+        name = require_fields(value, "type", ("type_name",))["type_name"]
         resolved = self._resolve_type_name(name)
         if resolved is not None:
             return resolved
@@ -308,7 +355,7 @@ class SerializerMixin:
     def _deserialize_function(self, data: Dict[str, str]) -> Callable:
         """A saved function, under this serializer's policy (see `_function_allowlist`)."""
         return resolve_function(
-            data,
+            require_fields(data, "function", ("module", "name")),
             roots=self._allowed_function_roots(),
             is_trusted=self._is_trusted_function_module,
             is_function_object=self._is_function_object,
@@ -684,7 +731,7 @@ class SerializerMixin:
             ("frozenset", self._deserialize_frozenset),
             ("str", str),
             ("type", self._deserialize_type),
-            ("tuple", tuple),
+            ("tuple", self._deserialize_tuple),
             ("dict", self._deserialize_dict),
             ("partial", self._deserialize_partial),
             ("function", self._deserialize_function),

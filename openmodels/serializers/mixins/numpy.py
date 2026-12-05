@@ -7,7 +7,7 @@ from typing import Any, Dict, Optional, Set, Tuple
 import numpy as np
 
 from openmodels.exceptions import DeserializationError, SerializationError
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers.base import SerializerMixin, require_fields
 from openmodels.serializers.mixins.numpy_random import (
     _BIT_GENERATOR_STATE,
     _is_int,
@@ -240,6 +240,14 @@ class NumpySerializerMixin(SerializerMixin):
             kind = "structured dtype" if structured else "dtype"
             raise DeserializationError(f"Invalid {kind} {text!r}: {e}") from e
 
+    def _deserialize_dtype(self, value: Any) -> np.dtype:
+        """A dtype saved as its `str(dtype)`: a plain one ("float32") or a structured one."""
+        if not isinstance(value, str):
+            raise DeserializationError(
+                f"Invalid dtype in the model file: expected text, got {type(value).__name__}"
+            )
+        return self._parse_dtype(value)
+
     def _deserialize_empty_ndarray(self, value: dict) -> np.ndarray:
         """Inverse of the `{"shape", "dtype"}` form `_serialize_ndarray` writes for an empty
         array whose nested lists can't keep its shape."""
@@ -377,7 +385,9 @@ class NumpySerializerMixin(SerializerMixin):
         searched (nothing is imported), private names are refused, and the result must be a
         NumPy array function, which rules out modules (e.g. `np.fft`), classes and the like.
         """
-        name = value.get("numpy_function")
+        name = require_fields(value, "NumPy function", ("numpy_function",))[
+            "numpy_function"
+        ]
         module_name = value.get("module", "numpy")
         obj = None
         if (
@@ -412,7 +422,7 @@ class NumpySerializerMixin(SerializerMixin):
             ("ndarray", self._deserialize_ndarray),
             ("generic", lambda v: np.array(v).item()),
             *_NUMPY_SCALAR_TYPES.items(),
-            ("dtype", np.dtype),
+            ("dtype", self._deserialize_dtype),
             # A dtype's class name, its tag before "dtype" (pre-0.1.0 files only).
             ("Float64DType", np.dtype),
             ("RandomState", self._deserialize_randomstate),

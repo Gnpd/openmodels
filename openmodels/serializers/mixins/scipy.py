@@ -11,7 +11,7 @@ from scipy.sparse import csr_array, csr_matrix  # type: ignore
 from scipy.stats._distn_infrastructure import rv_frozen  # type: ignore
 
 from openmodels.exceptions import DeserializationError, SerializationError
-from openmodels.serializers.base import SerializerMixin
+from openmodels.serializers.base import SerializerMixin, require_fields
 
 # SciPy sparse formats, each with a *_matrix and a *_array class.
 _SPARSE_FORMATS = ("csr", "csc", "coo", "lil", "bsr", "dia", "dok")
@@ -21,6 +21,17 @@ _SPARSE_TYPES = _SPARSE_MATRIX_TYPES + _SPARSE_ARRAY_TYPES
 
 # Keys of a saved frozen SciPy distribution (see ScipySerializerMixin._serialize_scipy_dist).
 _SCIPY_DIST_KEYS = frozenset({"dist_name", "args", "kwargs"})
+# An interp1d's saved fields, all written since 0.1.0: its constructor arguments.
+_INTERP1D_FIELDS = (
+    "x",
+    "y",
+    "kind",
+    "fill_value",
+    "bounds_error",
+    "assume_sorted",
+    "axis",
+    "copy",
+)
 
 
 class ScipySerializerMixin(SerializerMixin):
@@ -75,19 +86,25 @@ class ScipySerializerMixin(SerializerMixin):
         return serialized
 
     def _deserialize_csr_matrix(self, value):
+        require_fields(value, "sparse matrix", ("data", "indices", "indptr", "shape"))
         dtype = value.get("dtype", None) or np.float64
-        matrix = csr_matrix(
-            (
-                np.array(value["data"], dtype=dtype),
-                np.array(value["indices"], dtype=np.int32),
-                np.array(value["indptr"], dtype=np.int32),
-            ),
-            shape=tuple(value["shape"]),
-        )
-        # The constructor only checks the index arrays' lengths; scipy's C++ kernels (e.g. a
-        # matrix-vector product at predict) then read x[indices[j]] unchecked. The full check
-        # also range-checks every column index and that indptr is non-decreasing.
-        matrix.check_format(full_check=True)
+        try:
+            matrix = csr_matrix(
+                (
+                    np.array(value["data"], dtype=dtype),
+                    np.array(value["indices"], dtype=np.int32),
+                    np.array(value["indptr"], dtype=np.int32),
+                ),
+                shape=tuple(value["shape"]),
+            )
+            # The constructor only checks the index arrays' lengths; scipy's C++ kernels (e.g.
+            # a matrix-vector product at predict) then read x[indices[j]] unchecked. The full
+            # check also range-checks every column index and that indptr is non-decreasing.
+            matrix.check_format(full_check=True)
+        except (TypeError, ValueError, OverflowError) as e:
+            raise DeserializationError(
+                f"Invalid sparse matrix in the model file: {e}"
+            ) from e
         # Files written before format 4.1 have neither key: they always meant csr_matrix.
         sparse_format = value.get("format", "csr")
         container = value.get("container", "matrix")
@@ -122,16 +139,13 @@ class ScipySerializerMixin(SerializerMixin):
         }
 
     def _deserialize_interp1d(self, value):
-        return interp1d(
-            x=value["x"],
-            y=value["y"],
-            kind=value["kind"],
-            fill_value=value["fill_value"],
-            bounds_error=value["bounds_error"],
-            assume_sorted=value["assume_sorted"],
-            axis=value["axis"],
-            copy=value["copy"],
-        )
+        require_fields(value, "interp1d", _INTERP1D_FIELDS)
+        try:
+            return interp1d(**{field: value[field] for field in _INTERP1D_FIELDS})
+        except (TypeError, ValueError) as e:
+            raise DeserializationError(
+                f"Invalid interp1d in the model file: {e}"
+            ) from e
 
     def _serialize_scipy_dist(self, value: rv_frozen):
         # Continuous and discrete frozen distributions (uniform(0, 1), randint(1, 10), ...).
@@ -148,7 +162,7 @@ class ScipySerializerMixin(SerializerMixin):
         generator (`rv_continuous`/`rv_discrete` instance), never any other `scipy.stats`
         callable (e.g. `describe`), and private names are refused.
         """
-        name = value.get("dist_name")
+        name = require_fields(value, "distribution", ("dist_name",))["dist_name"]
         generator = (
             getattr(scipy.stats, name, None)
             if isinstance(name, str) and not name.startswith("_")
@@ -160,7 +174,15 @@ class ScipySerializerMixin(SerializerMixin):
             raise DeserializationError(
                 f"Unknown distribution '{name}' in the model file"
             )
-        return generator(*value.get("args", []), **value.get("kwargs", {}))
+        args, kwargs = value.get("args", []), value.get("kwargs", {})
+        if not isinstance(args, list) or not isinstance(kwargs, dict):
+            raise DeserializationError(f"Invalid {name} distribution in the model file")
+        try:
+            return generator(*args, **kwargs)
+        except (TypeError, ValueError) as e:
+            raise DeserializationError(
+                f"Invalid {name} distribution in the model file: {e}"
+            ) from e
 
     def _restore_dict_value(self, value: Any) -> Any:
         # Distributions sit inside dict params (RandomizedSearchCV's param_distributions),
@@ -184,12 +206,16 @@ class ScipySerializerMixin(SerializerMixin):
         """
         Deserialize a dictionary back into a scipy.interpolate.BSpline object.
         """
-        return BSpline(
-            t=np.array(data["t"]),
-            c=np.array(data["c"]),
-            k=data["k"],
-            extrapolate=data["extrapolate"],
-        )
+        require_fields(data, "BSpline", ("t", "c", "k", "extrapolate"))
+        try:
+            return BSpline(
+                t=np.array(data["t"]),
+                c=np.array(data["c"]),
+                k=data["k"],
+                extrapolate=data["extrapolate"],
+            )
+        except (TypeError, ValueError) as e:
+            raise DeserializationError(f"Invalid BSpline in the model file: {e}") from e
 
     # --- Handlers ---
     def _get_serializer_handlers(self):
