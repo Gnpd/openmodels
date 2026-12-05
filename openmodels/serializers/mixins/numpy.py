@@ -399,7 +399,6 @@ class NumpySerializerMixin(SerializerMixin):
             (np.ndarray, self._serialize_ndarray),
             (np.generic, self._serialize_generic),
             (np.dtype, str),
-            (type(np.dtype("float64")), str),
             (
                 np.random.RandomState,
                 lambda v: [self.convert_to_serializable(x) for x in v.get_state()],
@@ -414,6 +413,7 @@ class NumpySerializerMixin(SerializerMixin):
             ("generic", lambda v: np.array(v).item()),
             *_NUMPY_SCALAR_TYPES.items(),
             ("dtype", np.dtype),
+            # A dtype's class name, its tag before "dtype" (pre-0.1.0 files only).
             ("Float64DType", np.dtype),
             ("RandomState", self._deserialize_randomstate),
             ("Generator", self._deserialize_generator),

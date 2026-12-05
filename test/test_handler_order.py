@@ -43,13 +43,10 @@ from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 # SklearnSerializer's estimators collection handler catches every ndarray first, and
 # falls back to NumpySerializerMixin's _serialize_ndarray for plain and masked arrays: intended.
 _NDARRAY = ("ndarray", "ndarray")
-# Float64DType is a np.dtype subclass, so its entry never runs. Harmless (both call str);
-# dead code, to drop when the NumPy handlers move. The "Float64DType" load tag stays.
-_DTYPE = ("dtype", "Float64DType")
 
 EXPECTED_SHADOWED = {
     SerializerMixin: set(),
-    NumpySerializerMixin: {_DTYPE},
+    NumpySerializerMixin: set(),
     ScipySerializerMixin: set(),
     SklearnTypeMixin: set(),
     TreeSerializerMixin: set(),
@@ -61,7 +58,7 @@ EXPECTED_SHADOWED = {
     SklearnMiscSerializerMixin: set(),
     CVSplitterSerializerMixin: set(),
     MLPOptimizerSerializerMixin: set(),
-    SklearnSerializer: {_NDARRAY, _DTYPE},
+    SklearnSerializer: {_NDARRAY},
 }
 
 SERIALIZERS = list(EXPECTED_SHADOWED)
