@@ -55,9 +55,9 @@ jobs:
           poetry run python -c "import sklearn; print('sklearn:', sklearn.__version__)"
 
       - name: Run tests
-        run: poetry run pytest
+        run: poetry run pytest -n auto test
 
       # Opt-in (deselected by default): every estimator option through save/load.
       - name: Run options sweep
         if: ${{ !cancelled() }}
-        run: poetry run pytest -m sweep test/roundtrip/test_options_sweep.py test/roundtrip/test_resume_training.py
+        run: poetry run pytest -n auto -m sweep test/roundtrip/test_options_sweep.py test/roundtrip/test_resume_training.py
