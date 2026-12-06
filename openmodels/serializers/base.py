@@ -290,14 +290,16 @@ class SerializerMixin:
         try:
             return set(self._set_elements(value, "set"))
         except TypeError as e:  # an unhashable element, e.g. a list
-            raise DeserializationError(f"Invalid set in the model file: {e}") from e
+            raise DeserializationError(
+                f"Invalid set in the model file: unhashable element ({e})"
+            ) from e
 
     def _deserialize_frozenset(self, value: Any) -> frozenset:
         try:
             return frozenset(self._set_elements(value, "frozenset"))
         except TypeError as e:
             raise DeserializationError(
-                f"Invalid frozenset in the model file: {e}"
+                f"Invalid frozenset in the model file: unhashable element ({e})"
             ) from e
 
     def _serialize_type(self, value: type):

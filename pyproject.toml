@@ -9,7 +9,7 @@ authors = [
 ]
 license = "MIT"
 readme = "README.md"
-requires-python = ">=3.10,<4.0"
+requires-python = ">=3.11,<4.0"
 keywords = ["scikit-learn", "serialization", "machine-learning", "json", "model-export", "mlops"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -17,10 +17,10 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -38,7 +38,7 @@ Changelog = "https://github.com/Gnpd/openmodels/blob/main/CHANGELOG.md"
 Issues = "https://github.com/Gnpd/openmodels/issues"
 
 [tool.poetry.dependencies]
-python = ">=3.10,<4.0"
+python = ">=3.11,<4.0"
 scikit-learn = "^1.6.0"
 msgpack = {version = "^1.0", optional = true}
 PyYAML = {version = "^6.0", optional = true}
