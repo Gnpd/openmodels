@@ -207,9 +207,20 @@ so it's covered by the fingerprint.
 `openmodels.check_input(path_or_model, X)` checks data against the signature before predicting.
 It raises `InputMismatchError` listing every mismatch: the wrong number of features, a 1-D
 sample, missing, extra or reordered columns (with a DataFrame), and text where numbers are
-expected (with declared dtypes). With a DataFrame named on another wavelength grid, the columns
-differ, which scikit-learn doesn't notice when the count is the same. For an unfitted model it
-checks only that X is 2-D, and warns.
+expected (with declared dtypes). For an unfitted model it checks only that X is 2-D, and warns.
+
+When every name on both sides is a number (wavelengths, wavenumbers), names are compared as an
+axis: `4000`, `"4000"` and `"4000.0"` are the same point, and differences within float noise
+(1e-9 of the largest value) are ignored. A real difference is described in the axis's terms,
+which scikit-learn doesn't notice at all when the number of points is the same:
+
+```text
+the axis is shifted by -100: 3900 to 900 (1000 points), the model expects 4000 to 1000 (1000 points)
+the axis is reversed: 1000 to 4000 (1000 points), the model expects 4000 to 1000 (1000 points)
+the axis differs from position 500: 2498.998498, the model expects 2498.498498
+```
+
+The same comparison checks `feature_names` against a model fitted on a DataFrame at save.
 
 ## Encodings
 

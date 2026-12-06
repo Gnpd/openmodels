@@ -394,9 +394,57 @@ def _shown(names: List[str]) -> str:
     return text
 
 
+#: Numeric names (a spectral axis) match when they differ by at most this, relative to the
+#: axis's largest magnitude: float noise and formatting ("4000" vs "4000.0"), not a real shift.
+AXIS_RTOL = 1e-9
+
+
+def _as_axis(names: List[str]) -> Optional[np.ndarray]:
+    """The names as numbers, if every one is a finite number; else None."""
+    try:
+        values = np.array([float(n) for n in names], dtype=float)
+    except (TypeError, ValueError):
+        return None
+    return values if values.size and np.isfinite(values).all() else None
+
+
+def _axis_text(values: np.ndarray) -> str:
+    return f"{values[0]:.10g} to {values[-1]:.10g} ({values.size} points)"
+
+
+def _axis_problems(got: np.ndarray, expected: np.ndarray) -> List[str]:
+    """How a numeric axis differs from the model's, in the axis's terms."""
+    scale = max(np.abs(got).max(), np.abs(expected).max(), 1.0)
+    tol = AXIS_RTOL * scale
+    if got.size == expected.size:
+        diff = got - expected
+        if np.all(np.abs(diff) <= tol):
+            return []
+        if np.all(np.abs(got[::-1] - expected) <= tol):
+            return [
+                f"the axis is reversed: {_axis_text(got)}, the model expects "
+                f"{_axis_text(expected)}"
+            ]
+        if np.all(np.abs(diff - diff[0]) <= max(tol, 1e-6 * np.abs(diff[0]))):
+            return [
+                f"the axis is shifted by {diff[0]:+.10g}: {_axis_text(got)}, the model "
+                f"expects {_axis_text(expected)}"
+            ]
+        i = int(np.argmax(np.abs(diff) > tol))
+        return [
+            f"the axis differs from position {i}: {got[i]:.10g}, the model expects "
+            f"{expected[i]:.10g}"
+        ]
+    return [f"the axis is {_axis_text(got)}, the model expects {_axis_text(expected)}"]
+
+
 def _name_problems(got: List[str], expected: List[str]) -> List[str]:
     if got == expected:
         return []
+    got_axis, expected_axis = _as_axis(got), _as_axis(expected)
+    if got_axis is not None and expected_axis is not None:
+        # Wavelengths or wavenumbers: compared as numbers, not text.
+        return _axis_problems(got_axis, expected_axis)
     problems = []
     got_set, expected_set = set(got), set(expected)
     missing = [n for n in expected if n not in got_set]

@@ -43,7 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the rows), both checked against the model. Only what the model doesn't record is stored
 - **`openmodels.check_input(path_or_model, X)`** raises `InputMismatchError` (a `ValueError`)
   listing every mismatch: feature count, 1-D input, missing/extra/reordered columns, text where
-  numbers are expected. Warns for an unfitted model. `inspect` shows the signature, and warns
+  numbers are expected. Numeric names (a spectral axis) are compared as numbers, so `4000` and
+  `"4000.0"` match, and a mismatch is described as a shifted, reversed or different axis. Warns
+  for an unfitted model. `inspect` shows the signature, and warns
   for an unfitted model
 
 ### Changed

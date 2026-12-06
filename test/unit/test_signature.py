@@ -303,23 +303,101 @@ def test_missing_and_extra_columns():
     assert "unexpected columns: 'z'" in problems
 
 
-def test_spectrum_on_another_grid():
-    """Same number of points, different wavenumbers: scikit-learn predicts without a word."""
+def _spectral_model_text():
     pls = PLSRegression(2).fit(SPECTRA, SPECTRA[:, 0])
-    text = _manager().serialize(pls, feature_names=WAVENUMBERS)
-    shifted = pd.DataFrame(SPECTRA[:2], columns=(WAVENUMBERS - 100).astype(str))
+    return _manager().serialize(pls, feature_names=WAVENUMBERS)
+
+
+def _frame(columns):
+    return pd.DataFrame(rng.rand(2, len(columns)), columns=columns)
+
+
+def test_spectrum_on_a_shifted_grid():
+    """Same number of points, other wavenumbers: scikit-learn predicts without a word."""
     with pytest.raises(InputMismatchError) as e:
-        openmodels.check_input(text, shifted)
-    problems = e.value.problems
-    assert problems[0].startswith("missing columns: '4000.0', ")
-    assert "(50 in all)" in problems[0]
-    assert problems[-1] == (
-        "columns are different from position 0: '3900.0', the model expects '4000.0'"
+        openmodels.check_input(_spectral_model_text(), _frame(WAVENUMBERS - 100))
+    assert e.value.problems == [
+        "the axis is shifted by -100: 3900 to 900 (50 points), the model expects 4000 to "
+        "1000 (50 points)"
+    ]
+
+
+@pytest.mark.parametrize(
+    "columns",
+    [
+        WAVENUMBERS,
+        WAVENUMBERS.astype(str),
+        [f"{w:.4f}" for w in WAVENUMBERS],
+        WAVENUMBERS + 1e-10,
+    ],
+    ids=["floats", "str", "other format", "float noise"],
+)
+def test_the_same_axis_written_differently_passes(columns):
+    assert openmodels.check_input(_spectral_model_text(), _frame(columns)) == []
+
+
+def test_integer_axis_matches_float_names():
+    axis = np.arange(900, 1700, 100)  # 8 points
+    model = LinearRegression().fit(rng.rand(10, 8), rng.rand(10))
+    text = _manager().serialize(model, feature_names=axis.astype(float))
+    assert openmodels.check_input(text, _frame(axis)) == []
+    assert openmodels.check_input(text, _frame([str(a) for a in axis])) == []
+
+
+def test_reversed_axis():
+    problems = openmodels.check_input(
+        _spectral_model_text(), _frame(WAVENUMBERS[::-1]), raise_on_mismatch=False
     )
-    # The right grid passes; an array is checked by its shape only.
-    right = pd.DataFrame(SPECTRA[:2], columns=WAVENUMBERS.astype(str))
-    assert openmodels.check_input(text, right) == []
-    assert openmodels.check_input(text, SPECTRA[:2]) == []
+    assert problems == [
+        "the axis is reversed: 1000 to 4000 (50 points), the model expects 4000 to 1000 "
+        "(50 points)"
+    ]
+
+
+def test_axis_with_another_range_and_length():
+    problems = openmodels.check_input(
+        _spectral_model_text(),
+        _frame(np.linspace(3900, 900, 64)),
+        raise_on_mismatch=False,
+    )
+    assert problems == [
+        "X has 64 features, the model expects 50",
+        "the axis is 3900 to 900 (64 points), the model expects 4000 to 1000 (50 points)",
+    ]
+
+
+def test_axis_differing_at_one_point():
+    columns = WAVENUMBERS.copy()
+    columns[10] += 0.5
+    problems = openmodels.check_input(
+        _spectral_model_text(), _frame(columns), raise_on_mismatch=False
+    )
+    assert problems == [
+        "the axis differs from position 10: 3388.3, the model expects 3387.8"
+    ]
+
+
+def test_text_names_against_an_axis_are_compared_as_text():
+    problems = openmodels.check_input(
+        _spectral_model_text(),
+        _frame([f"c{i}" for i in range(50)]),
+        raise_on_mismatch=False,
+    )
+    assert problems[0].startswith("missing columns: '4000.0'")
+
+
+def test_an_array_is_checked_by_shape_only():
+    assert openmodels.check_input(_spectral_model_text(), SPECTRA[:2]) == []
+
+
+def test_declared_axis_matching_fitted_names_numerically_is_accepted():
+    frame = _frame(["900", "1000", "1100"])
+    model = LinearRegression().fit(frame, rng.rand(2))
+    # Same axis as the fitted names, given as numbers: accepted, and not stored again.
+    doc = _doc(model, feature_names=[900.0, 1000, 1100])
+    assert "inputs" not in doc["metadata"]
+    with pytest.raises(SerializationError, match=r"shifted by \+1"):
+        _manager().serialize(model, feature_names=[901, 1001, 1101])
 
 
 def test_text_where_numbers_are_expected():
