@@ -40,6 +40,7 @@ from .serializers import SklearnSerializer
 from .converters import JSONConverter, PickleConverter, MsgpackConverter, YAMLConverter
 from .format_registry import FormatRegistry
 from .integrity import fingerprint
+from .inspection import InspectReport, inspect
 
 # Register the built-in format converters. MsgpackConverter/YAMLConverter only import their
 # underlying library lazily, inside each method - so registering them here doesn't require
@@ -53,5 +54,7 @@ __all__ = [
     "FormatRegistry",
     "SerializationManager",
     "SklearnSerializer",
+    "InspectReport",
     "fingerprint",
+    "inspect",
 ]

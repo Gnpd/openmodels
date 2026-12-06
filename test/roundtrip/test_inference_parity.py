@@ -21,6 +21,7 @@ not only what methods are called with, so they're compared on their own:
 
 import copy
 import inspect
+import json
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any, Callable, Dict
@@ -32,6 +33,7 @@ from sklearn.base import is_classifier, is_regressor
 from sklearn.linear_model import LogisticRegression
 from sklearn.utils import get_tags
 
+import openmodels
 from openmodels.core import SerializationManager
 from openmodels.format_registry import FormatRegistry
 from openmodels.serializers.sklearn.sklearn_serializer import (
@@ -271,6 +273,20 @@ def test_inference_parity_sparse(name, format_name):
 @pytest.mark.parametrize("name", MULTICLASS_NAMES)
 def test_inference_parity_multiclass(name, format_name):
     _assert_parity(name, format_name, "multiclass")
+
+
+@pytest.mark.parametrize("name", ESTIMATOR_NAMES)
+def test_inspect_finds_no_problems(name):
+    """`openmodels.inspect` on every estimator's file: nothing reported that would stop it
+    loading (which the parity tests show it does), and the root is the estimator itself.
+    """
+    pristine, _ = _fitted(name, "dense")
+    data = SerializationManager(SklearnSerializer()).serialize(pristine, "json")
+    report = openmodels.inspect(data)
+    assert report.ok, f"{name}: {report.problems}"
+    assert report.tree["estimator_class"] == type(pristine).__name__
+    assert report.fingerprint["matches"] is True
+    json.dumps(report.to_dict())  # plain data
 
 
 def _assert_parity(name: str, format_name: str, case: str) -> None:

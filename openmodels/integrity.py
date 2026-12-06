@@ -13,9 +13,7 @@ produces or a format converter reads back.
 
 import hashlib
 import json
-import os
 import warnings
-from pathlib import Path
 from typing import Any, Dict, Optional
 
 from .exceptions import DeserializationError, FingerprintError
@@ -80,10 +78,16 @@ def compute_fingerprint(doc: Dict[str, Any]) -> str:
     str
         64 lowercase hex characters.
     """
+    return hashlib.sha256(content_bytes(doc)).hexdigest()
+
+
+def content_bytes(doc: Dict[str, Any]) -> bytes:
+    """The bytes the fingerprint hashes: the UTF-8 canonical JSON of `doc` without its
+    volatile metadata fields."""
     text = canonical_json(_content(doc))
     # surrogatepass: a lone surrogate (only possible from a "\\ud800"-style JSON escape) still
     # hashes instead of failing; it can't occur in a file openmodels wrote.
-    return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
+    return text.encode("utf-8", "surrogatepass")
 
 
 def fingerprint_block(doc: Dict[str, Any]) -> Dict[str, str]:
@@ -147,13 +151,12 @@ def fingerprint(
     ----------
     obj : dict, str, bytes, os.PathLike or model
         - a document (``dict``), as a serializer returns it or a converter reads it back;
-        - serialized data (``str`` or ``bytes``) in `format_name`;
-        - a path (``pathlib.Path`` or another ``os.PathLike``, not a plain ``str``) to a
-          saved file in `format_name`;
+        - a path: any ``os.PathLike``, or a one-line ``str`` naming an existing file;
+        - serialized data (``str`` or ``bytes``);
         - anything else is taken as a fitted model and serialized with `serializer`.
     format_name : str, optional
-        Format of serialized data or of the file. Default ``"json"``. Reading ``"pickle"``
-        data runs pickle: only use it on trusted input.
+        Format of the data or file. Default: from the file's suffix, else detected from the
+        data. Reading pickle data runs pickle: only use it on trusted input.
     serializer : ModelSerializer, optional
         Serializer for a model. Default ``SklearnSerializer()``; pass one with your
         ``custom_estimators`` for third-party estimators.
@@ -168,31 +171,19 @@ def fingerprint(
     Examples
     --------
     >>> openmodels.fingerprint(model)
-    >>> openmodels.fingerprint(Path("model.json"))
+    >>> openmodels.fingerprint("model.json")
     >>> openmodels.fingerprint(msgpack_bytes, format_name="msgpack")
     """
-    from .format_registry import FormatRegistry
+    from ._documents import is_path, read_document
 
-    if isinstance(obj, dict):
-        doc = obj
-    elif isinstance(obj, (str, bytes, os.PathLike)):
-        converter = FormatRegistry.get_converter(format_name or "json")
-        if isinstance(obj, os.PathLike):
-            path = Path(obj)
-            obj = (
-                path.read_bytes()
-                if converter.is_binary
-                else path.read_text(encoding="utf-8")
-            )
-        doc = converter.deserialize_from_format(obj)
+    if isinstance(obj, (dict, str, bytes, bytearray)) or is_path(obj):
+        doc, _ = read_document(obj, format_name)
     else:
         if serializer is None:
             from .serializers import SklearnSerializer
 
             serializer = SklearnSerializer()
         doc = serializer.serialize(obj)
-    if not isinstance(doc, dict):
-        raise TypeError(f"A model document is a dict, got {type(doc).__name__}")
     return compute_fingerprint(doc)
 
 
@@ -202,6 +193,7 @@ __all__ = [
     "canonical_json",
     "check_fingerprint",
     "compute_fingerprint",
+    "content_bytes",
     "fingerprint",
     "fingerprint_block",
 ]

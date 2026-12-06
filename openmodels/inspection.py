@@ -1,0 +1,606 @@
+"""
+`openmodels.inspect()`: what a model file holds and whether it will load, without loading it.
+
+The report is a walk over the document's dicts and lists. It never imports a module the file
+names and never builds an object from it: class names are looked up in the serializer's
+registry, and function references in modules that are already imported. Everything this
+module needs is imported at module level, so calling `inspect` imports nothing of its own
+either (reading YAML or msgpack imports those libraries, once).
+"""
+
+import hashlib
+from typing import Any, Dict, Iterator, List, Optional, Tuple
+
+from ._documents import read_document
+from .integrity import FINGERPRINT_ALGORITHM, canonical_json, content_bytes
+from .serializers import SklearnSerializer
+from .serializers._metadata import OPENMODELS_FORMAT_VERSION, resolve_package_version
+
+#: Children of one node sharing a role and a class are shown as one line beyond this many
+#: (a forest's 100 trees). `to_dict()` always lists every node.
+_COLLAPSE_AFTER = 3
+
+
+def _is_node(value: Any) -> bool:
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("estimator_class"), str)
+        and ("params" in value or "attributes" in value)
+    )
+
+
+def _is_function_reference(value: Dict[str, Any]) -> bool:
+    return set(value) == {"module", "name"} and all(
+        isinstance(v, str) for v in value.values()
+    )
+
+
+def _is_numpy_function(value: Dict[str, Any]) -> bool:
+    return "numpy_function" in value and set(value) <= {"numpy_function", "module"}
+
+
+def _is_data_array(value: Any) -> bool:
+    """A (nested) list whose first element, followed down, is a number or a boolean: an
+    array's values, which hold no estimators or functions, so it isn't walked. Lists starting
+    with a string or null are walked: a pipeline step is ``[name, estimator]``."""
+    while isinstance(value, list) and value:
+        value = value[0]
+    return isinstance(value, (bool, int, float))
+
+
+def _scalar_count(value: Any) -> int:
+    """Numbers, strings, booleans and nulls in a value: an array's element count. A flat
+    list counts by its length, so a large array costs one step per row, not per element.
+    """
+    if isinstance(value, dict):
+        return sum(_scalar_count(v) for v in value.values())
+    if isinstance(value, list):
+        if not value or not isinstance(value[0], (list, dict)):
+            return len(value)
+        first = value[0]
+        if isinstance(first, list) and (
+            not first or not isinstance(first[0], (list, dict))
+        ):
+            # Rows of values (a 2-D array, a tree's node records): counted in C.
+            return sum(map(len, value))
+        return sum(_scalar_count(v) for v in value)
+    return 1
+
+
+def _contains_node(value: Any) -> bool:
+    if _is_node(value):
+        return True
+    if isinstance(value, list) and _is_data_array(value):
+        return False
+    if isinstance(value, dict):
+        return any(_contains_node(v) for v in value.values())
+    if isinstance(value, list):
+        return any(_contains_node(v) for v in value)
+    return False
+
+
+def _encoded_bytes(value: Any) -> int:
+    return len(canonical_json(value).encode("utf-8", "surrogatepass"))
+
+
+class InspectReport:
+    """What `openmodels.inspect` found. Print it for a summary; `to_dict()` for all of it.
+
+    Attributes
+    ----------
+    format : dict
+        ``name`` (the format read, None for a dict), ``version`` (the file's
+        ``openmodels_format_version``), ``supported`` (this openmodels' version) and ``newer``.
+    metadata : dict
+        The file's ``metadata`` block, as stored.
+    fingerprint : dict
+        ``stored`` and ``computed`` values and whether they ``match`` (None without a stored
+        one, or with an unknown algorithm).
+    versions : list of dict
+        One per package the file records: ``package``, ``recorded``, ``installed``
+        (``"unknown"`` if not found) and ``matches``.
+    tree : dict
+        The root estimator node; each node has ``path``, ``estimator_class``,
+        ``estimator_package`` (as recorded), ``resolved_package``, ``problem``, ``ambiguous``,
+        ``role`` (the param or attribute holding it), ``name`` (a pipeline step's name),
+        ``fitted``, ``params`` (scalar params only) and ``children``.
+    classes : list of dict
+        Every class referenced, once per (recorded package, class name): ``count`` plus the
+        node fields above.
+    functions : list of dict
+        Every function referenced: ``path``, ``module``, ``name``, ``status`` (``"allowed"``,
+        ``"refused"`` or ``"unchecked"``) and ``reason``.
+    sizes : list of dict
+        One per param or attribute holding data: ``path``, ``owner`` (the estimator class
+        holding it), ``kind`` (``"param"`` or ``"attribute"``), ``name``, ``type``,
+        ``dtype``, ``elements`` (None when it holds estimators) and ``bytes`` (its canonical
+        JSON size), largest first. Both are None for one that holds estimators: those
+        estimators' own entries measure it.
+    total_bytes : int
+        Canonical JSON size of the document without its volatile metadata (what the
+        fingerprint hashes).
+    problems : list of str
+        Why loading would fail: unresolvable classes, refused functions, a fingerprint
+        mismatch, or a document that isn't a model. Empty if none is known.
+    warnings : list of str
+        What loads but deserves a look: a class name more than one registered package
+        provides in a file that doesn't record the package (format 3 or older), a format
+        newer than this openmodels, package versions that differ from the installed ones,
+        and functions that can't be checked without importing.
+    """
+
+    def __init__(self, data: Dict[str, Any]) -> None:
+        self._data = data
+        for key, value in data.items():
+            setattr(self, key, value)
+
+    @property
+    def ok(self) -> bool:
+        """Whether nothing found would stop the file from loading. Loading can still fail on
+        what only building the objects checks (e.g. invalid tree nodes)."""
+        return not self._data["problems"]
+
+    @property
+    def unresolvable(self) -> List[Dict[str, Any]]:
+        """Classes and functions the serializer would refuse: the equivalent of skops'
+        ``get_untrusted_types``."""
+        return [c for c in self._data["classes"] if c["problem"]] + [
+            f for f in self._data["functions"] if f["status"] == "refused"
+        ]
+
+    def to_dict(self) -> Dict[str, Any]:
+        """The whole report as plain data (JSON-compatible)."""
+        return self._data
+
+    def __repr__(self) -> str:
+        root = self._data["tree"]
+        name = root["estimator_class"] if root else "?"
+        return f"<InspectReport {name} ok={self.ok}>"
+
+    def __str__(self) -> str:
+        d = self._data
+        lines: List[str] = []
+        fmt = d["format"]
+        fp = d["fingerprint"]
+        head = f"openmodels model, format {fmt['version']}"
+        if fmt["name"]:
+            head += f" ({fmt['name']})"
+        if fmt["newer"]:
+            head += f", newer than this openmodels ({fmt['supported']})"
+        if fp["computed"]:
+            state = {True: "matches", False: "DOESN'T MATCH", None: "not stored"}
+            head += f"; fingerprint {fp['computed'][:12]} ({state[fp['matches']]})"
+        lines.append(head)
+        if d["tree"]:
+            lines.extend(_tree_lines(d["tree"], "", True, True))
+        if d["versions"]:
+            parts = []
+            for v in d["versions"]:
+                text = f"{v['package']} {v['recorded']}"
+                if v["matches"] is False:
+                    text += f" (installed {v['installed']})"
+                parts.append(text)
+            lines.append("Packages: " + ", ".join(parts))
+        if d["functions"]:
+            lines.append(
+                "Functions: "
+                + ", ".join(
+                    f"{f['module']}.{f['name']} ({f['status']})" for f in d["functions"]
+                )
+            )
+        # Largest data, grouped by (class, attribute): a forest's 100 `tree_` are one entry.
+        grouped: Dict[Tuple[str, str], List[int]] = {}
+        for s in d["sizes"]:
+            if s["elements"] is not None:
+                grouped.setdefault((s["owner"], s["name"]), []).append(s["bytes"])
+        top = sorted(grouped.items(), key=lambda kv: -sum(kv[1]))[:5]
+        if top:
+            lines.append(
+                f"Size: {_human_bytes(d['total_bytes'])}; largest: "
+                + ", ".join(
+                    (f"{len(b)} x " if len(b) > 1 else "")
+                    + f"{owner}.{name} {_human_bytes(sum(b))}"
+                    for (owner, name), b in top
+                )
+            )
+        if d["warnings"]:
+            lines.append("Warnings:")
+            lines.extend(f"  - {w}" for w in d["warnings"])
+        if d["problems"]:
+            lines.append("Problems:")
+            lines.extend(f"  - {p}" for p in d["problems"])
+        else:
+            lines.append("Problems: none found")
+        return "\n".join(lines)
+
+
+def _human_bytes(n: int) -> str:
+    size = float(n)
+    for unit in ("B", "KB", "MB"):
+        if size < 1000:
+            return f"{size:.0f} {unit}" if unit == "B" else f"{size:.1f} {unit}"
+        size /= 1000
+    return f"{size:.1f} GB"
+
+
+def _node_label(node: Dict[str, Any]) -> str:
+    package = node["estimator_package"] or node["resolved_package"] or "?"
+    text = f"{node['estimator_class']} ({package})"
+    if node["fitted"]:
+        text += " fitted"
+    if node["ambiguous"]:
+        text += f" [ambiguous: resolves to {node['resolved_package']}]"
+    if node["problem"]:
+        text += " [CAN'T LOAD]"
+    return text
+
+
+def _tree_lines(
+    node: Dict[str, Any], prefix: str, is_last: bool, is_root: bool = False
+) -> Iterator[str]:
+    if is_root:
+        yield _node_label(node)
+        child_prefix = ""
+    else:
+        role = node["role"] + (f"[{node['name']}]" if node["name"] else "")
+        yield f"{prefix}{'`-- ' if is_last else '|-- '}{role}: {_node_label(node)}"
+        child_prefix = prefix + ("    " if is_last else "|   ")
+    groups: List[Tuple[Any, List[Dict[str, Any]]]] = []
+    for child in node["children"]:
+        key = (child["role"], child["estimator_class"], child["name"] is None)
+        if groups and groups[-1][0] == key and key[2]:
+            groups[-1][1].append(child)
+        else:
+            groups.append((key, [child]))
+    entries: List[Any] = []
+    for key, members in groups:
+        if len(members) > _COLLAPSE_AFTER:
+            entries.append((key, members))
+        else:
+            entries.extend(members)
+    for i, entry in enumerate(entries):
+        last = i == len(entries) - 1
+        if isinstance(entry, tuple):
+            (role, _, _), members = entry
+            yield (
+                f"{child_prefix}{'`-- ' if last else '|-- '}{role}: "
+                f"{len(members)} x {_node_label(members[0])}"
+            )
+        else:
+            yield from _tree_lines(entry, child_prefix, last)
+
+
+class _Walker:
+    def __init__(self, serializer: Any) -> None:
+        self.serializer = serializer
+        self.class_status = getattr(serializer, "_class_status", None)
+        self.function_status = getattr(serializer, "_function_reference_status", None)
+        handlers = {}
+        get_handlers = getattr(serializer, "_get_deserializer_handlers", None)
+        if get_handlers is not None:
+            handlers = dict(get_handlers())
+        # Already sys.modules-only: see NumpySerializerMixin._deserialize_numpy_function.
+        self.numpy_function = handlers.get("_ArrayFunctionDispatcher")
+        self.functions: List[Dict[str, Any]] = []
+        self.sizes: List[Dict[str, Any]] = []
+        self.nodes: List[Dict[str, Any]] = []
+
+    def node(
+        self, data: Dict[str, Any], path: str, role: Optional[str], name: Optional[str]
+    ) -> Dict[str, Any]:
+        status = {"resolved_package": None, "problem": None, "ambiguous": False}
+        if self.class_status is not None:
+            status = self.class_status(data)
+        raw_params = data.get("params")
+        params: Dict[str, Any] = raw_params if isinstance(raw_params, dict) else {}
+        attributes = data.get("attributes")
+        node: Dict[str, Any] = {
+            "path": path,
+            "estimator_class": data["estimator_class"],
+            "estimator_package": data.get("estimator_package"),
+            **status,
+            "role": role,
+            "name": name,
+            "fitted": isinstance(attributes, dict),
+            "params": {
+                k: v
+                for k, v in params.items()
+                if v is None or isinstance(v, (str, int, float, bool))
+            },
+            "children": [],
+        }
+        self.nodes.append(node)
+        for kind in ("params", "attributes"):
+            values = data.get(kind)
+            if not isinstance(values, dict):
+                continue
+            types = data.get(kind[:-1] + "_types")
+            dtypes = data.get(kind[:-1] + "_dtypes")
+            types = types if isinstance(types, dict) else {}
+            dtypes = dtypes if isinstance(dtypes, dict) else {}
+            for key, value in values.items():
+                child_path = f"{path}.{kind}.{key}"
+                self.size(
+                    data["estimator_class"],
+                    kind,
+                    key,
+                    value,
+                    types.get(key),
+                    dtypes.get(key),
+                    child_path,
+                )
+                self.walk(value, child_path, node, key)
+        return node
+
+    def size(
+        self,
+        owner: str,
+        kind: str,
+        name: str,
+        value: Any,
+        type_tag: Any,
+        dtype: Any,
+        path: str,
+    ) -> None:
+        if not isinstance(value, (list, dict)):
+            return  # scalars: shown as params, too small to matter
+        if isinstance(value, dict) and (
+            _is_function_reference(value) or _is_numpy_function(value)
+        ):
+            return  # a name, listed under functions
+        holds_nodes = _contains_node(value)
+        self.sizes.append(
+            {
+                "path": path,
+                "owner": owner,
+                "kind": kind[:-1],
+                "name": name,
+                "type": type_tag if isinstance(type_tag, str) else "composite",
+                "dtype": dtype if isinstance(dtype, str) and dtype else None,
+                # Data holding estimators is measured through their own entries.
+                "elements": None if holds_nodes else _scalar_count(value),
+                "bytes": None if holds_nodes else _encoded_bytes(value),
+            }
+        )
+
+    def walk(self, value: Any, path: str, parent: Dict[str, Any], role: str) -> None:
+        if isinstance(value, dict):
+            if _is_node(value):
+                parent["children"].append(self.node(value, path, role, None))
+                return
+            if _is_function_reference(value):
+                self.function(value, path)
+                return
+            if _is_numpy_function(value):
+                self.function(value, path, numpy=True)
+                return
+            for key, item in value.items():
+                self.walk(item, f"{path}.{key}", parent, role)
+        elif isinstance(value, list) and not _is_data_array(value):
+            # [name, estimator, ...]: a pipeline step or ColumnTransformer entry.
+            if len(value) >= 2 and isinstance(value[0], str) and _is_node(value[1]):
+                parent["children"].append(
+                    self.node(value[1], f"{path}[1]", role, value[0])
+                )
+                for i, item in enumerate(value[2:], start=2):
+                    self.walk(item, f"{path}[{i}]", parent, role)
+                return
+            for i, item in enumerate(value):
+                self.walk(item, f"{path}[{i}]", parent, role)
+
+    def function(self, ref: Dict[str, Any], path: str, numpy: bool = False) -> None:
+        module = ref.get("module", "numpy")
+        name = ref["numpy_function"] if numpy else ref["name"]
+        status: str = "unchecked"
+        reason: Optional[str] = "the serializer can't check functions"
+        if numpy and self.numpy_function is not None:
+            try:
+                self.numpy_function(ref)
+                status, reason = "allowed", None
+            except Exception as e:
+                status, reason = "refused", str(e)
+        elif not numpy and self.function_status is not None:
+            status, reason = self.function_status(ref)
+        self.functions.append(
+            {
+                "path": path,
+                "module": module,
+                "name": name,
+                "status": status,
+                "reason": reason,
+            }
+        )
+
+
+def _versions(metadata: Dict[str, Any]) -> List[Dict[str, Any]]:
+    packages = metadata.get("packages", metadata.get("producers"))
+    recorded = dict(packages) if isinstance(packages, dict) else {}
+    if "sklearn" not in recorded and isinstance(metadata.get("domain_version"), str):
+        recorded["sklearn"] = metadata["domain_version"]
+    rows = []
+    for package, version in sorted(recorded.items()):
+        if not isinstance(package, str):
+            continue
+        installed = resolve_package_version(package)
+        known = "unknown" not in (version, installed)
+        rows.append(
+            {
+                "package": package,
+                "recorded": version,
+                "installed": installed,
+                "matches": (version == installed) if known else None,
+            }
+        )
+    return rows
+
+
+def _fingerprint(doc: Dict[str, Any], metadata: Dict[str, Any]) -> Dict[str, Any]:
+    stored: Any = metadata.get("fingerprint")
+    stored_value: Optional[str] = None
+    if (
+        isinstance(stored, dict)
+        and stored.get("algorithm") == FINGERPRINT_ALGORITHM
+        and isinstance(stored.get("value"), str)
+    ):
+        stored_value = stored["value"]
+    content = content_bytes(doc)
+    computed = hashlib.sha256(content).hexdigest()
+    return {
+        "bytes": len(content),
+        "algorithm": FINGERPRINT_ALGORITHM,
+        "stored": stored_value,
+        "computed": computed,
+        "matches": (stored_value == computed) if stored_value is not None else None,
+    }
+
+
+def _class_rows(nodes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """One row per (recorded package, class name), with how many nodes use it."""
+    rows: Dict[Tuple[Any, str], Dict[str, Any]] = {}
+    for node in nodes:
+        key = (node["estimator_package"], node["estimator_class"])
+        if key not in rows:
+            rows[key] = {
+                k: node[k]
+                for k in (
+                    "estimator_class",
+                    "estimator_package",
+                    "resolved_package",
+                    "problem",
+                    "ambiguous",
+                )
+            }
+            rows[key]["count"] = 0
+        rows[key]["count"] += 1
+    return list(rows.values())
+
+
+def _warnings(
+    class_rows: List[Dict[str, Any]],
+    newer: bool,
+    version: Any,
+    versions: List[Dict[str, Any]],
+    functions: List[Dict[str, Any]],
+) -> List[str]:
+    notes: List[str] = []
+    for row in class_rows:
+        if row["ambiguous"]:
+            notes.append(
+                f"'{row['estimator_class']}' doesn't record its package, and more than one "
+                f"registered package has a class with that name; it resolves to "
+                f"{row['resolved_package']}. If that's the wrong one, loading fails or "
+                f"builds the wrong class: load it where only the right package is "
+                f"registered, and save it again to record the package"
+            )
+    if newer:
+        notes.append(
+            f"Format {version} is newer than this openmodels understands "
+            f"({OPENMODELS_FORMAT_VERSION}); consider upgrading openmodels"
+        )
+    for v in versions:
+        if v["matches"] is False:
+            notes.append(
+                f"Saved with {v['package']} {v['recorded']}, installed {v['installed']}"
+            )
+    for f in functions:
+        if f["status"] == "unchecked":
+            notes.append(f"{f['module']}.{f['name']}: {f['reason']}")
+    return notes
+
+
+def inspect(
+    obj: Any, format_name: Optional[str] = None, serializer: Any = None
+) -> InspectReport:
+    """Report what a model file holds and whether it will load, without loading it.
+
+    Nothing the file names is imported and no object is built from it: the report is a walk
+    over the document. Class names are checked against `serializer`'s registry, and function
+    references against its function policy, looking only in modules already imported.
+
+    Parameters
+    ----------
+    obj : dict, str, bytes or os.PathLike
+        A document (``dict``); a path (any ``os.PathLike``, or a one-line ``str`` naming an
+        existing file); or serialized data (``str``/``bytes``).
+    format_name : str, optional
+        ``"json"``, ``"yaml"`` or ``"msgpack"``. Default: from the file's suffix, else
+        detected from the data. Pickle is refused (`UnsupportedFormatError`): reading it runs
+        code.
+    serializer : ModelSerializer, optional
+        The serializer you'd load with, so the report checks against your registry. Default
+        ``SklearnSerializer()``; pass one with your ``custom_estimators`` and
+        ``trusted_function_modules``.
+
+    Returns
+    -------
+    InspectReport
+        Print it for a summary, or use ``to_dict()``; ``ok`` and ``problems`` say whether
+        loading would fail on what can be checked without building objects.
+
+    Examples
+    --------
+    >>> report = openmodels.inspect("model.json")
+    >>> print(report)
+    >>> report.ok, report.problems
+    >>> openmodels.inspect(doc, serializer=SklearnSerializer(custom_estimators=[...]))
+    """
+    doc, read_as = read_document(obj, format_name, allow_pickle=False)
+    if serializer is None:
+        serializer = SklearnSerializer()
+    raw_metadata = doc.get("metadata")
+    # Format 1 files have no metadata block; any format version is on the root.
+    metadata = raw_metadata if isinstance(raw_metadata, dict) else {}
+    version = metadata.get(
+        "openmodels_format_version", doc.get("openmodels_format_version")
+    )
+    newer = (
+        isinstance(version, (int, float))
+        and not isinstance(version, bool)
+        and float(version) > OPENMODELS_FORMAT_VERSION
+    )
+    problems: List[str] = []
+
+    walker = _Walker(serializer)
+    tree = None
+    if _is_node(doc):
+        tree = walker.node(doc, "$", None, None)
+    else:
+        problems.append(
+            "Not an openmodels model document: the root has no estimator_class and params"
+        )
+    class_rows = _class_rows(walker.nodes)
+    problems.extend(row["problem"] for row in class_rows if row["problem"])
+    problems.extend(f["reason"] for f in walker.functions if f["status"] == "refused")
+    fingerprint = _fingerprint(doc, metadata)
+    if fingerprint["matches"] is False:
+        problems.append(
+            "The content doesn't match its stored fingerprint: the file was changed after "
+            "it was saved, or damaged"
+        )
+    versions = _versions(metadata)
+
+    return InspectReport(
+        {
+            "format": {
+                "name": read_as,
+                "version": version,
+                "supported": OPENMODELS_FORMAT_VERSION,
+                "newer": newer,
+            },
+            "metadata": metadata,
+            "fingerprint": fingerprint,
+            "versions": versions,
+            "tree": tree,
+            "classes": class_rows,
+            "functions": walker.functions,
+            "sizes": sorted(walker.sizes, key=lambda s: -(s["bytes"] or 0)),
+            "total_bytes": fingerprint.pop("bytes"),
+            "problems": problems,
+            "warnings": _warnings(
+                class_rows, newer, version, versions, walker.functions
+            ),
+        }
+    )
+
+
+__all__ = ["InspectReport", "inspect"]

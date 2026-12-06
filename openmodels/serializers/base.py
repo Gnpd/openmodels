@@ -13,6 +13,7 @@ This module knows no library: it imports neither NumPy, SciPy nor scikit-learn
 
 import functools
 import importlib
+import sys
 import warnings
 from collections import UserList
 from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple, Union
@@ -395,6 +396,35 @@ class SerializerMixin:
             candidates=self._function_module_candidates(),
             is_denied=self._is_denied_function,
         )
+
+    def _function_reference_status(self, data: Any) -> Tuple[str, Optional[str]]:
+        """Whether a saved function reference would load, without loading or importing
+        anything: ``("allowed", None)``, ``("refused", reason)``, or ``("unchecked", reason)``
+        for a module the user trusted that isn't imported yet (loading would import it, so
+        it can't be checked without doing so). Used by `openmodels.inspect`."""
+        module_name = data.get("module") if isinstance(data, dict) else None
+        if (
+            isinstance(module_name, str)
+            and self._is_trusted_function_module(module_name)
+            and module_name not in sys.modules
+        ):
+            return (
+                "unchecked",
+                f"'{module_name}' is trusted but not imported; loading imports it",
+            )
+        try:
+            resolve_function(
+                require_fields(data, "function", ("module", "name")),
+                roots=self._allowed_function_roots(),
+                is_trusted=self._is_trusted_function_module,
+                is_function_object=self._is_function_object,
+                candidates=self._function_module_candidates(),
+                is_denied=self._is_denied_function,
+                import_module=sys.modules.__getitem__,
+            )
+        except DeserializationError as e:
+            return "refused", str(e)
+        return "allowed", None
 
     def _function_tags(self) -> Set[str]:
         """Type tags a saved function may have: the tags whose loader is a function loader

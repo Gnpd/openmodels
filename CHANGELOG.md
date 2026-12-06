@@ -21,7 +21,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `serialize(..., canonical=True)` / `save(..., canonical=True)`: the same model always gives the
   same bytes (no `created_at`, sorted keys; JSON without whitespace), for `json`, `yaml` and
   `msgpack`. Format converters opt in with a `serialize_to_canonical_format` static method
-- `openmodels.integrity`: `canonical_json`, `compute_fingerprint`, `check_fingerprint`
+- `openmodels.integrity`: `canonical_json`, `compute_fingerprint`, `check_fingerprint`,
+  `content_bytes`
+- **`openmodels.inspect(path_or_data)`**: what a model file holds and whether it will load,
+  without loading it. Nothing the file names is imported and no object is built. The report has
+  the estimator tree (pipeline steps by name, a forest's trees collapsed when printed), every
+  class and function referenced and whether the serializer would accept it (`ok`, `problems`,
+  `unresolvable`), warnings (an ambiguous class name in a file that doesn't record packages,
+  version differences, a newer format), metadata, the fingerprint check, and the size of each
+  param and attribute. Reads JSON, YAML and msgpack, given or detected; refuses pickle. Pass the
+  serializer you'd load with to check against your `custom_estimators`. See "Inspecting a Model
+  File" (`docs/inspect.md`)
+- `openmodels.fingerprint` also takes a path given as a one-line `str`, and detects the format
 
 ### Changed
 

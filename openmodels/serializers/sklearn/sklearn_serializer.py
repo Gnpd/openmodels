@@ -299,6 +299,40 @@ class SklearnSerializer(
             )
         return cls
 
+    def _class_status(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """How an estimator node's class would resolve on load, without building anything:
+        ``{"resolved_package": str or None, "problem": str or None, "ambiguous": bool}``.
+        `ambiguous` is True for a node without "estimator_package" whose class name more than
+        one registered package provides (the bare name picks one, custom classes winning).
+        Used by `openmodels.inspect`."""
+        name = data.get("estimator_class")
+        status: Dict[str, Any] = {
+            "resolved_package": None,
+            "problem": None,
+            "ambiguous": False,
+        }
+        if not isinstance(name, str):
+            status["problem"] = "estimator_class isn't a string"
+            return status
+        if name in NOT_SUPPORTED_ESTIMATORS:
+            status["problem"] = f"Unsupported estimator class: {name}"
+            return status
+        warned = set(self._ambiguity_warned)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                cls = self._resolve_class(data)
+        except UnsupportedEstimatorError as e:
+            status["problem"] = str(e)
+            return status
+        finally:
+            self._ambiguity_warned = warned
+        status["resolved_package"] = _package_of(cls)
+        status["ambiguous"] = data.get(
+            "estimator_package"
+        ) is None and self._registry.is_ambiguous(name)
+        return status
+
     # The scikit-learn version check (a warning, see _estimators.check_sklearn_version).
     _check_version = staticmethod(check_sklearn_version)
 

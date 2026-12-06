@@ -78,6 +78,17 @@ openmodels.fingerprint(model)  # the value stored in metadata.fingerprint
 
 See "Canonical form and fingerprint" in the [format documentation](https://gnpd.github.io/openmodels/format.html).
 
+To see what a file holds and whether it will load, without loading it (nothing it names is
+imported, nothing is built), inspect it:
+
+```python
+report = openmodels.inspect("model.json")
+print(report)  # estimator tree, packages, functions, sizes, problems
+report.ok      # False if a class or function would be refused
+```
+
+See [Inspecting a Model File](https://gnpd.github.io/openmodels/inspect.html).
+
 ## Extensibility
 
 OpenModels is designed to be easily extended with new serialization formats and model types.

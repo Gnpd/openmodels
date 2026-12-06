@@ -26,6 +26,14 @@
    :show-inheritance:
 ```
 
+## Inspection
+
+```{eval-rst}
+.. automodule:: openmodels.inspection
+   :members:
+   :show-inheritance:
+```
+
 ## Fingerprint and canonical form
 
 ```{eval-rst}
