@@ -29,15 +29,51 @@ tasks:
     cmds:
       - "poetry run mypy {{.SRC_DIR}}"
 
-  test:
-    desc: Run tests using pytest
+  # Test tiers: each test's marker comes from its folder of test/ (see conftest.py).
+  test:fast:
+    desc: Unit tests only (test/unit), serially (~15 s; parallel workers cost more than they save here)
     cmds:
-      - "poetry run pytest test"
+      - 'poetry run pytest -m unit test {{.CLI_ARGS}}'
+
+  test:
+    desc: Unit, security and upstream tests, in parallel (~25 s). The everyday check
+    cmds:
+      - 'poetry run pytest -n auto -m "unit or security or upstream" test {{.CLI_ARGS}}'
+
+  test:roundtrip:
+    desc: Every estimator through save and load (parity, resume training, options), in parallel (~1 min)
+    cmds:
+      - 'poetry run pytest -n auto -m roundtrip test {{.CLI_ARGS}}'
+
+  test:full:
+    desc: The whole default suite, conformance included, in parallel (~2 min). What CI runs
+    cmds:
+      - 'poetry run pytest -n auto test {{.CLI_ARGS}}'
+
+  test:sweep:
+    desc: Run the slow options sweeps (every estimator option through save/load, and resuming training), in parallel
+    cmds:
+      - 'poetry run pytest -n auto -m sweep test {{.CLI_ARGS}}'
+
+  test:third-party:
+    desc: Run every optional third-party round-trip suite (install each package first, e.g. `poetry run pip install -e ../chemotools`)
+    cmds:
+      - "poetry run pytest -m third_party test/third_party {{.CLI_ARGS}}"
+
+  test:chemotools:
+    desc: Run the optional chemotools round-trip suite (install chemotools first, e.g. `poetry run pip install -e ../chemotools`)
+    cmds:
+      - "poetry run pytest -m third_party test/third_party/chemotools {{.CLI_ARGS}}"
+
+  test:ikpls:
+    desc: Run the optional ikpls round-trip suite (install ikpls first, e.g. `poetry run pip install ikpls`)
+    cmds:
+      - "poetry run pytest -m third_party test/third_party/ikpls {{.CLI_ARGS}}"
 
   test:cov:
-    desc: Run tests with coverage report
+    desc: Run the whole default suite with a coverage report, in parallel
     cmds:
-      - "poetry run pytest --cov={{.SRC_DIR}} --cov-report=term-missing test"
+      - "poetry run pytest -n auto --cov={{.SRC_DIR}} --cov-report=term-missing test"
 
   check:
     desc: Run all checks lint, format and type-check

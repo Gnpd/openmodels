@@ -1,9 +1,13 @@
 # Configuration file for the Sphinx documentation builder.
 
+from importlib.metadata import version as _package_version
+
 project = "OpenModels"
-copyright = "2026, Alejandro Gutierrez and Raúl Marín"
+copyright = "2026, Alejandro Gutierrez"
 author = "Alejandro Gutierrez, Raúl Marín"
-release = "0.2.0"
+# The installed package's version (the docs build installs it), so it can't go stale.
+release = _package_version("openmodels")
+version = ".".join(release.split(".")[:2])
 html_title = "OpenModels"
 html_short_title = "OpenModels"
 

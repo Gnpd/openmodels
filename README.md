@@ -127,11 +127,10 @@ for the full breakdown by category, and the
 [serialized format reference](https://gnpd.github.io/openmodels/format.html) for what actually
 gets written to disk.
 
-Loaded models are meant for inference. Continuing to train one (`partial_fit`, `warm_start`)
-works for most estimators, but not yet for a few (the MiniBatch estimators, MLP `partial_fit`,
-gradient boosting `warm_start`) - see
+A loaded model can also continue training (`partial_fit`, `warm_start`) and ends up exactly like
+the original would. For MLP `partial_fit`, save with
+`SklearnSerializer(include_training_state=True)` to keep its optimizer state - see
 [Resuming Training](https://gnpd.github.io/openmodels/supported_models.html#resuming-training).
-Full support is planned for 0.3.
 
 You can also retrieve the list programmatically using the `SklearnSerializer.all_estimators()` method:
 
@@ -189,6 +188,8 @@ print(y_train_pred)
 
 You can pass any compatible `all_estimators` function, list, or dictionary to `SklearnSerializer(custom_estimators=...)` to extend support for custom or third-party estimators.
 
+A registered estimator saves and loads with no extra code when its fitted state is in public attributes ending in `_`, of supported types, and it needs no private state to predict. Anything else is refused at save with the attribute named. See [Custom & Third-Party Estimators](https://gnpd.github.io/openmodels/supported_models.html#custom-third-party-estimators) for the full contract.
+
 ## scikit-learn Version Compatibility
 
 OpenModels is tested against the following scikit-learn versions via the on-demand [`scikit-learn compatibility`](https://github.com/Gnpd/openmodels/actions/workflows/sklearn-compat.yml) CI workflow:
@@ -199,6 +200,12 @@ OpenModels is tested against the following scikit-learn versions via the on-dema
 | 1.7.2 | ✅ Tested |
 | 1.8.0 | ✅ Tested |
 | 1.9.1 | ✅ Tested |
+
+Each version is tested with the newest NumPy and SciPy it allows. The oldest supported
+combination is also tested: Python 3.11, scikit-learn 1.6.1, NumPy 1.23.2 and SciPy 1.9.3.
+
+Avoid SciPy 1.9.2: its `scipy.linalg.eigh` can corrupt memory and crash Python, which affects
+scikit-learn's `KernelPCA` itself, with or without OpenModels. 1.9.3 fixes it.
 
 If you encounter any incompatibility or a use case where the library does not work correctly with your version of scikit-learn, please [open an issue](https://github.com/Gnpd/openmodels/issues/new) — we would greatly appreciate your feedback!
 

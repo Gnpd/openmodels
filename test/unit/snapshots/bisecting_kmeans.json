@@ -1,0 +1,277 @@
+{
+ "environment": {
+  "machine": "ARM64",
+  "numpy": "2.4.6",
+  "python": "3.11.9",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1"
+ },
+ "expected": [
+  0,
+  1,
+  1,
+  2,
+  2
+ ],
+ "input": {
+  "array": [
+   [
+    -1.0126398190520092,
+    0.7627681840089594,
+    -0.659043439757671,
+    -1.0890344352371168
+   ],
+   [
+    4.729648870153625,
+    -2.1944977304168947,
+    2.8367375100898062,
+    0.03625974169359078
+   ],
+   [
+    0.9562182795136153,
+    0.43104639558401103,
+    2.8581827861515827,
+    -0.8144055613581664
+   ],
+   [
+    0.9154574796404977,
+    -1.6444429412637138,
+    1.426424092545594,
+    1.0475853374178141
+   ],
+   [
+    0.3967033076153039,
+    -1.6367181870526686,
+    1.01115176980407,
+    0.4268960203372312
+   ]
+  ]
+ },
+ "method": "predict",
+ "model": {
+  "attribute_dtypes": {
+   "_X_mean": "float64",
+   "cluster_centers_": "float64",
+   "labels_": "int32"
+  },
+  "attribute_types": {
+   "_X_mean": "ndarray",
+   "_bisecting_tree": "_BisectingTree",
+   "_n_features_out": "int",
+   "_n_threads": "int",
+   "cluster_centers_": "ndarray",
+   "inertia_": "float",
+   "labels_": "ndarray",
+   "n_features_in_": "int"
+  },
+  "attributes": {
+   "_X_mean": [
+    -0.03512542327838357,
+    -0.18622251532887107,
+    0.4884804107524868,
+    -0.1720119546437223
+   ],
+   "_bisecting_tree": {
+    "center": [
+     -8.326672684688674e-18,
+     -8.881784197001253e-17,
+     6.661338147750939e-17,
+     -3.700743415417188e-17
+    ],
+    "center_dtype": "float64",
+    "indices": null,
+    "indices_dtype": "object",
+    "label": null,
+    "left": {
+     "center": [
+      -0.9991327245609656,
+      1.5647568717627989,
+      -1.2660582995328526,
+      0.14735409240319197
+     ],
+     "center_dtype": "float64",
+     "indices": null,
+     "indices_dtype": "object",
+     "label": 0,
+     "left": null,
+     "right": null,
+     "score": 96.70847101989425
+    },
+    "right": {
+     "center": [
+      0.4995663622804828,
+      -0.7823784358813998,
+      0.6330291497664264,
+      -0.07367704620159606
+     ],
+     "center_dtype": "float64",
+     "indices": null,
+     "indices_dtype": "object",
+     "label": null,
+     "left": {
+      "center": [
+       1.9932808110261986,
+       -0.41200502141844975,
+       1.2611462952178032,
+       -0.5099378118374248
+      ],
+      "center_dtype": "float64",
+      "indices": null,
+      "indices_dtype": "object",
+      "label": 1,
+      "left": null,
+      "right": null,
+      "score": 52.998298232149665
+     },
+     "right": {
+      "center": [
+       -0.39666230696694693,
+       -1.0046024845591697,
+       0.2561588624956002,
+       0.1880794131799012
+      ],
+      "center_dtype": "float64",
+      "indices": null,
+      "indices_dtype": "object",
+      "label": 2,
+      "left": null,
+      "right": null,
+      "score": 66.4843555211561
+     },
+     "score": 190.35978794312513
+    },
+    "score": 0
+   },
+   "_n_features_out": 3,
+   "_n_threads": 12,
+   "cluster_centers_": [
+    [
+     -1.034258147839349,
+     1.3785343564339279,
+     -0.7775778887803658,
+     -0.02465786224053032
+    ],
+    [
+     1.958155387747815,
+     -0.5982275367473209,
+     1.74962670597029,
+     -0.6819497664811471
+    ],
+    [
+     -0.4317877302453305,
+     -1.1908249998880407,
+     0.7446392732480871,
+     0.016067458536178914
+    ]
+   ],
+   "inertia_": 216.19112477320004,
+   "labels_": [
+    0,
+    1,
+    1,
+    2,
+    2,
+    2,
+    2,
+    1,
+    2,
+    2,
+    0,
+    0,
+    0,
+    0,
+    0,
+    2,
+    2,
+    1,
+    1,
+    2,
+    2,
+    0,
+    0,
+    2,
+    0,
+    2,
+    0,
+    2,
+    2,
+    1,
+    1,
+    2,
+    0,
+    1,
+    1,
+    2,
+    1,
+    2,
+    1,
+    2,
+    0,
+    1,
+    2,
+    2,
+    0,
+    0,
+    2,
+    2,
+    1,
+    0,
+    2,
+    0,
+    2,
+    1,
+    0,
+    2,
+    0,
+    1,
+    0,
+    0
+   ],
+   "n_features_in_": 4
+  },
+  "estimator_class": "BisectingKMeans",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.498980+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {},
+  "param_types": {
+   "algorithm": "str",
+   "bisecting_strategy": "str",
+   "copy_x": "bool",
+   "init": "str",
+   "max_iter": "int",
+   "n_clusters": "int",
+   "n_init": "int",
+   "random_state": "int",
+   "tol": "float",
+   "verbose": "int"
+  },
+  "params": {
+   "algorithm": "lloyd",
+   "bisecting_strategy": "biggest_inertia",
+   "copy_x": true,
+   "init": "random",
+   "max_iter": 300,
+   "n_clusters": 3,
+   "n_init": 1,
+   "random_state": 0,
+   "tol": 0.0001,
+   "verbose": 0
+  }
+ },
+ "serializer_kwargs": {}
+}

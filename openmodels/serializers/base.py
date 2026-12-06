@@ -1,124 +1,149 @@
 """
-Mixins for extensible serialization of Python, NumPy, and SciPy objects.
+The serialization engine: `SerializerMixin`.
 
-This module provides a flexible mixin-based architecture for converting complex objects
-(such as slices, types, NumPy arrays, and SciPy structures) into JSON-serializable formats.
-Each mixin implements handlers for specific types, allowing easy extension and modular
-support for new serialization targets.
+It dispatches each value to a handler (`convert_to_serializable`, `convert_from_serializable`),
+builds and reads the type maps that record what each saved value was, and handles Python's own
+types (slice, set, type, functions, functools.partial). Mixins add handlers and type tags for
+other libraries' types by subclassing it: NumPy's and SciPy's are in
+`openmodels.serializers.mixins`, scikit-learn's in `openmodels.serializers.sklearn.mixins`.
+
+This module knows no library: it imports neither NumPy, SciPy nor scikit-learn
+(test_layering.py checks it).
 """
 
-import ast
+import functools
 import importlib
-import inspect
-import sys
 import warnings
 from collections import UserList
-from types import ModuleType
-
-import numpy as np
-from scipy.sparse import csr_matrix, csc_matrix, csr_array, csc_array  # type: ignore
-from scipy.interpolate import interp1d, BSpline  # type: ignore
-from scipy.stats._distn_infrastructure import rv_frozen  # type: ignore
-import scipy.stats  # type: ignore
-
-from typing import Any, Optional, Callable, Dict, Set
+from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple, Union
 
 from openmodels.exceptions import DeserializationError, SerializationError
-
-# Top-level packages whose (already-imported) functions a model file may reference, e.g. a
-# SelectKBest score_func such as sklearn.feature_selection.chi2.
-DEFAULT_FUNCTION_ROOTS = frozenset({"numpy", "scipy", "sklearn"})
-
-# Type of NumPy's array functions (np.mean, np.std, np.linalg.norm, ...).
-_NUMPY_ARRAY_FUNCTION_TYPE = type(np.mean)
-
-# Modules searched for a function that doesn't record its own `__module__` (SciPy's ufuncs,
-# e.g. scipy.special.expit). Only already-imported modules are searched.
-_FUNCTION_MODULE_CANDIDATES = ("numpy", "scipy.special")
-
-
-def _find_function_module(func: Any) -> Optional[str]:
-    """Name of the module (among `_FUNCTION_MODULE_CANDIDATES`) that exposes `func` under its
-    own `__name__`, or None."""
-    name = getattr(func, "__name__", None)
-    if not isinstance(name, str):
-        return None
-    for module_name in _FUNCTION_MODULE_CANDIDATES:
-        if getattr(sys.modules.get(module_name), name, None) is func:
-            return module_name
-    return None
-
+from openmodels.serializers._function_allowlist import (
+    function_reference,
+    is_python_function,
+    resolve_function,
+)
 
 # Keys of a saved slice (see SerializerMixin._serialize_slice).
 _SLICE_KEYS = frozenset({"start", "stop", "step"})
 
-# Keys of a saved frozen SciPy distribution (see ScipySerializerMixin._serialize_scipy_dist).
-_SCIPY_DIST_KEYS = frozenset({"dist_name", "args", "kwargs"})
-
 # Python builtin types a type-valued param (e.g. `dtype=float`) may name; NumPy scalar types
-# are resolved separately (see SerializerMixin._deserialize_type).
+# are resolved by NumpySerializerMixin._resolve_type_name.
 _BUILTIN_TYPES: Dict[str, type] = {
     t.__name__: t
     for t in (int, float, bool, str, bytes, complex, tuple, list, dict, object)
 }
 
-# NumPy's integer and float scalar types by name (int8 ... uint64, float16 ... float64, ...),
-# for scalar values, which are tagged with `type(value).__name__` and written as their
-# `.item()`. Some names depend on the platform (np.longlong is "int64" on Windows and
-# "longlong" on Linux), so the C names are added for files written elsewhere. np.bool_ values
-# are tagged "bool_" (see SklearnSerializer._get_nested_types), as NumPy 2 names it "bool".
-_NUMPY_SCALAR_TYPES: Dict[str, type] = {
-    t.__name__: t
-    for t in (
-        np.dtype(code).type
-        for code in np.typecodes["AllInteger"] + np.typecodes["Float"]
-    )
-}
-for _name in ("intc", "uintc", "longlong", "ulonglong", "longdouble"):
-    _NUMPY_SCALAR_TYPES.setdefault(_name, getattr(np, _name))
-_NUMPY_SCALAR_TYPES["bool_"] = np.bool_
+
+def _set_items(value: Union[set, frozenset]) -> List[Any]:
+    """A set's elements in the order they're written: sorted, so the same set always gives
+    the same file, or sorted by repr when the elements can't be compared (e.g. 1 and "x").
+    The element types (SerializerMixin._get_set_types) use this same order."""
+    try:
+        return sorted(value)
+    except TypeError:
+        return sorted(value, key=repr)
 
 
-def _key_to_text(key: Any) -> str:
+# Type tags whose saved values every format gives back unchanged: a dict whose values all have
+# one of these (or are lists of them) needs no per-key types and keeps the "dict" tag.
+_PLAIN_TYPES = frozenset({"str", "int", "float", "bool", "NoneType"})
+
+
+def _is_plain_type(tag: Any) -> bool:
+    if isinstance(tag, str):
+        return tag in _PLAIN_TYPES
+    if isinstance(tag, list):
+        return all(_is_plain_type(t) for t in tag)
+    return False
+
+
+def require_fields(value: Any, tag: str, fields: Collection[str]) -> Dict[str, Any]:
     """
-    A dict key as the text JSON requires for object keys: strings unchanged; ints, floats,
-    bools, None and NumPy scalars as `str()`. Their type is recorded in the dict's type entry
-    ("key_types") and restored by `SerializerMixin._text_to_key`. Dicts in values written
-    without a type entry (kernels, Birch nodes, tree predictors, ...) only ever have string
-    keys. Other keys (tuples, ...) can't be written.
+    `value`, if it's a dict holding every one of `fields`; else a `DeserializationError` that
+    names the tag and what's wrong. For load handlers: the file is untrusted, and the
+    `KeyError` or `AttributeError` the handler would hit doesn't say which value was bad.
     """
-    if isinstance(key, str):
-        return key
-    if isinstance(key, (np.integer, np.floating, np.bool_)):
-        key = key.item()
-    if key is None or isinstance(key, (int, float)):  # bool is an int
-        return str(key)
-    raise SerializationError(
-        f"Can't serialize dict key {key!r} of type {type(key).__name__}: only str, int, "
-        f"float, bool and None keys are supported"
-    )
+    if not isinstance(value, dict):
+        raise DeserializationError(
+            f"Invalid {tag} in the model file: expected a dict, got {type(value).__name__}"
+        )
+    missing = [field for field in fields if field not in value]
+    if missing:
+        raise DeserializationError(
+            f"Invalid {tag} in the model file: missing {missing}"
+        )
+    return value
+
+
+def require_list(value: Any, tag: str) -> list:
+    """`value`, if it's a list; else a `DeserializationError` naming the tag."""
+    if not isinstance(value, list):
+        raise DeserializationError(
+            f"Invalid {tag} in the model file: expected a list, got {type(value).__name__}"
+        )
+    return value
+
+
+class UnsupportedValueError(SerializationError):
+    """A value no handler serializes. A serializer may re-raise it with more context
+    (`SklearnSerializer` names the estimator param or attribute that holds it)."""
+
+    def __init__(self, value: Any):
+        self.type_name = f"{type(value).__module__}.{type(value).__qualname__}"
+        super().__init__(
+            f"Can't serialize a {self.type_name} object: no handler for this type"
+        )
 
 
 class SerializerMixin:
     """
-    Base mixin providing recursive serialization and native Python object
-    serialization with a dispatch mechanism. Other mixins only need to implement
-    `_get_handlers()` and serialization helpers.
+    The dispatch engine and Python's own types. Every mixin subclasses it.
+
+    **Handlers.** A mixin adds a type by returning its pairs before its bases':
+
+        def _get_serializer_handlers(self):
+            return [(MyType, self._serialize_my_type)] + super()._get_serializer_handlers()
+
+        def _get_deserializer_handlers(self):
+            return [("MyType", self._deserialize_my_type)] + super()._get_deserializer_handlers()
+
+    Saving walks the save list and the first `isinstance` match wins; loading looks the type
+    tag up, and the first handler listed for a tag wins. So a class's own handlers come
+    before its bases', and in a class combining mixins the order of its base classes is the
+    save order (`SklearnSerializer` documents and tests its list, see test_handler_order.py).
+    The tables are built once per instance (`_handler_tables`).
+
+    **Type tags.** What a value is saved as is recorded in the type maps. A mixin whose type
+    isn't tagged by its class name overrides `_node_type` (and, for dict subclasses written as
+    dicts, `_typed_dict_tag`), returning its tag or `super()`'s.
+
+    **Other hooks**, each cooperative (`super()` first, so the shared layers answer first or
+    extend the answer): `_get_dtype` and `_get_nested_dtypes` (dtype entries), `_plain_key`
+    (dict keys of library scalar types), `_resolve_type_name` (type-valued params),
+    `_restore_dict_value` (pre-v4 untyped dict values), and the function policy:
+    `_allowed_function_roots`, `_is_trusted_function_module`, `_is_function_object`,
+    `_function_module_candidates`, `_function_tags`, `_denied_function_modules`,
+    `_denied_functions`. A mixin that grants trust in a package
+    is the one that knows it (NumPy's mixin trusts "numpy").
+
+    A mixin has no `__init__`; one that needs another's method declares it as a bare
+    annotation (e.g. `_deserialize_core: Callable[...]`), which mypy checks.
     """
 
     def convert_to_serializable(self, value):
         """Recursively convert values into JSON-serializable types."""
         # First check custom handlers
-        for typ, handler in self._get_serializer_handlers():
+        for typ, handler in self._handler_tables()[0]:
             if isinstance(value, typ):
                 return handler(value)
 
         # Recursive case: dict, list, tuple
         if isinstance(value, dict):
             # Keys are written as text, as JSON requires; a non-string key's type is recorded
-            # in the dict's type entry ("key_types", see SklearnSerializer._get_dict_types).
+            # in the dict's type entry ("key_types", see SerializerMixin._get_dict_types).
             serialized = {
-                _key_to_text(k): self.convert_to_serializable(v)
+                self._key_to_text(k): self.convert_to_serializable(v)
                 for k, v in value.items()
             }
             if len(serialized) != len(value):
@@ -137,7 +162,12 @@ class SerializerMixin:
         if isinstance(value, UserList):
             return self.convert_to_serializable(value.data)
 
-        return value
+        # What every format writes natively. Anything else has no handler: refused here, so
+        # pickle doesn't store the object silently, nor JSON/msgpack/YAML fail with a raw
+        # TypeError.
+        if value is None or isinstance(value, (str, int, float)):  # bool is an int
+            return value
+        raise UnsupportedValueError(value)
 
     def convert_from_serializable(
         self, value: Any, value_type: Any = "none", value_dtype: Optional[str] = None
@@ -183,63 +213,114 @@ class SerializerMixin:
                         value, value_type["tuple"], value_dtype
                     )
                 )
+            # A set whose elements need restoring (NumPy scalars, tuples, ...): {"set": [types]}
+            # or {"frozenset": [types]}, in the order `_set_items` wrote the elements.
+            set_kind = next(iter(value_type)) if len(value_type) == 1 else None
+            if (
+                set_kind in ("set", "frozenset")
+                and isinstance(value_type[set_kind], list)
+                and isinstance(value, list)
+            ):
+                items = self.convert_from_serializable(
+                    value, value_type[set_kind], value_dtype
+                )
+                return set(items) if set_kind == "set" else frozenset(items)
 
         if isinstance(value_type, str):
-            for typ_name, handler in self._get_deserializer_handlers():
-                if typ_name == value_type:
-                    if value_type == "ndarray":
-                        return handler(value, value_dtype)
-                    return handler(value)
+            handler = self._handler_tables()[1].get(value_type)
+            if handler is not None:
+                # Only an array's handler takes the dtype entry (from the type map).
+                if value_type == "ndarray":
+                    return handler(value, value_dtype)
+                return handler(value)
 
         return value
+
+    # --- Dict keys ---
+    def _plain_key(self, key: Any) -> Any:
+        """Hook: a library's scalar dict key as the Python value it stands for (NumPy turns
+        np.int64(3) into 3); other keys unchanged."""
+        return key
+
+    def _key_to_text(self, key: Any) -> str:
+        """
+        A dict key as the text JSON requires for object keys: strings unchanged; ints, floats,
+        bools and None (and, through `_plain_key`, library scalars such as NumPy's) as `str()`.
+        Their type is recorded in the dict's type entry ("key_types") and restored by
+        `_text_to_key`. Dicts in values written without a type entry (kernels, Birch nodes,
+        tree predictors, ...) only ever have string keys. Other keys (tuples, ...) can't be
+        written.
+        """
+        if isinstance(key, str):
+            return key
+        key = self._plain_key(key)
+        if key is None or isinstance(key, (int, float)):  # bool is an int
+            return str(key)
+        raise SerializationError(
+            f"Can't serialize dict key {key!r} of type {type(key).__name__}: only str, int, "
+            f"float, bool and None keys are supported"
+        )
 
     # --- Python-native specific serializers/deserializers ---
     def _serialize_slice(self, value: slice):
         return {"start": value.start, "stop": value.stop, "step": value.step}
 
     def _deserialize_slice(self, value):
+        require_fields(value, "slice", ("start", "stop", "step"))
         # slice() takes positional arguments only.
-        return slice(value.get("start"), value.get("stop"), value.get("step"))
+        return slice(value["start"], value["stop"], value["step"])
+
+    def _serialize_set(self, value: Union[set, frozenset]) -> List[Any]:
+        """A set or frozenset as a list (JSON and MessagePack have no set type), in
+        `_set_items` order. Its type entry says which it was."""
+        return [self.convert_to_serializable(v) for v in _set_items(value)]
+
+    def _deserialize_tuple(self, value: Any) -> tuple:
+        return tuple(require_list(value, "tuple"))
+
+    @staticmethod
+    def _set_elements(value: Any, tag: str) -> Any:
+        # A list, or a native set in YAML files written before sets were saved as lists.
+        if not isinstance(value, (list, set, frozenset)):
+            raise DeserializationError(
+                f"Invalid {tag} in the model file: expected a list, got {type(value).__name__}"
+            )
+        return value
+
+    def _deserialize_set(self, value: Any) -> set:
+        try:
+            return set(self._set_elements(value, "set"))
+        except TypeError as e:  # an unhashable element, e.g. a list
+            raise DeserializationError(
+                f"Invalid set in the model file: unhashable element ({e})"
+            ) from e
+
+    def _deserialize_frozenset(self, value: Any) -> frozenset:
+        try:
+            return frozenset(self._set_elements(value, "frozenset"))
+        except TypeError as e:
+            raise DeserializationError(
+                f"Invalid frozenset in the model file: unhashable element ({e})"
+            ) from e
 
     def _serialize_type(self, value: type):
         return {"type_name": value.__name__}
 
+    def _resolve_type_name(self, name: Any) -> Optional[type]:
+        """Hook: the type a saved type name stands for, or None if unknown. Here, Python's
+        builtins (`_BUILTIN_TYPES`); NumPy adds its scalar types."""
+        return _BUILTIN_TYPES[name] if name in _BUILTIN_TYPES else None
+
     def _deserialize_type(self, value):
         """
-        Resolve a type written by `_serialize_type` (its `__name__`, e.g. a `dtype=np.int64`
-        param) back to the type: a Python builtin from `_BUILTIN_TYPES`, else a NumPy scalar
-        type. Only canonical NumPy names (`np.dtype(name).type.__name__ == name`) are
-        accepted, since that's all the writer produces; aliases like "f8" and structured specs
-        like "i4,f8" are not. `np.dtype` only parses the name - nothing is imported or called.
-        NumPy's abstract scalar types (`np.number`, `np.integer`, ...), which aren't dtypes, are
-        resolved as `np.<name>` when that is an `np.generic` subclass with that exact name.
-        An unknown name falls back to `float`, as before, but with a warning.
+        Resolve a type written by `_serialize_type` (its `__name__`, e.g. a `dtype=float` or
+        `dtype=np.int64` param) back to the type, through `_resolve_type_name`. An unknown
+        name falls back to `float`, as before, but with a warning.
         """
-        name = value.get("type_name")
-        if name in _BUILTIN_TYPES:
-            return _BUILTIN_TYPES[name]
-        try:
-            numpy_type = np.dtype(name).type
-        except (TypeError, ValueError):
-            numpy_type = None
-        if (
-            numpy_type is not None
-            and numpy_type is not np.void
-            and numpy_type.__name__ == name
-        ):
-            return numpy_type
-        abstract_type = (
-            getattr(np, name, None)
-            if isinstance(name, str) and not name.startswith("_")
-            else None
-        )
-        if (
-            isinstance(abstract_type, type)
-            and issubclass(abstract_type, np.generic)
-            and abstract_type is not np.void
-            and abstract_type.__name__ == name
-        ):
-            return abstract_type
+        name = require_fields(value, "type", ("type_name",))["type_name"]
+        resolved = self._resolve_type_name(name)
+        if resolved is not None:
+            return resolved
         warnings.warn(
             f"Unknown type '{name}' in the model file; loading it as float. The loaded "
             f"model may behave differently from the original.",
@@ -247,92 +328,335 @@ class SerializerMixin:
         )
         return float
 
-    def _serialize_function(self, func: Callable) -> Dict[str, str]:
-        """Serialize a Python function by its module and name."""
-        name = getattr(func, "__name__", None)
-        module = getattr(func, "__module__", None) or _find_function_module(func)
-        if not isinstance(name, str) or module is None:
-            raise SerializationError(
-                f"Can't serialize callable {func!r}: it has no importable module and name"
-            )
-        # A bound method can only be saved by name when its module exposes that very method
-        # (np.random.rand is the global RandomState's); otherwise the object it's bound to,
-        # e.g. a fitted scaler's fit_transform, would be lost.
-        if (
-            inspect.ismethod(func)
-            and getattr(sys.modules.get(module), name, None) is not func
-        ):
-            raise SerializationError(
-                f"Can't serialize bound method {func!r}: only functions a module exposes by "
-                f"name can be saved, not methods of an object"
-            )
-        return {"module": module, "name": name}
-
+    # --- Functions (the policy's hooks; the rules are in _function_allowlist) ---
     def _allowed_function_roots(self) -> Set[str]:
         """Top-level packages whose already-imported modules may provide deserialized
-        functions. Subclasses extend this (e.g. with the packages of registered estimators).
-        """
-        return set(DEFAULT_FUNCTION_ROOTS)
+        functions: none here. Each mixin adds its library's (NumPy "numpy", SciPy "scipy",
+        every scikit-learn mixin "sklearn"); `SklearnSerializer` adds the packages of
+        registered estimators."""
+        return set()
 
     def _is_trusted_function_module(self, module_name: str) -> bool:
         """Whether the user explicitly trusted this module, allowing it to be imported.
         Nothing is trusted by default."""
         return False
 
+    def _is_function_object(self, obj: Any) -> bool:
+        """What a loaded function may be: a plain function, a builtin or a bound method
+        here; NumPy adds its ufuncs."""
+        return is_python_function(obj)
+
+    def _function_module_candidates(self) -> Tuple[str, ...]:
+        """Modules searched, in order, for a function without a `__module__` of its own:
+        none here; NumPy adds "numpy", SciPy "scipy.special" (its ufuncs have none)."""
+        return ()
+
+    def _denied_function_modules(self) -> Tuple[str, ...]:
+        """Modules (and their submodules) whose functions are never loaded, even from an
+        allowed or trusted package: they read or write files, download or run code, and a
+        file can choose a function's arguments (a partial's, a `FunctionTransformer`'s
+        `kw_args`). None here; each mixin adds its library's (e.g. SciPy "scipy.io")."""
+        return ()
+
+    def _denied_functions(self) -> Tuple[Any, ...]:
+        """Functions never loaded, as objects, for ones whose module is otherwise allowed
+        (`np.save`'s module is "numpy"). None here; NumPy adds its file functions."""
+        return ()
+
+    def _is_denied_function(self, obj: Any, module_name: Optional[str]) -> bool:
+        if any(obj is denied for denied in self._denied_functions()):
+            return True
+        return isinstance(module_name, str) and any(
+            module_name == prefix or module_name.startswith(prefix + ".")
+            for prefix in self._denied_function_modules()
+        )
+
+    def _serialize_function(self, func: Callable) -> Dict[str, str]:
+        """Serialize a Python function by its module and name. A function loading would
+        refuse (`_denied_functions`) is refused here already."""
+        reference = function_reference(func, self._function_module_candidates())
+        self._refuse_denied_at_save(func)
+        return reference
+
+    def _refuse_denied_at_save(self, func: Any) -> None:
+        if self._is_denied_function(func, getattr(func, "__module__", None)):
+            raise SerializationError(
+                f"Can't serialize {func!r}: functions that read or write files, download "
+                f"or run code are never loaded from a model file, so they aren't saved"
+            )
+
     def _deserialize_function(self, data: Dict[str, str]) -> Callable:
-        """
-        Deserialize a Python function from its module and name.
+        """A saved function, under this serializer's policy (see `_function_allowlist`)."""
+        return resolve_function(
+            require_fields(data, "function", ("module", "name")),
+            roots=self._allowed_function_roots(),
+            is_trusted=self._is_trusted_function_module,
+            is_function_object=self._is_function_object,
+            candidates=self._function_module_candidates(),
+            is_denied=self._is_denied_function,
+        )
 
-        The file names the module, so it is untrusted: the function is only looked up in a
-        module that is already imported and belongs to an allowed top-level package
-        (`_allowed_function_roots`), and only modules the user explicitly trusted
-        (`_is_trusted_function_module`) may be imported. Importing an arbitrary module would
-        run its import-time side effects. Private names, ``__main__`` modules and anything
-        that isn't a plain function, builtin, NumPy ufunc or a bound method the module exposes
-        by name (np.random.rand) are refused.
-
-        The function's own module (its ``__module__``) must be allowed the same way, since
-        allowed modules re-export functions from elsewhere: sklearn.datasets._base.makedirs
-        is os.makedirs, and sklearn.utils._testing.check_output is subprocess.check_output.
+    def _function_tags(self) -> Set[str]:
+        """Type tags a saved function may have: the tags whose loader is a function loader
+        under the allowlist. A `partial`'s (or a scorer's) function must have one of them, so
+        a file can't make it some other callable. NumPy adds its ufuncs and array functions.
         """
-        module_name, name = data.get("module"), data.get("name")
-        obj = None
+        return {"function", "builtin_function_or_method", "method"}
+
+    # --- Typed payloads: an object saved as a typed dict of its parts ---
+    def _to_typed_payload(self, key: str, parts: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        `{key: parts, "types", "dtypes"}`: a dict of an object's parts saved as a typed dict,
+        so each part is saved and restored like any other value (arrays, NumPy scalars,
+        RandomState, tuples...). The shape of the `partial` and `cv_splitter` tags.
+        """
+        return {
+            key: self.convert_to_serializable(parts),
+            "types": self._get_nested_types(parts),
+            "dtypes": self._get_nested_dtypes(parts),
+        }
+
+    def _from_typed_payload(self, key: str, value: Any) -> Dict[str, Any]:
+        """Inverse of `_to_typed_payload`: the restored parts dict."""
+        if not isinstance(value, dict) or not isinstance(value.get(key), dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        try:
+            parts = self.convert_from_serializable(
+                value[key], value.get("types", "dict"), value.get("dtypes")
+            )
+        except DeserializationError:
+            raise
+        except (TypeError, ValueError, OverflowError) as e:
+            # A value that doesn't fit its own type entry (e.g. null typed as float).
+            raise DeserializationError(f"Invalid {key} in the model file: {e}") from e
+        if not isinstance(parts, dict):
+            raise DeserializationError(f"Invalid {key} in the model file")
+        return parts
+
+    def _serialize_partial(self, value: functools.partial) -> Dict[str, Any]:
+        """
+        Serialize a `functools.partial` (e.g. HistGradientBoosting's categorical
+        `_preprocessor` holds `FunctionTransformer(partial(check_array, ...))`) as a typed dict
+        of its function, positional args and keywords, so each part is saved and restored like
+        any other value. The function must be one `_deserialize_function` can load: a partial
+        is a way of calling a function, not of storing other callable objects.
+
+        Only keyword arguments are saved: a positional one would let a file fix an argument
+        the estimator never passes itself, such as `np.save`'s path. scikit-learn's own
+        partials take keywords only. `args` is still written, always empty, for older readers.
+        """
+        if value.args:
+            raise SerializationError(
+                f"Can't serialize {value!r}: a partial with positional arguments can't be "
+                f"saved; pass them as keywords (partial(func, name=value))"
+            )
+        parts = {
+            "func": value.func,
+            "args": list(value.args),
+            "keywords": dict(value.keywords),
+        }
+        typed = self._to_typed_payload("partial", parts)
+        types = typed["types"]
+        func_type = types["dict"]["func"] if isinstance(types, dict) else None
+        if func_type not in self._function_tags():
+            raise SerializationError(
+                f"Can't serialize {value!r}: a partial's function must be a function, not "
+                f"{type(value.func).__name__}"
+            )
+        return typed
+
+    def _deserialize_partial(self, value: Any) -> functools.partial:
+        """
+        Inverse of `_serialize_partial`. The function goes through the same allowlist as any
+        function reference (`_deserialize_function`); its tag is checked first, so the file
+        can't make it some other callable. The keywords are the file's, as for a
+        `FunctionTransformer`'s `kw_args`; positional args are refused, as at save.
+        """
+        types = value.get("types") if isinstance(value, dict) else None
+        part_types = types.get("dict") if isinstance(types, dict) else None
+        func_type = part_types.get("func") if isinstance(part_types, dict) else None
+        if func_type not in self._function_tags() or not isinstance(
+            value.get("partial"), dict
+        ):
+            raise DeserializationError(
+                f"Invalid functools.partial in the model file (function type {func_type!r})"
+            )
+        parts = self._from_typed_payload("partial", value)
+        func, args, keywords = (
+            parts.get("func"),
+            parts.get("args", []),
+            parts.get("keywords", {}),
+        )
         if (
-            isinstance(module_name, str)
-            and isinstance(name, str)
-            and not name.startswith("_")
-            and "__main__" not in module_name.split(".")
+            not callable(func)
+            or not isinstance(args, (list, tuple))
+            or not isinstance(keywords, dict)
+            or not all(isinstance(k, str) for k in keywords)
         ):
-            module: Optional[ModuleType] = None
-            if self._is_trusted_function_module(module_name):
-                module = importlib.import_module(module_name)
-            elif module_name.split(".")[0] in self._allowed_function_roots():
-                module = sys.modules.get(module_name)
-            obj = getattr(module, name, None) if module is not None else None
-        if not (
-            inspect.isfunction(obj)
-            or inspect.isbuiltin(obj)
-            or isinstance(obj, np.ufunc)
-            or inspect.ismethod(obj)
-        ):
+            raise DeserializationError("Invalid functools.partial in the model file")
+        if args:
             raise DeserializationError(
-                f"function '{module_name}.{name}' is not allowed; pass "
-                f"trusted_function_modules=[...] to permit it"
+                "Invalid functools.partial in the model file: positional arguments are "
+                "never loaded, only keywords"
             )
-        own_module = getattr(obj, "__module__", None) or _find_function_module(obj)
-        if not (
-            isinstance(own_module, str)
-            and "__main__" not in own_module.split(".")
-            and (
-                self._is_trusted_function_module(own_module)
-                or own_module.split(".")[0] in self._allowed_function_roots()
-            )
-        ):
-            raise DeserializationError(
-                f"function '{module_name}.{name}' is defined in '{own_module}', which is "
-                f"not allowed; pass trusted_function_modules=[...] to permit it"
-            )
-        return obj
+        return functools.partial(func, **keywords)
+
+    # --- Type maps (save side; the load side is _deserialize_typed_dict and the handlers) ---
+    def _node_type(self, item: Any) -> Any:
+        """
+        Hook: the type tag of a value a mixin knows (e.g. "MaskedArray", "csr_matrix", an
+        estimator's class name), or None to let `_get_nested_types` tag it as a container or
+        by its type name. An override checks its own types after `super()._node_type(item)`
+        returns None, so lower layers' tags come first.
+        """
+        return None
+
+    def _typed_dict_tag(self, item: dict) -> Optional[str]:
+        """
+        Hook: the tag of a dict subclass that is always saved typed and comes back as that
+        class (e.g. "Bunch"), so `_get_dict_types` writes {tag: {key: type}}; None otherwise.
+        """
+        return None
+
+    def _get_dtype(self, value: Any) -> Any:
+        """
+        Hook: the dtype entry of a top-level value in the dtypes map, or None for no entry.
+        A non-empty list gets "" (no hint); NumPy gives arrays and lists of numbers theirs.
+        """
+        if isinstance(value, (list, tuple)) and value:
+            return ""
+        return None
+
+    def _get_nested_types(self, item: Any, in_dict: bool = False) -> Any:
+        """
+        Recursively determine the type of elements within nested lists and dicts.
+
+        Parameters
+        ----------
+        item : Any
+            The item to inspect for nested types.
+        in_dict : bool
+            Whether `item` sits inside a typed dict, where a tuple is typed {"tuple": [...]}
+            so it comes back as a tuple. Elsewhere a tuple is typed as a tuple of its
+            elements' types, which formats save as a list, as before v4.
+
+        Returns
+        -------
+        Any
+            A nested list representing the types of elements in the input item.
+
+        Examples
+        ---------
+
+        [1, [1, 2, [1, 2, 3]], 2] -> ['int',['int','int','ndarray'],'int']
+        {"a": np.zeros(2), "b": (1, 2)} -> {"dict": {"a": "ndarray", "b": {"tuple": ["int", "int"]}}}
+        {"a": 1, "b": [1.0, 2.0]} -> "dict"
+
+        """
+        # Before the container checks: the mixins' own types (a dok_matrix is a dict subclass,
+        # a list of estimators is a collection, ...).
+        tag = self._node_type(item)
+        if tag is not None:
+            return tag
+
+        if isinstance(item, dict):
+            return self._get_dict_types(item)
+
+        if isinstance(item, (set, frozenset)):
+            return self._get_set_types(item)
+
+        # Handle tuples explicitly
+        if isinstance(item, tuple):
+            if in_dict:
+                return {"tuple": [self._get_nested_types(s, True) for s in item]}
+            return tuple(self._get_nested_types(subitem) for subitem in item)
+
+        # Handle lists; a UserList is saved as its plain list (see convert_to_serializable).
+        if isinstance(item, UserList):
+            item = item.data
+        if isinstance(item, list):
+            return [self._get_nested_types(subitem, in_dict) for subitem in item]
+
+        # Return the type name if it's not a list or it's an empty list
+        return type(item).__name__
+
+    def _get_set_types(self, item: Union[set, frozenset]) -> Any:
+        """Type of a set, saved as a list in `_set_items` order: "set"/"frozenset" when its
+        elements are plain JSON values, else {"set": [element types]} so they're restored.
+        """
+        kind = "frozenset" if isinstance(item, frozenset) else "set"
+        element_types = [self._get_nested_types(e, True) for e in _set_items(item)]
+        if all(_is_plain_type(t) for t in element_types):
+            return kind
+        return {kind: element_types}
+
+    def _get_dict_types(self, item: dict) -> Any:
+        """
+        Type of a dict: {"dict": {key: type}} when a value needs restoring on load, plus
+        {"key_types": {key: type}} for its non-string keys, which are saved as text (see
+        `_key_to_text`); "dict" when every key is a string and every value plain JSON. A dict
+        subclass with a `_typed_dict_tag` (a Bunch) is always typed {tag: {...}}, so it comes
+        back as that class.
+        """
+        value_types = {
+            self._key_to_text(key): self._get_nested_types(value, in_dict=True)
+            for key, value in item.items()
+        }
+        key_types = {
+            self._key_to_text(key): self._get_nested_types(key)
+            for key in item
+            if not isinstance(key, str)
+        }
+        tag = self._typed_dict_tag(item)
+        if tag is not None:
+            return {tag: value_types}
+        if key_types:
+            return {"dict": value_types, "key_types": key_types}
+        if all(_is_plain_type(t) for t in value_types.values()):
+            return "dict"
+        return {"dict": value_types}
+
+    def _get_nested_dtypes(self, item: Any) -> Any:
+        """dtypes for the values of a typed dict, mirroring it: a dict of them for a nested
+        dict, a list of them for a list. None when nothing inside needs one. NumPy adds the
+        arrays' dtypes (a masked array or sparse matrix records its own).
+        """
+        if isinstance(item, dict):
+            dtypes = {
+                self._key_to_text(key): dtype
+                for key, value in item.items()
+                if (dtype := self._get_nested_dtypes(value)) is not None
+            }
+            return dtypes or None
+        if isinstance(item, (list, tuple)):
+            dtypes_list = [self._get_nested_dtypes(value) for value in item]
+            return dtypes_list if any(d is not None for d in dtypes_list) else None
+        return None
+
+    def _get_type_maps(self, values_dict: dict) -> tuple[dict, dict]:
+        """
+        Given a dict of raw values (e.g. model attributes or params),
+        builds the corresponding types/dtypes maps.
+        """
+        types_map = {
+            key: self._get_nested_types(value) for key, value in values_dict.items()
+        }
+        dtypes_map = {}
+        for key, value in values_dict.items():
+            # A top-level tuple never gets a dtype entry.
+            if not isinstance(value, tuple):
+                dtype = self._get_dtype(value)
+                if dtype is not None:
+                    dtypes_map[key] = dtype
+
+        # A typed dict's dtypes mirror its values (see _get_nested_dtypes).
+        for key, value in values_dict.items():
+            if isinstance(types_map[key], dict):
+                dict_dtypes = self._get_nested_dtypes(value)
+                if dict_dtypes is not None:
+                    dtypes_map[key] = dict_dtypes
+
+        return types_map, dtypes_map
 
     def _deserialize_typed_dict(
         self,
@@ -355,6 +679,16 @@ class SerializerMixin:
             for k, v in value.items()
         }
 
+    def _numeric_key_kind(self, key_type: str) -> Optional[str]:
+        """Hook: "int" or "float" for a numeric dict key's type tag, else None. Here by name
+        ("int", "float"); NumPy's mixin knows its scalar types whatever their name
+        (np.longlong is "longlong" on Linux)."""
+        if key_type.startswith(("int", "uint")):
+            return "int"
+        if key_type.startswith("float"):
+            return "float"
+        return None
+
     def _text_to_key(self, text: str, key_type: str) -> Any:
         """Inverse of `_key_to_text` for a key of type `key_type` (e.g. "int", "float64",
         "bool", "NoneType"): the text is parsed, then restored with that type's handler.
@@ -362,11 +696,12 @@ class SerializerMixin:
         try:
             if key_type == "NoneType" and text == "None":
                 return None
+            kind = self._numeric_key_kind(key_type)
             if key_type in ("bool", "bool_") and text in ("True", "False"):
                 parsed: Any = text == "True"
-            elif key_type.startswith(("int", "uint")):
+            elif kind == "int":
                 parsed = int(text)
-            elif key_type.startswith("float"):
+            elif kind == "float":
                 parsed = float(text)
             else:
                 raise ValueError("unsupported key type")
@@ -406,11 +741,41 @@ class SerializerMixin:
         return value
 
     # --- Handlers ---
+    def _handler_tables(self):
+        """The save list and the tag -> handler lookup, built once per serializer.
+
+        Rebuilding them for every converted value took a large share of save and load time.
+        They're built on first use, not in __init__ (the mixins have none, and a
+        serializer's load tags may come from state its __init__ sets up, like
+        SklearnSerializer's estimator registry), from `_get_serializer_handlers` / `_get_deserializer_handlers`, so overriding
+        those still works. The first handler listed for a tag wins, as in the list walk this
+        replaces.
+        """
+        tables = self.__dict__.get("_handler_tables_cache")
+        if tables is None:
+            load: Dict[str, Callable] = {}
+            for tag, handler in self._get_deserializer_handlers():
+                load.setdefault(tag, handler)
+            tables = (tuple(self._get_serializer_handlers()), load)
+            self._handler_tables_cache = tables
+        return tables
+
+    def __getstate__(self):
+        """Pickle and copy a serializer without its cached handler tables: they hold
+        lambdas, which can't be pickled, and they're bound to this instance, so a copy
+        would keep calling the original. The copy rebuilds them on first use."""
+        state = self.__dict__.copy()
+        state.pop("_handler_tables_cache", None)
+        return state
+
     def _get_serializer_handlers(self):
         """Each mixin extends this list."""
         return [
             (slice, self._serialize_slice),
+            ((set, frozenset), self._serialize_set),
             (type, self._serialize_type),
+            # Callable: before the generic function handler.
+            (functools.partial, self._serialize_partial),
             (Callable, self._serialize_function),
         ]
 
@@ -420,290 +785,33 @@ class SerializerMixin:
             ("float", float),
             ("int", int),
             ("slice", self._deserialize_slice),
+            ("set", self._deserialize_set),
+            ("frozenset", self._deserialize_frozenset),
             ("str", str),
             ("type", self._deserialize_type),
-            ("tuple", tuple),
+            ("tuple", self._deserialize_tuple),
             ("dict", self._deserialize_dict),
+            ("partial", self._deserialize_partial),
             ("function", self._deserialize_function),
-            # NumPy ufuncs (np.log1p, scipy.special.expit) and C builtins (abs) are tagged by
-            # their own type name, and bound methods (np.random.rand) "method";
-            # _deserialize_function accepts them under the allowlist.
-            ("ufunc", self._deserialize_function),
+            # C builtins (abs) are tagged by their own type name, and bound methods
+            # (np.random.rand) "method"; _deserialize_function accepts them under the
+            # allowlist. NumPy adds "ufunc".
             ("builtin_function_or_method", self._deserialize_function),
             ("method", self._deserialize_function),
         ]
 
 
-class NumpySerializerMixin(SerializerMixin):
-    # --- Helpers ---
-    def _get_dtype(self, value: Any) -> Any:
-        """
-        Get the dtype of a numpy array, otherwise return empty string. A list of arrays gets
-        one dtype per element (see `_get_element_dtypes`).
-        """
-        if isinstance(value, np.ndarray):
-            return str(value.dtype)  # Get the actual numpy dtype
-        elif isinstance(value, (list, tuple)) and value:
-            # If it's a list/tuple that will become an ndarray, check its elements
-            first_elem = value[0]
-            if isinstance(first_elem, np.ndarray):
-                return self._get_element_dtypes(value)
-            if isinstance(first_elem, (int, np.integer)):
-                return "int32"  # Use int32 for integer lists
-            elif isinstance(first_elem, (float, np.floating)):
-                return "float64"  # Use float64 for float lists
-        return ""
-
-    def _get_element_dtypes(self, value: Any) -> Any:
-        """
-        One dtype per element of a list of arrays (e.g. MLP's `coefs_`), None for non-array
-        elements, so a float32 model isn't widened to float64 on load. Written only when an
-        array's values alone would rebuild it with another dtype (float32, int8, uint*, ...);
-        otherwise "", as before, because openmodels 0.2.2 can't read a dtype list. Arrays of
-        other kinds (object, strings) are rebuilt from their values, as before.
-        """
-
-        def inferred(array: np.ndarray) -> np.dtype:
-            # What np.array() makes of the array's values: float64 for floats, the default
-            # int for ints, bool for bools.
-            return (
-                np.array(array.ravel()[:1].tolist()).dtype
-                if array.size
-                else np.dtype(float)
-            )
-
-        if not any(
-            isinstance(v, np.ndarray)
-            and v.dtype.kind in "biuf"
-            and v.dtype != inferred(v)
-            for v in value
-        ):
-            return ""
-        return [str(v.dtype) if isinstance(v, np.ndarray) else None for v in value]
-
-    # --- NumPy specific serializers/deserializers ---
-    def _serialize_ndarray(self, value: np.ndarray):
-        return self.convert_to_serializable(value.tolist())
-
-    def _deserialize_ndarray(self, value, value_dtype=None):
-        """
-        Rebuild an array from its nested lists and the `str(dtype)` written next to it. A
-        structured dtype (e.g. HDBSCAN's `_single_linkage_tree_`) is written as a list of
-        `(name, type)` tuples, which is a plain literal: it's parsed with `ast.literal_eval`
-        (never `eval`), and each row goes back to a tuple, as NumPy requires for records.
-        Only 1-D structured arrays are supported, which is what scikit-learn stores.
-        """
-        if value_dtype and value_dtype.startswith("["):
-            try:
-                dtype = np.dtype(ast.literal_eval(value_dtype))
-            except (ValueError, TypeError, SyntaxError) as e:
-                raise DeserializationError(
-                    f"Invalid structured dtype {value_dtype!r}: {e}"
-                ) from e
-            return np.array([tuple(row) for row in value], dtype=dtype)
-        return np.array(value, dtype=(value_dtype or None))
-
-    def _serialize_generic(self, value: np.generic):
-        return value.item()
-
-    def _deserialize_randomstate(self, value):
-        rs = np.random.RandomState()
-        rs.set_state(tuple(value))
-        return rs
-
-    def _serialize_numpy_function(self, value):
-        # NumPy array functions (np.std, np.linalg.norm, ...). The module is recorded because
-        # the name alone can't find submodule functions (and np.fft is a module, not np.fft.fft).
-        name = getattr(value, "__name__", None)
-        if not isinstance(name, str):
-            raise SerializationError(
-                f"Can't serialize NumPy function {value!r}: no name"
-            )
-        return {"numpy_function": name, "module": value.__module__}
-
-    def _deserialize_numpy_function(self, value, value_dtype=None):
-        """
-        Resolve a NumPy array function by name, from its recorded module (`"numpy"` for files
-        written before the module was recorded). Only already-imported `numpy` modules are
-        searched (nothing is imported), private names are refused, and the result must be a
-        NumPy array function, which rules out modules (e.g. `np.fft`), classes and the like.
-        """
-        name = value.get("numpy_function")
-        module_name = value.get("module", "numpy")
-        obj = None
-        if (
-            isinstance(name, str)
-            and not name.startswith("_")
-            and isinstance(module_name, str)
-            and module_name.split(".")[0] == "numpy"
-        ):
-            obj = getattr(sys.modules.get(module_name), name, None)
-        if not isinstance(obj, _NUMPY_ARRAY_FUNCTION_TYPE):
-            raise DeserializationError(
-                f"Unknown NumPy function '{module_name}.{name}' in the model file"
-            )
-        return obj
-
-    # --- Handlers ---
-    def _get_serializer_handlers(self):
-        return [
-            (np.ndarray, self._serialize_ndarray),
-            (np.generic, self._serialize_generic),
-            (np.dtype, str),
-            (type(np.dtype("float64")), str),
-            (
-                np.random.RandomState,
-                lambda v: [self.convert_to_serializable(x) for x in v.get_state()],
-            ),
-            (type(np.mean), self._serialize_numpy_function),
-        ] + super()._get_serializer_handlers()
-
-    def _get_deserializer_handlers(self):
-        return [
-            ("ndarray", self._deserialize_ndarray),
-            ("generic", lambda v: np.array(v).item()),
-            *_NUMPY_SCALAR_TYPES.items(),
-            ("dtype", np.dtype),
-            ("Float64DType", np.dtype),
-            ("RandomState", self._deserialize_randomstate),
-            ("_ArrayFunctionDispatcher", self._deserialize_numpy_function),
-        ] + super()._get_deserializer_handlers()
+# NumpySerializerMixin and ScipySerializerMixin were defined here up to 0.3. They now live in
+# openmodels.serializers.mixins and stay importable from here. The import is lazy (PEP 562,
+# module __getattr__): those modules import SerializerMixin from this one, so importing them
+# here, at the top or the bottom, would be circular.
+_MOVED_TO_MIXINS = {
+    "NumpySerializerMixin": "openmodels.serializers.mixins.numpy",
+    "ScipySerializerMixin": "openmodels.serializers.mixins.scipy",
+}
 
 
-class ScipySerializerMixin(SerializerMixin):
-    # --- SciPy specific serializers/deserializers  ---
-    def _serialize_csr_matrix(self, value: csr_matrix):
-        csr_value = csr_matrix(value)
-        return {
-            "data": self.convert_to_serializable(csr_value.data),
-            "indptr": self.convert_to_serializable(csr_value.indptr.astype(np.int32)),
-            "indices": self.convert_to_serializable(csr_value.indices.astype(np.int32)),
-            "shape": self.convert_to_serializable(csr_value.shape),
-            "dtype": str(csr_value.data.dtype),
-        }
-
-    def _deserialize_csr_matrix(self, value, value_dtype=None):
-        dtype = value.get("dtype", None) or value_dtype or np.float64
-        matrix = csr_matrix(
-            (
-                np.array(value["data"], dtype=dtype),
-                np.array(value["indices"], dtype=np.int32),
-                np.array(value["indptr"], dtype=np.int32),
-            ),
-            shape=tuple(value["shape"]),
-        )
-        # The constructor only checks the index arrays' lengths; scipy's C++ kernels (e.g. a
-        # matrix-vector product at predict) then read x[indices[j]] unchecked. The full check
-        # also range-checks every column index and that indptr is non-decreasing.
-        matrix.check_format(full_check=True)
-        return matrix
-
-    def _serialize_interp1d(self, value: interp1d):
-        fill_value = getattr(value, "fill_value", np.nan)
-        if isinstance(fill_value, np.ndarray):
-            fill_value = self.convert_to_serializable(fill_value)
-        return {
-            "x": self.convert_to_serializable(value.x),
-            "y": self.convert_to_serializable(value.y),
-            "kind": getattr(value, "_kind", "linear"),
-            "fill_value": fill_value,
-            "bounds_error": getattr(value, "bounds_error", None),
-            "assume_sorted": getattr(value, "assume_sorted", False),
-            "axis": getattr(value, "axis", -1),
-            "copy": getattr(value, "copy", True),
-        }
-
-    def _deserialize_interp1d(self, value, value_dtype=None):
-        return interp1d(
-            x=value["x"],
-            y=value["y"],
-            kind=value["kind"],
-            fill_value=value["fill_value"],
-            bounds_error=value["bounds_error"],
-            assume_sorted=value["assume_sorted"],
-            axis=value["axis"],
-            copy=value["copy"],
-        )
-
-    def _serialize_scipy_dist(self, value: rv_frozen):
-        # Continuous and discrete frozen distributions (uniform(0, 1), randint(1, 10), ...).
-        return {
-            "dist_name": value.dist.name,
-            "args": self.convert_to_serializable(value.args),
-            "kwargs": self.convert_to_serializable(value.kwds),
-        }
-
-    def _deserialize_scipy_dist(self, value, value_dtype=None):
-        """
-        Rebuild a frozen distribution by calling the named `scipy.stats` distribution generator
-        with the stored args. The name comes from the file, so it must name a distribution
-        generator (`rv_continuous`/`rv_discrete` instance), never any other `scipy.stats`
-        callable (e.g. `describe`), and private names are refused.
-        """
-        name = value.get("dist_name")
-        generator = (
-            getattr(scipy.stats, name, None)
-            if isinstance(name, str) and not name.startswith("_")
-            else None
-        )
-        if not isinstance(
-            generator, (scipy.stats.rv_continuous, scipy.stats.rv_discrete)
-        ):
-            raise DeserializationError(
-                f"Unknown distribution '{name}' in the model file"
-            )
-        return generator(*value.get("args", []), **value.get("kwargs", {}))
-
-    def _restore_dict_value(self, value: Any) -> Any:
-        # Distributions sit inside dict params (RandomizedSearchCV's param_distributions),
-        # whose values have no type tags; they're recognised by their exact saved shape.
-        if isinstance(value, dict) and set(value) == _SCIPY_DIST_KEYS:
-            return self._deserialize_scipy_dist(value)
-        return super()._restore_dict_value(value)
-
-    def _serialize_bspline(self, spline: BSpline) -> Dict[str, Any]:
-        """
-        Serialize a scipy.interpolate.BSpline object.
-        """
-        return {
-            "t": spline.t.tolist(),  # Knots
-            "c": spline.c.tolist(),  # Coefficients
-            "k": spline.k,  # Degree
-            "extrapolate": spline.extrapolate,
-        }
-
-    def _deserialize_bspline(self, data: Dict[str, Any]) -> BSpline:
-        """
-        Deserialize a dictionary back into a scipy.interpolate.BSpline object.
-        """
-        return BSpline(
-            t=np.array(data["t"]),
-            c=np.array(data["c"]),
-            k=data["k"],
-            extrapolate=data["extrapolate"],
-        )
-
-    # --- Handlers ---
-    def _get_serializer_handlers(self):
-        return [
-            (BSpline, self._serialize_bspline),
-            # csr_matrix is the only sparse container openmodels round-trips on the wire, but
-            # any scipy sparse container (the older *_matrix family or the newer array-API
-            # *_array family) is accepted here - _serialize_csr_matrix normalizes it to csr via
-            # the csr_matrix(value) constructor, which accepts any sparse-like input.
-            (
-                (csr_matrix, csc_matrix, csr_array, csc_array),
-                self._serialize_csr_matrix,
-            ),
-            (interp1d, self._serialize_interp1d),
-            (rv_frozen, self._serialize_scipy_dist),
-        ] + super()._get_serializer_handlers()
-
-    def _get_deserializer_handlers(self):
-        return [
-            ("BSpline", self._deserialize_bspline),
-            ("csr_matrix", self._deserialize_csr_matrix),
-            ("interp1d", self._deserialize_interp1d),
-            ("rv_continuous_frozen", self._deserialize_scipy_dist),
-            ("rv_discrete_frozen", self._deserialize_scipy_dist),
-        ] + super()._get_deserializer_handlers()
+def __getattr__(name: str) -> Any:
+    if name in _MOVED_TO_MIXINS:
+        return getattr(importlib.import_module(_MOVED_TO_MIXINS[name]), name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

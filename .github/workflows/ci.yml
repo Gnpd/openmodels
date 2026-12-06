@@ -20,20 +20,34 @@ jobs:
     outputs:
       matrix: ${{ steps.set-matrix.outputs.matrix }}
     steps:
+      # Each entry is a Python version and the tests it runs (`markers` is a pytest -m
+      # expression; empty runs the whole default suite). A pull request runs everything but the
+      # conformance checks (~80% of the tests) on the older versions and the full suite on the
+      # newest; a push runs the full suite once.
       - id: set-matrix
+        env:
+          PR_MATRIX: >-
+            [{"python-version": "3.11", "scope": "tiers", "markers": "not conformance"},
+            {"python-version": "3.12", "scope": "tiers", "markers": "not conformance"},
+            {"python-version": "3.13", "scope": "tiers", "markers": "not conformance"},
+            {"python-version": "3.14", "scope": "tiers", "markers": "not conformance"},
+            {"python-version": "3.15", "scope": "full", "markers": ""}]
+          PUSH_MATRIX: >-
+            [{"python-version": "3.11", "scope": "full", "markers": ""}]
         run: |
           if [ "${{ github.event_name }}" == "pull_request" ]; then
-            echo 'matrix=["3.10","3.11","3.12","3.13"]' >> "$GITHUB_OUTPUT"
+            echo "matrix=$PR_MATRIX" >> "$GITHUB_OUTPUT"
           else
-            echo 'matrix=["3.11"]' >> "$GITHUB_OUTPUT"
+            echo "matrix=$PUSH_MATRIX" >> "$GITHUB_OUTPUT"
           fi
 
   test:
+    name: test (${{ matrix.python-version }}, ${{ matrix.scope }})
     needs: setup
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ${{ fromJson(needs.setup.outputs.matrix) }}
+        include: ${{ fromJson(needs.setup.outputs.matrix) }}
     env:
       # Pin BLAS/LAPACK to a single thread so numerical routines (e.g. ARPACK eigensolvers
       # used by SpectralEmbedding) are bit-reproducible across runs. Without this,
@@ -75,8 +89,12 @@ jobs:
           echo "Black version:"
           poetry run black --version
 
-      - name: Run tests
-        run: poetry run pytest
+      # In parallel, one worker per core (scikit-learn's test setup divides the BLAS/OpenMP
+      # threads among them). The sweep and third-party suites stay deselected either way.
+      - name: Run tests (${{ matrix.scope }})
+        env:
+          MARKERS: ${{ matrix.markers }}
+        run: poetry run pytest -n auto ${MARKERS:+-m "$MARKERS"} test
 
       - name: Run type checking
         run: poetry run mypy openmodels

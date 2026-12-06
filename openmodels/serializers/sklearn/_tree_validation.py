@@ -24,9 +24,11 @@ Two levels, because some invariants need context the node arrays don't have:
 All checks are vectorized: loading a large forest stays fast.
 """
 
+import functools
 from typing import Any, Optional
 
 import numpy as np
+from sklearn.compose import ColumnTransformer
 from sklearn.ensemble import (
     BaseEnsemble,
     HistGradientBoostingClassifier,
@@ -37,7 +39,9 @@ from sklearn.ensemble._bagging import BaseBagging
 from sklearn.ensemble._forest import BaseForest
 from sklearn.ensemble._gb import BaseGradientBoosting
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
+from sklearn.preprocessing import FunctionTransformer, OrdinalEncoder
 from sklearn.tree._tree import Tree
+from sklearn.utils.validation import check_array
 
 from openmodels.exceptions import DeserializationError
 
@@ -226,6 +230,57 @@ def _sub_estimator_width(est: Any, owner: Any) -> Optional[int]:
     return None
 
 
+def _is_check_array_partial(func: Any) -> bool:
+    return (
+        isinstance(func, functools.partial)
+        and func.func is check_array
+        and not func.args
+    )
+
+
+def _hgb_preprocessor_width(model: Any, preprocessor: Any) -> int:
+    """
+    Output width of HistGradientBoosting's `_preprocessor`, which `fit` builds (with
+    categorical features) as a `ColumnTransformer` of an `OrdinalEncoder` on the categorical
+    columns and a `FunctionTransformer(partial(check_array, ...))` on the rest, each selected
+    by a boolean mask, remainder dropped. Both map each column to one column, so the width is
+    the number of selected columns. Anything else is rejected: its width can't be known without
+    running it on the input, and an overestimate would let a split read past `X`'s columns.
+    """
+    name = type(model).__name__
+
+    def fail() -> None:
+        _fail(
+            f"{name}._preprocessor isn't the ColumnTransformer HistGradientBoosting builds "
+            f"for categorical features"
+        )
+
+    if not isinstance(preprocessor, ColumnTransformer):
+        fail()
+    n_input = _as_int(
+        getattr(preprocessor, "n_features_in_", None), f"{name}._preprocessor width"
+    )
+    width = 0
+    for entry in getattr(preprocessor, "transformers_", None) or []:
+        # Loaded entries are lists; scikit-learn accepts either.
+        if not (isinstance(entry, (tuple, list)) and len(entry) == 3):
+            fail()
+        _, transformer, columns = entry
+        if isinstance(transformer, str) and transformer == "drop":
+            continue
+        one_to_one = isinstance(transformer, OrdinalEncoder) or (
+            isinstance(transformer, FunctionTransformer)
+            and _is_check_array_partial(transformer.func)
+        )
+        mask = np.asarray(columns)
+        if not one_to_one or mask.dtype != bool or mask.shape != (n_input,):
+            fail()
+        width += int(mask.sum())
+    if width < 1:
+        fail()
+    return width
+
+
 def _validate_hist_gradient_boosting(model: Any) -> None:
     predictors = getattr(model, "_predictors", None)
     if not predictors:
@@ -241,13 +296,7 @@ def _validate_hist_gradient_boosting(model: Any) -> None:
     width = _n_features_in(model)
     preprocessor = getattr(model, "_preprocessor", None)
     if preprocessor is not None:
-        try:
-            width = len(preprocessor.get_feature_names_out())
-        except Exception as e:
-            raise DeserializationError(
-                f"Can't determine the output width of {type(model).__name__}._preprocessor "
-                f"({type(e).__name__}: {e}); {_CORRUPT}."
-            ) from e
+        width = _hgb_preprocessor_width(model, preprocessor)
 
     is_categorical = None
     bin_mapper = getattr(model, "_bin_mapper", None)

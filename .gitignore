@@ -52,7 +52,6 @@ poetry.lock
 
 # Testing #
 ###########
-test/temp/*.json
 .coverage
 .coverage.*
 CLAUDE.md

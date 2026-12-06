@@ -1,0 +1,327 @@
+{
+ "environment": {
+  "machine": "ARM64",
+  "numpy": "2.4.6",
+  "python": "3.11.9",
+  "scipy": "1.17.1",
+  "sklearn": "1.9.1"
+ },
+ "expected": [
+  243.17413775200905,
+  -80.85099289802011,
+  125.67881744959703,
+  124.11346818043512,
+  287.9540212038019
+ ],
+ "input": {
+  "array": [
+   [
+    1.5327792143584575,
+    1.469358769900285,
+    -0.1871838500258336
+   ],
+   [
+    0.05616534222974544,
+    -1.1651498407833565,
+    -0.31155253212737266
+   ],
+   [
+    1.4940790731576061,
+    -0.20515826376580087,
+    0.33367432737426683
+   ],
+   [
+    1.8675579901499675,
+    -0.977277879876411,
+    2.240893199201458
+   ],
+   [
+    1.4805147914344245,
+    1.8675589604265699,
+    1.9229420264803851
+   ]
+  ]
+ },
+ "method": "predict",
+ "model": {
+  "attribute_dtypes": {
+   "cv_results_": {
+    "mean_fit_time": "float64",
+    "mean_score_time": "float64",
+    "mean_test_score": "float64",
+    "rank_test_score": "int32",
+    "split0_test_score": "float64",
+    "split1_test_score": "float64",
+    "split2_test_score": "float64",
+    "std_fit_time": "float64",
+    "std_score_time": "float64",
+    "std_test_score": "float64"
+   }
+  },
+  "attribute_types": {
+   "best_estimator_": "Ridge",
+   "best_index_": "int64",
+   "best_params_": {
+    "dict": {
+     "alpha": "float64"
+    }
+   },
+   "best_score_": "float64",
+   "cv_results_": {
+    "dict": {
+     "mean_fit_time": "ndarray",
+     "mean_score_time": "ndarray",
+     "mean_test_score": "ndarray",
+     "param_alpha": "MaskedArray",
+     "params": [
+      {
+       "dict": {
+        "alpha": "float64"
+       }
+      },
+      {
+       "dict": {
+        "alpha": "float64"
+       }
+      },
+      {
+       "dict": {
+        "alpha": "float64"
+       }
+      }
+     ],
+     "rank_test_score": "ndarray",
+     "split0_test_score": "ndarray",
+     "split1_test_score": "ndarray",
+     "split2_test_score": "ndarray",
+     "std_fit_time": "ndarray",
+     "std_score_time": "ndarray",
+     "std_test_score": "ndarray"
+    }
+   },
+   "multimetric_": "bool",
+   "n_splits_": "int",
+   "refit_time_": "float"
+  },
+  "attributes": {
+   "best_estimator_": {
+    "attribute_dtypes": {
+     "coef_": "float64"
+    },
+    "attribute_types": {
+     "coef_": "ndarray",
+     "intercept_": "float64",
+     "n_features_in_": "int",
+     "n_iter_": "NoneType",
+     "solver_": "str"
+    },
+    "attributes": {
+     "coef_": [
+      91.59757909108586,
+      71.17834267977759,
+      10.05814330040597
+     ],
+     "intercept_": 0.07147237922038485,
+     "n_features_in_": 3,
+     "n_iter_": null,
+     "solver_": "cholesky"
+    },
+    "estimator_class": "Ridge",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "alpha": "float64",
+     "copy_X": "bool",
+     "fit_intercept": "bool",
+     "max_iter": "NoneType",
+     "positive": "bool",
+     "random_state": "NoneType",
+     "solver": "str",
+     "tol": "float"
+    },
+    "params": {
+     "alpha": 0.15676677195506075,
+     "copy_X": true,
+     "fit_intercept": true,
+     "max_iter": null,
+     "positive": false,
+     "random_state": null,
+     "solver": "auto",
+     "tol": 0.0001
+    }
+   },
+   "best_index_": 0,
+   "best_params_": {
+    "alpha": 0.15676677195506075
+   },
+   "best_score_": 0.9999494538755526,
+   "cv_results_": {
+    "mean_fit_time": [
+     0.0006665388743082682,
+     0.0003333091735839844,
+     0.0003342628479003906
+    ],
+    "mean_score_time": [
+     0.0003333091735839844,
+     0.0,
+     0.0008420944213867188
+    ],
+    "mean_test_score": [
+     0.9999494538755526,
+     0.9989465795548492,
+     0.9998630609477855
+    ],
+    "param_alpha": {
+     "data": [
+      0.15676677195506075,
+      0.7257005721594281,
+      0.25766385746135895
+     ],
+     "dtype": "float64",
+     "mask": [
+      false,
+      false,
+      false
+     ],
+     "shape": [
+      3
+     ]
+    },
+    "params": [
+     {
+      "alpha": 0.15676677195506075
+     },
+     {
+      "alpha": 0.7257005721594281
+     },
+     {
+      "alpha": 0.25766385746135895
+     }
+    ],
+    "rank_test_score": [
+     1,
+     3,
+     2
+    ],
+    "split0_test_score": [
+     0.9999543501278565,
+     0.9991331956510303,
+     0.9998823879822849
+    ],
+    "split1_test_score": [
+     0.9999716447082074,
+     0.9993963859095613,
+     0.9999231941451846
+    ],
+    "split2_test_score": [
+     0.9999223667905938,
+     0.9983101571039559,
+     0.9997836007158872
+    ],
+    "std_fit_time": [
+     0.0004713141679983425,
+     0.00047137035374583886,
+     0.0004727190528981875
+    ],
+    "std_score_time": [
+     0.00047137035374583886,
+     0.0,
+     0.0006265850731320801
+    ],
+    "std_test_score": [
+     2.0413365818382032e-05,
+     0.0004626679371119547,
+     5.860450535953375e-05
+    ]
+   },
+   "multimetric_": false,
+   "n_splits_": 3,
+   "refit_time_": 0.0
+  },
+  "estimator_class": "RandomizedSearchCV",
+  "estimator_package": "sklearn",
+  "metadata": {
+   "created_at": "2026-12-05T13:25:10.267271+00:00",
+   "dependency_versions": {
+    "numpy": "2.4.6",
+    "python": "3.11.9",
+    "scipy": "1.17.1"
+   },
+   "domain": "sklearn",
+   "domain_version": "1.9.1",
+   "openmodels_format_version": 4.1,
+   "packages": {
+    "sklearn": "1.9.1"
+   },
+   "producer_name": "openmodels",
+   "producer_version": "0.2.3"
+  },
+  "param_dtypes": {},
+  "param_types": {
+   "cv": "int",
+   "error_score": "float",
+   "estimator": "Ridge",
+   "n_iter": "int",
+   "n_jobs": "NoneType",
+   "param_distributions": {
+    "dict": {
+     "alpha": "rv_continuous_frozen"
+    }
+   },
+   "pre_dispatch": "str",
+   "random_state": "int",
+   "refit": "bool",
+   "return_train_score": "bool",
+   "scoring": "NoneType",
+   "verbose": "int"
+  },
+  "params": {
+   "cv": 3,
+   "error_score": NaN,
+   "estimator": {
+    "estimator_class": "Ridge",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "alpha": "float",
+     "copy_X": "bool",
+     "fit_intercept": "bool",
+     "max_iter": "NoneType",
+     "positive": "bool",
+     "random_state": "NoneType",
+     "solver": "str",
+     "tol": "float"
+    },
+    "params": {
+     "alpha": 1.0,
+     "copy_X": true,
+     "fit_intercept": true,
+     "max_iter": null,
+     "positive": false,
+     "random_state": null,
+     "solver": "auto",
+     "tol": 0.0001
+    }
+   },
+   "n_iter": 3,
+   "n_jobs": null,
+   "param_distributions": {
+    "alpha": {
+     "args": [
+      0.001,
+      10.0
+     ],
+     "dist_name": "loguniform",
+     "kwargs": {}
+    }
+   },
+   "pre_dispatch": "2*n_jobs",
+   "random_state": 0,
+   "refit": true,
+   "return_train_score": false,
+   "scoring": null,
+   "verbose": 0
+  }
+ },
+ "serializer_kwargs": {}
+}

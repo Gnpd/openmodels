@@ -5,6 +5,194 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-06
+
+### Added
+
+- `openmodels.utils.estimator_checks`, for package authors: checks that an estimator works with
+  openmodels, laid out like scikit-learn's `sklearn.utils.estimator_checks`. `check_estimator`
+  and `parametrize_with_checks` run them all; `check_estimators_openmodels` saves and loads the
+  fitted estimator in every installed format and compares every inference method;
+  `check_inference_state_is_public` checks that inference needs only params and public fitted
+  attributes ending in `_` (the convention openmodels relies on, and the usual reason the round
+  trip fails); `check_inference_methods_known` makes sure a package's own inference methods are
+  compared too. See "Making Your Estimators OpenModels-Friendly" (`docs/estimator_checks.md`)
+- `SklearnSerializer(include_training_state=True)` also saves training state that's too large to
+  save by default and only needed to continue training a loaded model (`partial_fit`,
+  `warm_start`) exactly as the original would: an `MLPClassifier`/`MLPRegressor`'s optimizer
+  (Adam's moment arrays or SGD's velocities, one or two more copies of the weights). With it,
+  `partial_fit` on a loaded MLP continues exactly like the original; without it, it starts a fresh
+  optimizer. Off by default, so files only for prediction stay the same size. Other estimators'
+  training state is small and always saved
+- Options sweep (`task test:sweep`, or `pytest -m sweep`): every estimator's string options and
+  flipped booleans, one at a time, through save and load on every format, with the same output
+  comparison as the inference parity test. It also resumes training (`partial_fit`, `warm_start`)
+  on each option of the estimators whose training state is now saved, and compares the result
+  with the original. Slow, so it's deselected by default and runs in the scikit-learn
+  compatibility workflow
+
+### Changed
+
+- **Wire format v4.1:** same layout as v4, plus the new `partial`, `cv_splitter`, `_Scorer`,
+  `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` type tags and the sparse
+  `format`/`container`/`blocksize` keys. `openmodels_format_version` is now `4.1` (a number: the
+  minor part marks new tags or keys, the major part layout changes). openmodels 0.2.3 and 0.2.4
+  load v4.1 files with a warning, but read the new values as plain JSON and sparse values as
+  `csr_matrix`, and can't load a categorical `HistGradientBoosting*` or a model with a scorer
+  object as `scoring` (they couldn't save either). A file whose format version isn't a number now
+  warns instead of failing with a `TypeError`. See `docs/format.md`
+- A param or attribute value openmodels has no handler for (e.g. an object from another package
+  in a third-party estimator) is now refused at save, in every format, with a
+  `SerializationError` naming the estimator, the attribute and the type:
+  `Can't serialize MyRegressor.solver_ (mypackage._solvers.Solver): no handler for this type`. JSON,
+  MessagePack and YAML failed with a raw `TypeError`; **pickle saved the object silently**, and
+  the loaded model could break later. If you relied on that and the value is a NumPy, SciPy or
+  scikit-learn type, open an issue so support can be added; otherwise fix the estimator so its
+  fitted state follows the contract in "Custom & Third-Party Estimators"
+  (`docs/supported_models.md`), which is new
+- The oldest supported versions are now tested: Python 3.11 with scikit-learn 1.6.1, NumPy
+  1.23.2 and SciPy 1.9.3 (scikit-learn compatibility workflow)
+
+### Removed
+
+- Python 3.10 support: openmodels now requires Python 3.11 or later (`requires-python =
+  ">=3.11"`). Python 3.14 and 3.15 are now tested in CI and listed as supported
+- `openmodels.serializers.base.DEFAULT_FUNCTION_ROOTS`. The packages a model file may take
+  functions from are no longer one shared constant: each serializer builds its own set
+  (`SklearnSerializer` allows numpy, scipy, scikit-learn and the packages of its registered
+  `custom_estimators`, as before). To allow more, pass
+  `SklearnSerializer(trusted_function_modules=[...])`. Loading behaves the same
+- Test helpers in `openmodels/test_helpers.py` other than `roundtrip_fit`: `run_test_model`,
+  `run_test_predictions`, `run_test_transformed_data`, `run_test_label_binarizer`, `fit_model`,
+  `ensure_correct_sparse_format`, `assert_sparse_matrix_equal`, `create_test_data` and the
+  `PredictorModel`/`TransformerModel`/`FittableModel` protocols. They served openmodels' own
+  per-family smoke tests, which compared only `predict`/`transform` through JSON; the inference
+  parity test, which compares every inference method in every format (now also on sparse and
+  multiclass fits), replaces them
+
+### Fixed
+
+- With NumPy older than 1.25 (which scikit-learn 1.6–1.9 still allow), a model holding any
+  Python function (a scorer, a `FunctionTransformer`'s `func`, a `score_func`, ...) saved without
+  error but couldn't be loaded: `Invalid function in the model file: missing ['name']`. NumPy's
+  array functions (`np.mean`) were plain Python functions then, so every function was saved as
+  one. Functions are now saved by module and name there too. Also with old NumPy,
+  `np.random.rand` and the other functions of `np.random` can now be saved, and a method of
+  another `RandomState` is refused at save with the same error as any other bound method
+- An empty array with a 0 dimension before its last one (`(0, 5)`, `(2, 0, 3)`) loaded with the
+  wrong shape (`(0,)`, `(2, 0)`), in every format.
+  It's now saved with its shape and dtype; `(0,)` and `(2, 0)` are saved as before. openmodels
+  0.2.x reads these arrays wrong, as it always did
+- A class from another package with the same name as a scikit-learn class (e.g. a
+  `PLSRegression` of its own) got that class's list of private attributes to save. The lists now apply to
+  scikit-learn classes and their subclasses only, and a subclass with another name (`MySVR(SVR)`)
+  now gets its parent's list, so it predicts after loading
+- Params holding a `set` or `frozenset` (e.g. `CountVectorizer(vocabulary={...})`) couldn't be
+  saved to JSON or MessagePack, and a `frozenset` not even to YAML. They're saved as sorted
+  lists and load back as the same type
+- Sparse params and attributes in COO, LIL, BSR, DIA or DOK format couldn't be saved, and CSC
+  matrices and every `*_array` came back as a `csr_matrix`. Every SciPy sparse matrix and array
+  now loads back as its own class (and a BSR with its block size)
+- A cross-validation splitter as `cv` (`GridSearchCV(..., cv=KFold(5, shuffle=True))`,
+  `LogisticRegressionCV`, `RFECV`, stacking, ...) was saved as its repr text, so the loaded model
+  couldn't be refitted. Every public `sklearn.model_selection` splitter now loads back as itself
+  and gives the same splits; a file naming any other class is refused
+- A `DistanceMetric` object as `metric` failed to save with an obscure encoder error, and with
+  pickle it saved a file that couldn't be loaded. It now fails at save on every format, naming
+  the equivalent that saves: the metric's name plus `metric_params`
+- Loading a `KernelDensity` or `ColumnTransformer` saved before 0.2.3 now warns about the state
+  those files never stored. A `KernelDensity` fitted with `sample_weight` loaded with no warning
+  and silently returned unweighted densities; a `ColumnTransformer` failed later with a raw
+  `AttributeError`. Saving such a model again doesn't restore the state: fit it again
+- `TweedieRegressor` with `power` other than 0 returned a different `score()` after loading:
+  `power` was saved as 0.0. Files saved earlier are corrected on load
+- `GradientBoostingRegressor(loss="huber")` and `GradientBoostingClassifier(loss="exponential")`
+  couldn't be loaded; since 0.2.4 the error wrongly called the file corrupt or crafted
+- `GradientBoostingRegressor(loss="quantile")` and `HistGradientBoostingRegressor(loss="quantile")`
+  couldn't be loaded: the quantile was saved as null. Files saved earlier now load too
+- Gradient boosting and GLM losses are rebuilt from the estimator's params on load, as `fit`
+  builds them, and their scikit-learn 1.9 array API arguments are no longer saved, so files
+  saved with scikit-learn 1.9 load on older versions
+- Continuing to train a loaded model (`partial_fit`, or `warm_start=True` and `fit` again) now
+  gives the same model as continuing on the original, for every estimator that supports it (for
+  MLP `partial_fit`, save with `include_training_state=True`). These couldn't, because training
+  state they need wasn't saved; it is now:
+  - `GradientBoostingClassifier`, `GradientBoostingRegressor` (`warm_start`): their random
+    generator, also with `subsample` and `n_iter_no_change`. With `random_state=None` they draw
+    from NumPy's global generator, as the original does
+  - `HistGradientBoostingClassifier`, `HistGradientBoostingRegressor` (`warm_start`): the seed of
+    the train/validation split and the generator `max_features` draws from; the early-stopping
+    scorer is rebuilt from `scoring`
+  - `MiniBatchKMeans`, `MiniBatchNMF`, `MiniBatchDictionaryLearning` (`partial_fit`, which raised
+    `AttributeError`): their running counts and sums. A file whose `MiniBatchKMeans` cluster counts
+    don't match its centers is refused at load (it would make `partial_fit` write past the end of
+    an array)
+  - `MLPClassifier`, `MLPRegressor` with `warm_start` and `early_stopping=True` (which raised
+    `AttributeError`): their stopping counter; their best weights are linked to the current weights
+    on load, as they are after an early-stopping fit
+
+  Files saved earlier don't hold this state: they load and predict the same, but resuming them
+  raises `AttributeError` (except gradient boosting with `random_state=None`), so fit them again.
+  See "Resuming Training" in `docs/supported_models.md`
+- `OneHotEncoder` and `OrdinalEncoder` with `min_frequency` or `max_categories` couldn't
+  `transform` after loading: which categories are infrequent wasn't saved. Files saved earlier
+  can't be repaired (that depends on the training data) and now warn on load: fit them again
+- `LabelPropagation` and `LabelSpreading` with `kernel="knn"` couldn't predict after loading.
+  Files saved earlier work too
+- `CalibratedClassifierCV(method="temperature")` (scikit-learn >= 1.8) couldn't be loaded
+- `SVC`, `NuSVC`, `SVR`, `NuSVR` and `OneClassSVM` with `kernel="precomputed"` couldn't predict
+  after loading. Files saved earlier work too
+- `HistGradientBoostingClassifier`/`Regressor` with categorical features couldn't be saved.
+  Functions wrapped in `functools.partial` with keyword arguments (e.g. a
+  `FunctionTransformer`'s `func`) can now be saved; the function is loaded under the same
+  allowlist as any other. A partial with positional arguments is refused at save (pass them as
+  keywords) and in a file (see Security)
+- A scorer object as `scoring` (`GridSearchCV(..., scoring=make_scorer(fbeta_score, beta=2))`,
+  `get_scorer("roc_auc")`, a dict of them, `LogisticRegressionCV`, `RidgeCV`,
+  `TunedThresholdClassifierCV`, ...) couldn't be saved. It's saved as its metric function (loaded
+  under the function allowlist), sign, kwargs and response method, and rebuilt with
+  `make_scorer`. Scorer subclasses and scorers with a metadata request are refused at save.
+  `TunedThresholdClassifierCV`'s internal curve scorer is now rebuilt from `scoring` on load
+- Loading a model that uses a scikit-learn class the installed scikit-learn doesn't have (e.g.
+  temperature calibration on scikit-learn < 1.8) now says so, instead of suggesting
+  `custom_estimators`
+- A malformed value in a model file (a missing field, or the wrong kind of value for its type,
+  e.g. a sparse matrix without `indices` or a slice that isn't a dict) failed with a raw
+  `KeyError`, `AttributeError` or `TypeError`, or, for a slice, loaded as `slice(None)`. It now
+  raises a `DeserializationError` naming the type and what's wrong, e.g.
+  `Invalid sparse matrix in the model file: missing ['indices', 'indptr', 'shape']`. A saved type
+  without its name no longer loads as `float`. The same goes for malformed masked arrays (a
+  search's `cv_results_` columns), partials, scorers and cross-validation splitters (e.g.
+  `KFold(n_splits=1)` in a file)
+- A structured dtype value (e.g. `np.dtype([("a", "f4")])` as a param) couldn't be loaded
+- Empty arrays inside a `Bunch` (e.g. `(0, 5)`) still loaded with the wrong shape; they now keep
+  it, as in a dict
+- A dict keyed by `np.longlong`, `np.ulonglong` or `np.longdouble` values saved on Linux, where
+  NumPy names their types that way, couldn't be loaded
+- An object array of estimators that isn't 2-D (e.g. a 1-D array in a custom estimator's
+  fitted state) couldn't be saved. It's saved with its shape and loads back as the same array;
+  2-D arrays (gradient boosting's `estimators_`) are saved as before
+
+### Security
+
+- A crafted JSON, MessagePack or YAML file could set a `RandomState` (a `random_state=` param, or
+  state such as `random_state_`) to a position outside its buffer, which NumPy doesn't check:
+  drawing from it, e.g. refitting the loaded model with `clone(loaded).fit(...)`, read memory
+  outside the buffer or crashed the process. Every field of a saved `RandomState` is now checked
+  on load, and so is every field of the new `Generator` type
+- A crafted JSON, MessagePack or YAML file could make using the loaded model write a file at a
+  path of the file's choosing: a file chooses some arguments of the functions a model calls (a
+  `FunctionTransformer`'s `kw_args`), and allowed packages have functions that write files, e.g.
+  `FunctionTransformer(func=sklearn.datasets.dump_svmlight_file, kw_args={"f": path})` wrote
+  `path` on `transform` (also in 0.2.x). 0.3.0's `functools.partial` support would have added
+  `np.save`, and `np.load(..., allow_pickle=True)` on a planted file, through positional
+  arguments. Functions that read or write files, download, load libraries or run code are now
+  never loaded from a model file, nor saved: NumPy's file functions (`save`, `load`, `savetxt`,
+  `loadtxt`, `genfromtxt`, `fromfile`, ...), `numpy.ctypeslib`, `numpy.f2py`, `numpy.testing`,
+  `scipy.io`, `scipy.datasets`, `scipy.sparse.save_npz`/`load_npz`, `sklearn.datasets` and
+  scikit-learn's test utilities. A partial's positional arguments are never loaded either. See
+  "Functions referenced by a model" in `SECURITY.md`
+
 ## [0.2.4] - 2026-12-01
 
 ### Security

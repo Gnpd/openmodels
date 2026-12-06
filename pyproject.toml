@@ -1,6 +1,6 @@
 [project]
 name = "openmodels"
-version = "0.2.4"
+version = "0.3.0"
 description = "Export scikit-learn model files to JSON for sharing or deploying predictive models with peace of mind."
 authors = [
     { name = "Alejandro Gutierrez", email = "a.gutierrez@g-npd.com" },
@@ -9,7 +9,7 @@ authors = [
 ]
 license = "MIT"
 readme = "README.md"
-requires-python = ">=3.10,<4.0"
+requires-python = ">=3.11,<4.0"
 keywords = ["scikit-learn", "serialization", "machine-learning", "json", "model-export", "mlops"]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -17,10 +17,11 @@ classifiers = [
     "Intended Audience :: Science/Research",
     "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
     "Topic :: Scientific/Engineering :: Artificial Intelligence",
     "Topic :: Software Development :: Libraries :: Python Modules",
 ]
@@ -38,7 +39,7 @@ Changelog = "https://github.com/Gnpd/openmodels/blob/main/CHANGELOG.md"
 Issues = "https://github.com/Gnpd/openmodels/issues"
 
 [tool.poetry.dependencies]
-python = ">=3.10,<4.0"
+python = ">=3.11,<4.0"
 scikit-learn = "^1.6.0"
 msgpack = {version = "^1.0", optional = true}
 PyYAML = {version = "^6.0", optional = true}
@@ -51,6 +52,7 @@ pre-commit = "^3.7.1"
 black = "^26.3.1"
 flake8 = "^7.1.1"
 pytest-cov = "^7.0.0"
+pytest-xdist = "^3.8"
 msgpack = "^1.0"
 PyYAML = "^6.0"
 pandas = ">=2.2"
@@ -76,3 +78,16 @@ ignore_missing_imports = true
 [[tool.mypy.overrides]]
 module = ["msgpack", "yaml"]
 ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+# Tiers: each test's marker comes from its folder of test/ (see conftest.py). `sweep` and
+# `third_party` are opt-in: deselected unless the -m expression names them.
+markers = [
+    "unit: serializer internals and architecture, converters, core API, format (test/unit)",
+    "security: crafted and malformed files that must be rejected at load (test/security)",
+    "roundtrip: every estimator through save and load (test/roundtrip)",
+    "conformance: scikit-learn's estimator checks and openmodels' own, on every estimator (test/conformance)",
+    "upstream: scikit-learn's own test modules, run on round-tripped estimators (test/upstream)",
+    "sweep: slow options sweep, opt-in; run with `pytest -m sweep` (task test:sweep)",
+    "third_party: optional third-party round-trip suites under test/third_party, opt-in; need each package installed (task test:third-party)",
+]

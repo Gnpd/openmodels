@@ -1,7 +1,7 @@
 # Serialized Model Format
 
 `serialize()` turns a scikit-learn model into a plain `dict`, the same for every encoding
-(`"json"`, `"pickle"`, `"msgpack"`, `"yaml"`). Format version: **4**. For what each encoding
+(`"json"`, `"pickle"`, `"msgpack"`, `"yaml"`). Format version: **4.1**. For what each encoding
 requires you to trust, see [Security](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md).
 
 ## Example
@@ -41,11 +41,11 @@ A fitted `LogisticRegression`, as JSON:
   },
   "metadata": {
     "producer_name": "openmodels",
-    "producer_version": "0.2.4",
+    "producer_version": "0.3.0",
     "domain": "sklearn",
     "domain_version": "1.9.1",
     "packages": {"sklearn": "1.9.1"},
-    "openmodels_format_version": 4,
+    "openmodels_format_version": 4.1,
     "created_at": "2026-10-08T06:19:40.587109+00:00",
     "dependency_versions": {"python": "3.11.9", "numpy": "2.4.6", "scipy": "1.17.1"}
   }
@@ -69,7 +69,10 @@ Every model, and every estimator nested inside one, is a node with these fields.
 | `metadata` | `dict` | Root node only. |
 
 Not stored, rebuilt on load: neighbors search trees, search estimators' `scorer_`,
-`HistGradientBoosting*._loss`/`_n_features` and LDA's `_max_components`.
+`HistGradientBoosting*._loss`/`_n_features`/`_scorer`, LDA's `_max_components` and an MLP's
+`_best_coefs`/`_best_intercepts` (the current weights). Stored for older
+readers but rebuilt on load: gradient boosting and GLM losses, and
+`TunedThresholdClassifierCV._curve_scorer` (from `scoring`).
 
 ## Type tags
 
@@ -79,25 +82,32 @@ structure: a list of tags for a list, a typed entry for a dict.
 | Tag | Stored as | Loads as |
 |---|---|---|
 | `str`, `int`, `float`, `bool`, `NoneType` | the JSON value | the same value |
-| `ndarray` | nested lists; dtype text (`"float32"`, `"<U5"`, structured fields...) in the dtypes map | `np.ndarray` |
+| `ndarray` | nested lists; dtype text (`"float32"`, `"<U5"`, structured fields...) in the dtypes map. An empty array whose lists can't keep its shape (`(0, 5)` would be `[]`) is `{"shape": [0, 5], "dtype": "float64"}` instead; `(0,)` and `(2, 0)` stay lists | `np.ndarray` |
 | `int8`...`uint64`, `float16`...`float64`, `bool_` | the number or boolean | that NumPy scalar |
 | `[tags]` | a list | a list; tuple-only params (e.g. `feature_range`) as tuples |
 | `{"tuple": [tags]}` | a list | a tuple (inside typed dicts) |
+| `set`, `frozenset` | a sorted list (by `repr` if the elements can't be compared) of plain JSON values | `set`, `frozenset` |
+| `{"set": [tags]}`, `{"frozenset": [tags]}` | the same list, its elements typed in order | `set`, `frozenset` of restored elements (e.g. NumPy scalars, tuples) |
 | `"dict"` | an object with string keys and plain JSON values | `dict` |
 | `{"dict": {key: tag}}` | an object; dtypes map mirrors it | `dict`, each value by its tag |
 | `{"dict": ..., "key_types": {key: tag}}` | non-string keys as text | `dict` with typed keys |
 | `{"Bunch": {key: tag}}` | an object | `Bunch` |
 | a class name, e.g. `"StandardScaler"` | an estimator node | the estimator |
-| `estimators_collection` | a list (or list of lists) of nodes | a list (or 2-D object array) of estimators |
+| `estimators_collection` | a list of nodes; a list of lists of nodes (2-D); since 4.1, for an object array of any other shape, `{"shape": [...], "estimators": [nodes in order]}` | a list, or an object array, of estimators |
 | `MaskedArray` | `{"data", "mask", "shape", "dtype"}`, plus `"types"` for object arrays | `np.ma.MaskedArray` |
 | `slice` | `{"start", "stop", "step"}` | `slice` |
 | `type` | `{"type_name": "float32"}` | a builtin or NumPy scalar type |
 | `dtype` | the dtype's text | `np.dtype` |
 | `function`, `ufunc`, `builtin_function_or_method`, `method` | `{"module", "name"}` | the function, if allowed (see below) |
+| `partial` | `{"partial": {"func", "args", "keywords"}, "types", "dtypes"}`: a typed dict | `functools.partial`; its `func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules; `args` is always `[]` (a partial with positional arguments is refused at save and at load) |
+| `cv_splitter` | `{"cv_splitter": {"class", "params"}, "types", "dtypes"}`: a typed dict, like `partial` | a cross-validation splitter (`KFold`, `ShuffleSplit`, `RepeatedKFold`, ...); `class` must be a public splitter class of `sklearn.model_selection`, and params its constructor doesn't accept are dropped |
+| `_Scorer` | `{"scorer": {"score_func", "sign", "kwargs", "response_method"}, "types", "dtypes"}`: a typed dict, like `partial` | a scorer from `make_scorer(...)` or `get_scorer(name)`, rebuilt by `make_scorer`; `score_func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules; `sign` is 1 or -1 |
+| `SGDOptimizer`, `AdamOptimizer` | `{"optimizer": {field: value}, "types", "dtypes"}`: a typed dict of the optimizer's fields (learning rates, momentum or betas, step count, and its velocity or moment arrays) | an MLP's `_optimizer`, written only with `include_training_state=True`; every field is checked, and its arrays must match the MLP's weights and biases in number and shape |
 | `_ArrayFunctionDispatcher` | `{"numpy_function", "module"}` | the NumPy function |
 | `rv_continuous_frozen`, `rv_discrete_frozen` | `{"dist_name", "args", "kwargs"}` | frozen `scipy.stats` distribution |
-| `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` | `csr_matrix` (any SciPy sparse input) |
-| `RandomState` | `get_state()` as a list | `np.random.RandomState` |
+| `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` as CSR, plus `"format"` (`"csr"`, `"csc"`, `"coo"`, `"lil"`, `"bsr"`, `"dia"`, `"dok"`), `"container"` (`"matrix"` or `"array"`) and, for BSR, `"blocksize"` | any 2-D SciPy sparse matrix or array, as the same class; `csr_matrix` when `"format"`/`"container"` are absent (files before 4.1) |
+| `RandomState` | `get_state()` as a list: `["MT19937", key, pos, has_gauss, cached_gaussian]` | `np.random.RandomState`; every field is checked (624 32-bit keys, `pos` 0-624) |
+| `Generator` | `{"bit_generator", "state"}`: NumPy's state dict without its `bit_generator` key; integers too wide for 64 bits (PCG64's `state` and `inc`) as decimal text | `np.random.Generator`; `bit_generator` must be `MT19937`, `PCG64`, `PCG64DXSM`, `Philox` or `SFC64`, and every field is checked |
 | `make_column_selector` | `{"pattern", "dtype_include", "dtype_exclude"}` | `make_column_selector` |
 | a kernel name, e.g. `"RBF"` | `{"kernel_type", "params"}` | Gaussian-process kernel |
 | a loss name, e.g. `"HalfSquaredError"` | `{"params"}` | the loss |
@@ -128,7 +138,7 @@ Typed dict, and a dict with non-string keys:
 |---|---|
 | Saved | module and name; a bound method only if its module exposes it by name (`np.random.rand`) |
 | Loaded from | already-imported modules of `numpy`, `scipy`, `sklearn`, registered estimators' packages, or `trusted_function_modules` |
-| Refused | private names, `__main__`, anything that isn't a function, builtin, ufunc or bound method (`DeserializationError`) |
+| Refused | private names, `__main__`, anything that isn't a function, builtin, ufunc or bound method, and functions that read or write files, download or run code (NumPy's `save`, `load`, ..., `scipy.io`, `sklearn.datasets`; see `SECURITY.md`), even from a trusted module (`DeserializationError`; `SerializationError` at save) |
 
 ## Metadata
 
@@ -139,7 +149,7 @@ Typed dict, and a dict with non-string keys:
 | `domain` | `str` | Framework the file targets: `"sklearn"`. |
 | `domain_version` | `str` | scikit-learn version of the file; a different installed version warns. |
 | `packages` | `dict` | `{package: version}` of every package with classes in the file; differences warn. |
-| `openmodels_format_version` | `int` | `4`; a newer version than supported warns. |
+| `openmodels_format_version` | number | `4.1`; a newer version than supported warns. |
 | `created_at` | `str` | ISO 8601 UTC time of `serialize()`. |
 | `dependency_versions` | `dict` | Writer's runtime (`python`, `numpy`, `scipy`). Not checked. |
 | `title`, `description`, `license` | `str` | Optional, user-supplied. |
@@ -158,14 +168,43 @@ Optional fields are passed as `serialize(..., metadata={...})` or `save(..., met
 
 ## Format versions
 
-openmodels reads every earlier version.
+openmodels reads every earlier version. The version is a number: the major part changes
+when the layout or the meaning of fields changes, the minor part when new type tags or keys
+appear. A reader warns on any version newer than its own.
 
-| Version | Written by openmodels | Differences from 4 |
+| Version | Written by openmodels | Differences |
 |---|---|---|
-| 4 | 0.2.3, 0.2.4 | Current. |
-| 3 | 0.2.2 | No `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
+| 4.1 | 0.3.0 | Current. |
+| 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer`, `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. Empty arrays such as `(0, 5)` are written as `[]` and load as `(0,)`; 0.2.x readers don't know the 4.1 `{"shape", "dtype"}` form, so they still mis-read these arrays. |
+| 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
 | 1 | 0.1.0 and its alphas | As 2, plus: no `metadata`, its fields are top-level keys of every node. No `openmodels_format_version` (alphas) means version 1. |
+
+Some files from versions 1-3 load with less than the original model, because the state was never
+stored. Saving such a model again doesn't restore it; fit it again.
+
+| Model | Result of loading a version 1-3 file |
+|---|---|
+| `KernelDensity` fitted with `sample_weight` | Warns. Densities are computed as if unweighted. |
+| `ColumnTransformer` | Warns. `transform` on arrays works; `transform` on DataFrames, `get_feature_names_out` and `set_output(transform="pandas")` fail. |
+| A NumPy function from a submodule (e.g. `np.linalg.norm`) as a param | Raises `DeserializationError`: the file holds the name without its module. |
+
+Files from versions 1-4 don't hold the state some estimators need to continue training
+(`partial_fit`, or `warm_start=True` and `fit` again). They load and predict the same as before;
+only resuming is affected, with no warning at load:
+
+| Model | Resuming from a version 1-4 file |
+|---|---|
+| `MiniBatchKMeans`, `MiniBatchNMF`, `MiniBatchDictionaryLearning` (`partial_fit`) | Raises `AttributeError`. |
+| `GradientBoosting*` (`warm_start`) | Raises `AttributeError`, except with `random_state=None`: then it resumes, drawing from NumPy's global generator, as the original does. |
+| `HistGradientBoosting*` (`warm_start`) | Raises `AttributeError`. |
+| `MLPClassifier`, `MLPRegressor` with `warm_start` and `early_stopping=True` | Raises `AttributeError`. Without early stopping, `warm_start` resumes the same as the original. |
+| `MLPClassifier`, `MLPRegressor` (`partial_fit`) | Works, but starts a fresh optimizer, so it continues differently from the original. The same happens for version 4.1 files saved without `include_training_state=True`. |
+
+openmodels 0.2.3 and 0.2.4 read version 4.1 files with a warning, but load the new tags' values as
+their saved JSON (a set as a list, a splitter as a dict) and every sparse value as a
+`csr_matrix`. A model holding a `partial` (categorical `HistGradientBoosting*`) or a scorer object
+as `scoring` doesn't load; they couldn't save one either.
 
 openmodels 0.2.2 reads version 4 files with a warning, but loads typed dict values as plain JSON
 and non-string keys as strings, and can't read per-element dtype lists.

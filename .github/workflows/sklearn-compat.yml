@@ -12,23 +12,36 @@ on:
 
 jobs:
   sklearn-compat:
+    name: scikit-learn ${{ matrix.sklearn-version }} (${{ matrix.deps }} dependencies)
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
+        # Each scikit-learn version with the newest NumPy and SciPy it allows, plus the oldest
+        # versions openmodels supports: the oldest scikit-learn on the oldest Python, with the
+        # oldest NumPy and SciPy that have wheels for it. `pins` are installed with
+        # scikit-learn. SciPy 1.9.3, not 1.9.2 (the first with Python 3.11 wheels): 1.9.2's
+        # scipy.linalg.eigh(subset_by_index=...) corrupts memory on a rank-deficient matrix,
+        # which crashes KernelPCA's dense solver in scikit-learn itself.
+        # pandas is a test-only dependency, pinned only because pandas 3 doesn't support
+        # NumPy 1.23; it isn't a supported-version claim.
         include:
+          - {sklearn-version: '1.6.1', python-version: '3.12', deps: newest, pins: ''}
+          - {sklearn-version: '1.7.2', python-version: '3.12', deps: newest, pins: ''}
+          - {sklearn-version: '1.8.0', python-version: '3.12', deps: newest, pins: ''}
+          - {sklearn-version: '1.9.1', python-version: '3.12', deps: newest, pins: ''}
           - sklearn-version: '1.6.1'
-          - sklearn-version: '1.7.2'
-          - sklearn-version: '1.8.0'
-          - sklearn-version: '1.9.1'
+            python-version: '3.11'
+            deps: oldest
+            pins: 'numpy==1.23.2 scipy==1.9.3 pandas==2.2.0'
 
     steps:
       - uses: actions/checkout@v6
 
-      - name: Set up Python 3.12
+      - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v6
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python-version }}
 
       - name: Cache Poetry dependencies
         uses: actions/cache@v4
@@ -36,9 +49,9 @@ jobs:
           path: |
             ~/.cache/pypoetry/virtualenvs
             ~/.cache/pip
-          key: ${{ runner.os }}-sklearn-compat-${{ matrix.sklearn-version }}-${{ hashFiles('poetry.lock') }}
+          key: ${{ runner.os }}-sklearn-compat-${{ matrix.python-version }}-${{ matrix.sklearn-version }}-${{ matrix.deps }}-${{ hashFiles('poetry.lock') }}
           restore-keys: |
-            ${{ runner.os }}-sklearn-compat-${{ matrix.sklearn-version }}-
+            ${{ runner.os }}-sklearn-compat-${{ matrix.python-version }}-${{ matrix.sklearn-version }}-${{ matrix.deps }}-
 
       - name: Install dependencies
         run: |
@@ -47,12 +60,19 @@ jobs:
           poetry install
 
       - name: Override scikit-learn version
-        run: poetry run pip install "scikit-learn==${{ matrix.sklearn-version }}" --force-reinstall
+        env:
+          PINS: ${{ matrix.pins }}
+        run: poetry run pip install "scikit-learn==${{ matrix.sklearn-version }}" $PINS --force-reinstall
 
       - name: Print environment
         run: |
           python --version
-          poetry run python -c "import sklearn; print('sklearn:', sklearn.__version__)"
+          poetry run python -c "import sklearn, numpy, scipy, pandas; print('sklearn', sklearn.__version__, 'numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__)"
 
       - name: Run tests
-        run: poetry run pytest
+        run: poetry run pytest -n auto test
+
+      # Opt-in (deselected by default): every estimator option through save/load.
+      - name: Run options sweep
+        if: ${{ !cancelled() }}
+        run: poetry run pytest -n auto -m sweep test/roundtrip/test_options_sweep.py test/roundtrip/test_resume_training.py
