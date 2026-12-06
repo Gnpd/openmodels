@@ -82,6 +82,13 @@ yr = X @ np.array([1.0, -2.0, 0.5, 3.0])
 X_SPARSE = sparse.csr_matrix(
     np.where((X > 0.5) | (X == X.max(axis=1, keepdims=True)), X, 0.0)
 )
+# The same with NaNs where the imputers' dense data has them (stored explicitly, so they're
+# missing values, not zeros).
+_X_SPARSE_NAN = X_SPARSE.toarray()
+_X_SPARSE_NAN[::5, 1] = np.nan
+X_SPARSE_NAN = sparse.csr_matrix(_X_SPARSE_NAN)
+# Estimators fitted on NaN data that also take it sparse (KNNImputer doesn't take sparse input).
+SPARSE_WITH_NANS = ("MissingIndicator", "SimpleImputer")
 DOCS = [f"doc {i} word{i % 7} token{i % 3} shared" for i in range(60)]
 
 
@@ -159,13 +166,24 @@ def _fit(estimator: Any, data: SimpleNamespace) -> None:
     estimator.fit(*_positional_args(estimator.fit, data.fit_args))
 
 
+def _sparse_x(name: str, dense_x: Any) -> Any:
+    """The sparse version of an estimator's default X, or None if it has none: only the shared
+    2-D array and the imputers' copy of it with NaNs (not text, dicts, images, a kernel
+    matrix, ...)."""
+    if dense_x is X:
+        return X_SPARSE
+    if name in SPARSE_WITH_NANS:
+        return X_SPARSE_NAN
+    return None
+
+
 def _sparse_data_for(name: str, estimator: Any) -> SimpleNamespace:
-    """The default data with X as a CSR matrix. Only for estimators whose default X is the
-    shared 2-D array (not text, dicts, images, a kernel matrix, NaNs, ...)."""
+    """The default data with X as a CSR matrix."""
     data = _data_for(name, estimator)
-    assert data.X is X, f"{name}: no sparse version of its data"
-    data.X = X_SPARSE
-    data.fit_args = (X_SPARSE,) + data.fit_args[1:]
+    sparse_x = _sparse_x(name, data.X)
+    assert sparse_x is not None, f"{name}: no sparse version of its data"
+    data.X = sparse_x
+    data.fit_args = (sparse_x,) + data.fit_args[1:]
     return data
 
 
@@ -206,7 +224,8 @@ def _accepts_sparse(name: str) -> bool:
     estimator = _unfitted(name)
     # Tag first: _data_for draws PatchExtractor's images from `rng` (it has no sparse tag).
     return bool(
-        get_tags(estimator).input_tags.sparse and _data_for(name, estimator).X is X
+        get_tags(estimator).input_tags.sparse
+        and _sparse_x(name, _data_for(name, estimator).X) is not None
     )
 
 
@@ -327,12 +346,17 @@ def test_case_exclusions_are_needed():
         assert name in ESTIMATOR_NAMES and _accepts_sparse(name), name
     for name in NOT_MULTICLASS:
         assert name in ESTIMATOR_NAMES and _is_classifier(name), name
+    # Each estimator given sparse NaN data must take sparse input and be in the case.
+    for name in SPARSE_WITH_NANS:
+        assert name in SPARSE_NAMES, name
 
 
 def test_case_data_differs():
     """The sparse and multiclass cases fit on what they say they do."""
     _, data = _fitted("KNeighborsClassifier", "sparse")
     assert sparse.issparse(data.fit_args[0])
+    _, data = _fitted("SimpleImputer", "sparse")
+    assert sparse.issparse(data.fit_args[0]) and np.isnan(data.fit_args[0].data).any()
     _, data = _fitted("LogisticRegression", "multiclass")
     assert sorted(np.unique(data.fit_args[1])) == [0, 1, 2]
     _, data = _fitted("MultiOutputClassifier", "multiclass")
