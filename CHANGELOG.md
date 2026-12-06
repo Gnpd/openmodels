@@ -5,10 +5,18 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.3.0] - Unreleased
+## [0.3.0] - 2026-12-06
 
 ### Added
 
+- `openmodels.utils.estimator_checks`, for package authors: checks that an estimator works with
+  openmodels, laid out like scikit-learn's `sklearn.utils.estimator_checks`. `check_estimator`
+  and `parametrize_with_checks` run them all; `check_estimators_openmodels` saves and loads the
+  fitted estimator in every installed format and compares every inference method;
+  `check_inference_state_is_public` checks that inference needs only params and public fitted
+  attributes ending in `_` (the convention openmodels relies on, and the usual reason the round
+  trip fails); `check_inference_methods_known` makes sure a package's own inference methods are
+  compared too. See "Making Your Estimators OpenModels-Friendly" (`docs/estimator_checks.md`)
 - `SklearnSerializer(include_training_state=True)` also saves training state that's too large to
   save by default and only needed to continue training a loaded model (`partial_fit`,
   `warm_start`) exactly as the original would: an `MLPClassifier`/`MLPRegressor`'s optimizer
@@ -42,7 +50,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   scikit-learn type, open an issue so support can be added; otherwise fix the estimator so its
   fitted state follows the contract in "Custom & Third-Party Estimators"
   (`docs/supported_models.md`), which is new
-
 - The oldest supported versions are now tested: Python 3.11 with scikit-learn 1.6.1, NumPy
   1.23.2 and SciPy 1.9.3 (scikit-learn compatibility workflow)
 
@@ -80,7 +87,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `PLSRegression` of its own) got that class's list of private attributes to save. The lists now apply to
   scikit-learn classes and their subclasses only, and a subclass with another name (`MySVR(SVR)`)
   now gets its parent's list, so it predicts after loading
-
 - Params holding a `set` or `frozenset` (e.g. `CountVectorizer(vocabulary={...})`) couldn't be
   saved to JSON or MessagePack, and a `frozenset` not even to YAML. They're saved as sorted
   lists and load back as the same type
