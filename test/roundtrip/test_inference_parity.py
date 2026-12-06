@@ -8,6 +8,14 @@ that only those methods need could go unsaved unnoticed (see test_private_attrib
 
 `test_every_public_method_is_classified` keeps "every" true: a public method scikit-learn adds
 to a supported estimator fails it until it's listed in INFERENCE_CALLS or NOT_INFERENCE.
+
+Besides the default data (dense X, binary or continuous y), two cases change what is *fitted*,
+not only what methods are called with, so they're compared on their own:
+
+- sparse: estimators that accept sparse input are fitted on a CSR matrix (neighbors then keep a
+  sparse `_fit_X` and use brute force, SVMs keep sparse `support_vectors_`, ...);
+- multiclass: classifiers are fitted on a 3-class target (per-class `coef_` rows, one-vs-one
+  estimators, SVC's `dual_coef_`, a tree per class in gradient boosting, ...).
 """
 
 import copy
@@ -18,8 +26,10 @@ from typing import Any, Callable, Dict
 
 import numpy as np
 import pytest
-from sklearn.base import is_regressor
+from scipy import sparse  # type: ignore
+from sklearn.base import is_classifier, is_regressor
 from sklearn.linear_model import LogisticRegression
+from sklearn.utils import get_tags
 
 from openmodels.core import SerializationManager
 from openmodels.format_registry import FormatRegistry
@@ -64,7 +74,13 @@ KNOWN_GAPS: Dict[tuple, str] = {}
 rng = np.random.RandomState(0)
 X = rng.rand(60, 4) + 0.1  # positive: needed by e.g. MultinomialNB, chi2, NMF
 y = (X[:, 0] + X[:, 1] > 1.1).astype(int)
+y3 = (X[:, 0] * 3).astype(int) % 3  # 3 classes, 21/17/22 samples
 yr = X @ np.array([1.0, -2.0, 0.5, 3.0])
+# X with its values <= 0.5 dropped (~60% stored, still non-negative), except each row's largest:
+# an empty row makes e.g. SpectralCoclustering divide by a zero row sum.
+X_SPARSE = sparse.csr_matrix(
+    np.where((X > 0.5) | (X == X.max(axis=1, keepdims=True)), X, 0.0)
+)
 DOCS = [f"doc {i} word{i % 7} token{i % 3} shared" for i in range(60)]
 
 
@@ -141,13 +157,76 @@ def _fit(estimator: Any, data: SimpleNamespace) -> None:
     estimator.fit(*_positional_args(estimator.fit, data.fit_args))
 
 
+def _sparse_data_for(name: str, estimator: Any) -> SimpleNamespace:
+    """The default data with X as a CSR matrix. Only for estimators whose default X is the
+    shared 2-D array (not text, dicts, images, a kernel matrix, NaNs, ...)."""
+    data = _data_for(name, estimator)
+    assert data.X is X, f"{name}: no sparse version of its data"
+    data.X = X_SPARSE
+    data.fit_args = (X_SPARSE,) + data.fit_args[1:]
+    return data
+
+
+def _multiclass_data_for(name: str, estimator: Any) -> SimpleNamespace:
+    """The default data with a 3-class target (each column of it, for multi-output)."""
+    data = _data_for(name, estimator)
+    data.y = np.c_[y3, 2 - y3] if np.ndim(data.y) == 2 else y3
+    data.fit_args = (data.X, data.y)
+    return data
+
+
+CASES: Dict[str, Callable[[str, Any], SimpleNamespace]] = {
+    "dense": _data_for,
+    "sparse": _sparse_data_for,
+    "multiclass": _multiclass_data_for,
+}
+
+
+# Estimators left out of a case, with why. Each must still be one the case would otherwise
+# select (test_case_exclusions_are_needed).
+NOT_SPARSE: Dict[str, str] = {}
+NOT_MULTICLASS: Dict[str, str] = {
+    "FixedThresholdClassifier": "binary classification only (a decision threshold)",
+    "TunedThresholdClassifierCV": "binary classification only (a decision threshold)",
+}
+
+
+def _unfitted(name: str) -> Any:
+    """An instance to read tags from at collection. Not `_construct`: that draws SparseCoder's
+    dictionary from the module's `rng`, which would change the data of every later fit.
+    """
+    if name == "SparseCoder":
+        return ALL_ESTIMATORS[name](dictionary=np.ones((3, X.shape[1])))
+    return _construct(name)
+
+
+def _accepts_sparse(name: str) -> bool:
+    estimator = _unfitted(name)
+    # Tag first: _data_for draws PatchExtractor's images from `rng` (it has no sparse tag).
+    return bool(
+        get_tags(estimator).input_tags.sparse and _data_for(name, estimator).X is X
+    )
+
+
+def _is_classifier(name: str) -> bool:
+    return is_classifier(_unfitted(name))
+
+
+SPARSE_NAMES = [
+    n for n in ESTIMATOR_NAMES if _accepts_sparse(n) and n not in NOT_SPARSE
+]
+MULTICLASS_NAMES = [
+    n for n in ESTIMATOR_NAMES if _is_classifier(n) and n not in NOT_MULTICLASS
+]
+
+
 @lru_cache(maxsize=None)
-def _fitted(name: str) -> tuple:
+def _fitted(name: str, case: str = "dense") -> tuple:
     """The fitted estimator and its data, fitted once per module and never called on: each
     test calls methods on a deep copy, so seeded random state starts identical every time.
     """
     estimator = _construct(name)
-    data = _data_for(name, estimator)
+    data = CASES[case](name, estimator)
     _fit(estimator, data)
     return estimator, data
 
@@ -158,7 +237,23 @@ def _fitted(name: str) -> tuple:
 @pytest.mark.parametrize("format_name", FORMATS)
 @pytest.mark.parametrize("name", ESTIMATOR_NAMES)
 def test_inference_parity(name, format_name):
-    pristine, data = _fitted(name)
+    _assert_parity(name, format_name, "dense")
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize("name", SPARSE_NAMES)
+def test_inference_parity_sparse(name, format_name):
+    _assert_parity(name, format_name, "sparse")
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize("name", MULTICLASS_NAMES)
+def test_inference_parity_multiclass(name, format_name):
+    _assert_parity(name, format_name, "multiclass")
+
+
+def _assert_parity(name: str, format_name: str, case: str) -> None:
+    pristine, data = _fitted(name, case)
     manager = SerializationManager(SklearnSerializer())
     loaded_pristine = manager.deserialize(
         manager.serialize(pristine, format_name), format_name
@@ -189,7 +284,9 @@ def test_inference_parity(name, format_name):
 
     assert (
         not failures
-    ), f"{name} [{format_name}] differs after loading:\n  " + "\n  ".join(failures)
+    ), f"{name} [{case}, {format_name}] differs after loading:\n  " + "\n  ".join(
+        failures
+    )
     assert not stale, f"{name}: KNOWN_GAPS entries now pass, remove them: {stale}"
     # Guards against a data recipe that makes every method raise on both copies.
     has_any = any(_has_method(pristine, method) for method in INFERENCE_CALLS)
@@ -220,3 +317,22 @@ def test_every_public_method_is_classified():
 def test_known_gaps_are_real_pairs():
     for name, method in KNOWN_GAPS:
         assert name in ESTIMATOR_NAMES and method in INFERENCE_CALLS
+
+
+def test_case_exclusions_are_needed():
+    """An exclusion for an estimator the case wouldn't select anyway is stale."""
+    for name in NOT_SPARSE:
+        assert name in ESTIMATOR_NAMES and _accepts_sparse(name), name
+    for name in NOT_MULTICLASS:
+        assert name in ESTIMATOR_NAMES and _is_classifier(name), name
+
+
+def test_case_data_differs():
+    """The sparse and multiclass cases fit on what they say they do."""
+    _, data = _fitted("KNeighborsClassifier", "sparse")
+    assert sparse.issparse(data.fit_args[0])
+    _, data = _fitted("LogisticRegression", "multiclass")
+    assert sorted(np.unique(data.fit_args[1])) == [0, 1, 2]
+    _, data = _fitted("MultiOutputClassifier", "multiclass")
+    assert data.fit_args[1].shape == (len(X), 2)
+    assert sorted(np.unique(data.fit_args[1])) == [0, 1, 2]
