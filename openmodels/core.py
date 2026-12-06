@@ -5,13 +5,23 @@ This module contains the SerializationManager class, which is the main interface
 for serializing and deserializing machine learning models using various formats.
 """
 
+import copy
+import warnings
 from typing import Any, Dict, Optional, Sequence, Union
 from pathlib import Path
 from .protocols import ModelSerializer
 from .format_registry import FormatRegistry
-from .exceptions import OpenModelsError, SerializationError, DeserializationError
+from .exceptions import (
+    DeserializationError,
+    InputMismatchError,
+    OpenModelsError,
+    SerializationError,
+    VerificationError,
+)
 from .integrity import check_fingerprint, fingerprint_block
-from .contract import declared_inputs
+from .verification import build_block, run_block
+from .contract import _from_document as _contract_of
+from .contract import check_input, declared_inputs
 
 
 class SerializationManager:
@@ -46,6 +56,10 @@ class SerializationManager:
         canonical: bool = False,
         input_example: Any = None,
         feature_names: Optional[Sequence[Any]] = None,
+        verify: Any = None,
+        verify_methods: Optional[Sequence[str]] = None,
+        verify_rtol: Optional[float] = None,
+        verify_atol: Optional[float] = None,
     ) -> Any:
         """
         Serialize a model to the specified format.
@@ -76,6 +90,18 @@ class SerializationManager:
             them, e.g. a spectral model's wavelengths or wavenumbers. Stored as strings in
             ``metadata.inputs.feature_names``, so `openmodels.signature` reports them and
             `openmodels.check_input` can tell data on another grid.
+        verify : array-like or DataFrame, optional
+            Up to 20 rows to make the file self-verifying: the model's outputs on them are
+            stored in ``metadata.verification`` with the rows, and loading reruns them (see
+            `deserialize`). **The rows are stored in the file**: for a model you share, use
+            synthetic or anonymized rows. Nothing is stored without this argument.
+        verify_methods : sequence of str, optional
+            Methods to verify. Default: those of `openmodels.verification.VERIFY_METHODS` the
+            model has and that run on the rows.
+        verify_rtol, verify_atol : float, optional
+            Tolerances for float outputs. Default ``rtol=1e-7``, with an absolute floor of
+            `verify_rtol` times each output's largest magnitude. Labels and integers must
+            match exactly.
 
         ``metadata.inputs`` holds only what was declared and the model doesn't record; the
         rest of the contract is derived from the document (`openmodels.signature`). It
@@ -93,8 +119,9 @@ class SerializationManager:
         SerializationError
             If the model serializer doesn't return a dictionary or if there's an error during
             serialization (e.g. the model isn't an estimator or holds a value the format can't
-            encode), if `canonical` is requested for a format without canonical output, or if
-            `input_example` or `feature_names` don't match the model's features.
+            encode), if `canonical` is requested for a format without canonical output, if
+            `input_example` or `feature_names` don't match the model's features, or if the
+            `verify` rows can't be stored, don't fit the model, or no method runs on them.
             The original exception, if any, is kept as ``__cause__``.
         UnsupportedFormatError
             If the specified format is not supported.
@@ -117,6 +144,8 @@ class SerializationManager:
             )
         # First: a mismatched input_example or feature_names fails before the model is walked.
         inputs = declared_inputs(model, input_example, feature_names)
+        if verify is None and verify_methods is not None:
+            raise SerializationError("verify_methods needs verify=rows")
         try:
             serialized_dict = self.model_serializer.serialize(model)
         except OpenModelsError:
@@ -136,6 +165,15 @@ class SerializationManager:
             metadata_block = serialized_dict.setdefault("metadata", {})
             if inputs is not None:
                 metadata_block["inputs"] = inputs
+            if verify is not None:
+                metadata_block["verification"] = self._verification_block(
+                    serialized_dict,
+                    model,
+                    verify,
+                    verify_methods,
+                    verify_rtol,
+                    verify_atol,
+                )
             if canonical:
                 metadata_block.pop("created_at", None)
             # Computed over everything above, user metadata included; the fingerprint itself
@@ -149,7 +187,9 @@ class SerializationManager:
         except Exception as e:
             raise SerializationError(f"Error during serialization: {e}") from e
 
-    def deserialize(self, serialized_model: Any, format_name: str = "json") -> Any:
+    def deserialize(
+        self, serialized_model: Any, format_name: str = "json", verify: Any = None
+    ) -> Any:
         """
         Deserialize a model from the specified format.
 
@@ -159,6 +199,11 @@ class SerializationManager:
             The serialized model data.
         format_name : str, optional
             The format of the serialized data (default is "json").
+        verify : None, bool or "warn", optional
+            Whether to rerun the file's verification rows (``metadata.verification``, see
+            `serialize`) on the loaded model. None (default): when the file has them, raising
+            `VerificationError` if an output differs. True: the same, and warns when the file
+            has none. ``"warn"``: warn instead of raising. False: skip.
 
         Returns
         -------
@@ -167,6 +212,9 @@ class SerializationManager:
 
         Raises
         ------
+        VerificationError
+            If the loaded model doesn't reproduce the outputs stored in the file (see
+            `verify`). The model loaded, but computes differently in this environment.
         DeserializationError
             If the format converter doesn't return a dictionary or if there's an error during
             deserialization (e.g. malformed data). The original exception, if any, is kept as
@@ -196,13 +244,73 @@ class SerializationManager:
             raise DeserializationError(
                 f"Format converter must return a dict, got {type(deserialized_dict)}"
             )
+        return self._load_document(deserialized_dict, verify)
+
+    def _load_document(self, doc: Dict[str, Any], verify: Any = None) -> Any:
+        """Build the model from a document read back by a converter, checking its fingerprint
+        first and its verification rows after."""
+        if verify not in (None, True, False, "warn"):
+            raise ValueError(
+                f'verify must be None, True, False or "warn", got {verify!r}'
+            )
+        metadata = doc.get("metadata")
+        block = metadata.get("verification") if isinstance(metadata, dict) else None
+        # Small (<= 20 rows); copied in case building the model changes the document.
+        block = copy.deepcopy(block)
         try:
-            check_fingerprint(deserialized_dict)
-            return self.model_serializer.deserialize(deserialized_dict)
+            check_fingerprint(doc)
+            model = self.model_serializer.deserialize(doc)
         except OpenModelsError:
             raise
         except Exception as e:
             raise DeserializationError(f"Error during deserialization: {e}") from e
+        if verify is False:
+            return model
+        if block is None:
+            if verify is True:
+                warnings.warn(
+                    "Nothing to verify: the file has no verification rows",
+                    UserWarning,
+                    stacklevel=3,
+                )
+            return model
+        report = run_block(model, block)
+        if not report.ok:
+            message = (
+                "The loaded model doesn't reproduce the outputs stored in the file: "
+                + "; ".join(report.failures())
+                + ". It loaded, but computes differently here (another library version, "
+                "platform or a damaged file). Pass verify=False to load it anyway"
+            )
+            if verify == "warn":
+                warnings.warn(message, UserWarning, stacklevel=3)
+            else:
+                raise VerificationError(message, report)
+        return model
+
+    def _verification_block(
+        self,
+        doc: Dict[str, Any],
+        model: Any,
+        rows: Any,
+        methods: Optional[Sequence[str]],
+        rtol: Optional[float],
+        atol: Optional[float],
+    ) -> Dict[str, Any]:
+        """The rows must fit the model's input contract (checked for 2-D data), then the
+        model's outputs on them are recorded."""
+        if hasattr(rows, "columns") or getattr(rows, "ndim", None) is not None:
+            try:
+                with warnings.catch_warnings():
+                    warnings.simplefilter(
+                        "ignore"
+                    )  # an unfitted model is refused below
+                    check_input(_contract_of(doc, self.model_serializer), rows)
+            except InputMismatchError as e:
+                raise SerializationError(
+                    "verify rows don't fit the model: " + "; ".join(e.problems)
+                ) from e
+        return build_block(model, rows, methods, rtol, atol)
 
     def save(
         self,
@@ -213,6 +321,10 @@ class SerializationManager:
         canonical: bool = False,
         input_example: Any = None,
         feature_names: Optional[Sequence[Any]] = None,
+        verify: Any = None,
+        verify_methods: Optional[Sequence[str]] = None,
+        verify_rtol: Optional[float] = None,
+        verify_atol: Optional[float] = None,
     ) -> None:
         """
         Save a model to a file in the specified format.
@@ -234,6 +346,9 @@ class SerializationManager:
             again gives an identical file. See `serialize` (default False).
         input_example, feature_names : optional
             Recorded in ``metadata.inputs``. See `serialize`.
+        verify, verify_methods, verify_rtol, verify_atol : optional
+            Make the file self-verifying: up to 20 rows, **stored in the file**, and the
+            model's outputs on them. See `serialize`.
 
         Raises
         ------
@@ -255,6 +370,10 @@ class SerializationManager:
             canonical=canonical,
             input_example=input_example,
             feature_names=feature_names,
+            verify=verify,
+            verify_methods=verify_methods,
+            verify_rtol=verify_rtol,
+            verify_atol=verify_atol,
         )
         file_path = Path(file_path)
 
@@ -270,7 +389,9 @@ class SerializationManager:
         except Exception as e:
             raise SerializationError(f"Failed to save model: {e}")
 
-    def load(self, file_path: Union[str, Path], format_name: str = "json") -> Any:
+    def load(
+        self, file_path: Union[str, Path], format_name: str = "json", verify: Any = None
+    ) -> Any:
         """
         Load and deserialize a model from a file.
 
@@ -280,6 +401,9 @@ class SerializationManager:
             The path to the file containing the serialized model.
         format_name : str, optional
             The format of the serialized data (default is "json").
+        verify : None, bool or "warn", optional
+            Rerun the file's verification rows; by default when it has them. See
+            `deserialize`.
 
         Returns
         -------
@@ -313,4 +437,4 @@ class SerializationManager:
         except Exception as e:
             raise DeserializationError(f"Failed to load model: {e}")
 
-        return self.deserialize(serialized_data, format_name)
+        return self.deserialize(serialized_data, format_name, verify=verify)

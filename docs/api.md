@@ -42,6 +42,14 @@
    :show-inheritance:
 ```
 
+## Self-verifying files
+
+```{eval-rst}
+.. automodule:: openmodels.verification
+   :members:
+   :show-inheritance:
+```
+
 ## Fingerprint and canonical form
 
 ```{eval-rst}

@@ -34,6 +34,7 @@ from sklearn.linear_model import LogisticRegression
 from sklearn.utils import get_tags
 
 import openmodels
+from openmodels.exceptions import SerializationError
 from openmodels.core import SerializationManager
 from openmodels.format_registry import FormatRegistry
 from openmodels.serializers.sklearn.sklearn_serializer import (
@@ -335,6 +336,32 @@ def test_signature_derived_from_the_file_matches_the_model(name):
 
     if data.X is not None and getattr(data.X, "ndim", 0) == 2:
         assert openmodels.check_input(sig, data.X) == []
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize("name", ESTIMATOR_NAMES)
+def test_self_verifying_file_verifies(name, format_name):
+    """Every estimator saved with 5 of its training rows as verification rows reproduces its
+    outputs after loading, in every format: the default tolerance holds and no verified method
+    is random. Estimators none of whose methods run on plain rows store nothing to verify.
+    """
+    pristine, data = _fitted(name, "dense")
+    rows = data.X[:5] if data.X is not None else None
+    if rows is None:
+        pytest.skip("no sample rows")
+    manager = SerializationManager(SklearnSerializer())
+    try:
+        text = manager.serialize(copy.deepcopy(pristine), format_name, verify=rows)
+    except SerializationError as e:
+        # Inputs that aren't arrays of numbers or strings (dicts, ragged label lists), or
+        # no method that runs on plain rows: nothing to verify.
+        unverifiable = ("none of the model's methods ran", "can't be stored", "aren't")
+        assert any(u in str(e) for u in unverifiable), f"{name}: {e}"
+        pytest.skip("not verifiable with plain rows")
+    if format_name != "pickle":  # verify() reads only data formats
+        report = openmodels.verify(text, format_name=format_name)
+        assert report.verified and report.ok, f"{name}: {report.failures()}"
+    manager.deserialize(text, format_name, verify=True)  # raises if outputs differ
 
 
 def _assert_parity(name: str, format_name: str, case: str) -> None:

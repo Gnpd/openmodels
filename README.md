@@ -99,6 +99,17 @@ manager.save(model, "model.json", feature_names=wavenumbers)
 openmodels.check_input("model.json", X_new)  # InputMismatchError if X_new doesn't fit
 ```
 
+A file can also carry its own test, so a model that loads but no longer predicts the same (after
+an upgrade, on another machine) is caught on load:
+
+```python
+manager.save(model, "model.json", verify=X_val[:5])  # stores 5 rows and the outputs
+manager.load("model.json")  # reruns them; VerificationError if the outputs differ
+```
+
+The rows are stored in the file: use synthetic or anonymized rows for a model you share. See
+[Self-verifying files](https://gnpd.github.io/openmodels/verification.html).
+
 ## Extensibility
 
 OpenModels is designed to be easily extended with new serialization formats and model types.

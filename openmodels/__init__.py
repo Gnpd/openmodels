@@ -42,6 +42,7 @@ from .format_registry import FormatRegistry
 from .integrity import fingerprint
 from .inspection import InspectReport, inspect
 from .contract import check_input, signature
+from .verification import VerificationReport, verify
 
 # Register the built-in format converters. MsgpackConverter/YAMLConverter only import their
 # underlying library lazily, inside each method - so registering them here doesn't require
@@ -60,4 +61,6 @@ __all__ = [
     "fingerprint",
     "inspect",
     "signature",
+    "verify",
+    "VerificationReport",
 ]

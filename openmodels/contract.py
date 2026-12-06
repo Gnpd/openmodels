@@ -555,7 +555,9 @@ def check_input(
     if not is_frame and not (hasattr(X, "shape") and hasattr(X, "dtype")):
         X = np.asarray(X)
     shape = tuple(X.shape)
-    if len(shape) != 2:
+    if "n_features" not in inputs and "feature_names" not in inputs:
+        pass  # nothing recorded about columns (a text vectorizer takes documents)
+    elif len(shape) != 2:
         problems.append(
             f"X must be 2-D (n_samples, n_features), got shape {shape}"
             + ("; for one sample use X.reshape(1, -1)" if len(shape) == 1 else "")

@@ -79,6 +79,9 @@ class InspectReport:
         ``openmodels_format_version``), ``supported`` (this openmodels' version) and ``newer``.
     metadata : dict
         The file's ``metadata`` block, as stored.
+    verification : dict or None
+        The file's verification rows, summarised: ``rows``, ``methods`` and ``rtol``; None
+        if it has none. Not run: running them builds the model (`openmodels.verify`).
     signature : dict or None
         What the model takes and returns, as `openmodels.signature` derives it; None if the
         document isn't a model.
@@ -163,6 +166,12 @@ class InspectReport:
         if d["tree"]:
             lines.extend(_tree_lines(d["tree"], "", True, True))
         lines.extend(_signature_lines(d["signature"]))
+        if d["verification"]:
+            v = d["verification"]
+            lines.append(
+                f"Verification: {v['rows']} rows; {', '.join(v['methods'])} "
+                "(not run here: openmodels.verify)"
+            )
         if d["versions"]:
             parts = []
             for v in d["versions"]:
@@ -202,6 +211,22 @@ class InspectReport:
         else:
             lines.append("Problems: none found")
         return "\n".join(lines)
+
+
+def _verification_summary(block: Any) -> Optional[Dict[str, Any]]:
+    if not isinstance(block, dict):
+        return None
+    inputs, outputs = block.get("inputs"), block.get("outputs")
+    rows = None
+    if isinstance(inputs, dict) and isinstance(inputs.get("values"), list):
+        values = inputs["values"]
+        # A DataFrame is stored by column.
+        rows = len(values[0]) if "columns" in inputs and values else len(values)
+    return {
+        "rows": rows,
+        "methods": sorted(outputs) if isinstance(outputs, dict) else [],
+        "rtol": block.get("rtol"),
+    }
 
 
 def _signature_lines(signature: Any) -> List[str]:
@@ -625,6 +650,7 @@ def inspect(
             },
             "metadata": metadata,
             "signature": signature,
+            "verification": _verification_summary(metadata.get("verification")),
             "fingerprint": fingerprint,
             "versions": versions,
             "tree": tree,

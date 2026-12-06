@@ -37,6 +37,16 @@ class InputMismatchError(OpenModelsError, ValueError):
         )
 
 
+class VerificationError(DeserializationError):
+    """Exception raised when a loaded model doesn't reproduce the outputs stored in its file's
+    ``metadata.verification``. ``report`` is the `VerificationReport` (None if the rows
+    themselves couldn't be rebuilt)."""
+
+    def __init__(self, message: str, report: object = None) -> None:
+        super().__init__(message)
+        self.report = report
+
+
 class UnsupportedFormatError(OpenModelsError):
     """Exception raised when an unsupported serialization format is requested."""
 

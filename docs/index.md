@@ -51,6 +51,7 @@ getting_started
 supported_models
 estimator_checks
 inspect
+verification
 format
 api
 ```

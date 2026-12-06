@@ -47,12 +47,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `"4000.0"` match, and a mismatch is described as a shifted, reversed or different axis. Warns
   for an unfitted model. `inspect` shows the signature, and warns
   for an unfitted model
+- **Self-verifying files**: `save`/`serialize(..., verify=rows)` stores up to 20 rows and the
+  model's outputs on them (`predict`, `predict_proba`, `decision_function`, `transform`,
+  `score_samples`, `inverse_transform`; or `verify_methods=`) in `metadata.verification`, and
+  loading reruns them: `VerificationError` (a `DeserializationError`) if an output differs
+  beyond `verify_rtol` (default 1e-7; labels exactly). `verify="warn"` warns, `verify=False`
+  skips. `openmodels.verify(path)` returns a `VerificationReport` without raising; `inspect`
+  shows whether a file has rows. Opt-in only: the rows are stored in the file. See
+  "Self-verifying files" (`docs/verification.md`)
 
 ### Changed
 
 - **Wire format v4.2:** v4.1 plus the `fingerprint` metadata key and the optional `inputs`
-  key. openmodels 0.3.0 and earlier load 4.2 files with their "newer format" warning and ignore
-  both
+  and `verification` keys. openmodels 0.3.0 and earlier load 4.2 files with their "newer format"
+  warning and ignore them
+- **`load`/`deserialize` rerun a file's verification rows by default** when it has them (only
+  files saved with `verify=` do), raising `VerificationError` on a difference. `verify=False`
+  skips it
 - A file edited by hand after it was saved (its metadata included) no longer loads: remove
   `metadata.fingerprint`, or load the original and save it again with the change. Computing the
   fingerprint costs about one more JSON encoding of the document on save and on load

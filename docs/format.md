@@ -155,6 +155,7 @@ Typed dict, and a dict with non-string keys:
 | `dependency_versions` | `dict` | Writer's runtime (`python`, `numpy`, `scipy`). Not checked. |
 | `fingerprint` | `dict` | Since 4.2: `{"algorithm": "sha256", "value": hex}`, the content's fingerprint (see below). Checked on load. |
 | `inputs` | `dict` | Since 4.2, optional: input feature names and dtypes declared at save (see below). Not checked on load. |
+| `verification` | `dict` | Since 4.2, optional: rows and the outputs the model gave for them, `{"inputs", "outputs", "rtol", "atol"?}`, rerun on load. See [Self-verifying files](verification.md). |
 | `title`, `description`, `license` | `str` | Optional, user-supplied. |
 | `author` | `dict` | Optional: `{"name", "email"}`. |
 | `metrics` | `dict` | Optional: e.g. `{"accuracy": 0.94}`. |
@@ -284,7 +285,7 @@ appear. A reader warns on any version newer than its own.
 | Version | Written by openmodels | Differences |
 |---|---|---|
 | 4.2 | 0.4.0 | Current. |
-| 4.1 | 0.3.0 | As 4.2, without `metadata.fingerprint` and `metadata.inputs`. |
+| 4.1 | 0.3.0 | As 4.2, without `metadata.fingerprint`, `metadata.inputs` and `metadata.verification`. |
 | 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer`, `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. Empty arrays such as `(0, 5)` are written as `[]` and load as `(0,)`; 0.2.x readers don't know the 4.1 `{"shape", "dtype"}` form, so they still mis-read these arrays. |
 | 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
