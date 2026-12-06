@@ -156,7 +156,7 @@ OpenModels can serialize and deserialize models and pipelines that include third
 
 ```python
 from openmodels import SerializationManager, SklearnSerializer
-from chemotools.utils.discovery import all_estimators  # chemotools >=0.2.2
+from chemotools.utils.discovery import all_estimators  # chemotools >= 0.3
 from chemotools.derivative import SavitzkyGolay
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.pipeline import make_pipeline
@@ -167,7 +167,7 @@ X_train, y_train = load_fermentation_train()
 
 # Define a pipeline with chemotools preprocessing and sklearn estimator
 pipeline = make_pipeline(
-    SavitzkyGolay(window_size=3, polynomial_order=1, derivate_order=1),
+    SavitzkyGolay(window_length=3, polyorder=1, deriv=1),
     PLSRegression(n_components=2)
 )
 

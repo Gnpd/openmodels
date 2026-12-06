@@ -6,6 +6,14 @@
 pip install openmodels
 ```
 
+JSON and Pickle work out of the box. The MessagePack and YAML formats need their (optional)
+underlying library:
+
+```bash
+pip install openmodels[msgpack]  # format_name="msgpack"
+pip install openmodels[yaml]     # format_name="yaml"
+```
+
 ## Quick Start
 
 ```python
@@ -46,3 +54,36 @@ manager.save(model, "model.json", format_name="json")
 # Load and deserialize a model from a file
 loaded_model = manager.load("model.json", format_name="json")
 ```
+
+(adding-a-format)=
+## Adding a New Format
+
+To add a serialization format, implement the `FormatConverter` protocol and register it with
+`FormatRegistry`. `is_binary` tells `SerializationManager.load()` whether to open a saved
+file in binary or text mode:
+
+```python
+from typing import Any, Dict
+
+from openmodels.format_registry import FormatRegistry
+from openmodels.protocols import FormatConverter
+
+
+class TOMLConverter(FormatConverter):
+    is_binary = False
+
+    @staticmethod
+    def serialize_to_format(data: Dict[str, Any]) -> str:
+        import toml
+        return toml.dumps(data)
+
+    @staticmethod
+    def deserialize_from_format(formatted_data: str) -> Dict[str, Any]:
+        import toml
+        return toml.loads(formatted_data)
+
+
+FormatRegistry.register("toml", TOMLConverter)
+```
+
+The built-in converters in `openmodels/converters/` are registered the same way.

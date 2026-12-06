@@ -86,9 +86,12 @@ or write files, download, load libraries or run code are never loaded, even from
 trusted: NumPy's `save`, `load`, `savetxt`, `loadtxt`, `genfromtxt`, `fromfile` and the rest
 of its file functions, `numpy.ctypeslib`, `numpy.f2py`, `numpy.testing`, all of `scipy.io` and
 `scipy.datasets`, `scipy.sparse.save_npz`/`load_npz`, all of `sklearn.datasets` (including
-`dump_svmlight_file` and the `fetch_*` downloaders) and scikit-learn's test utilities. Saving a
-model that uses one fails with `SerializationError`. This list is a best effort over packages
-with thousands of functions: report a function it misses as a vulnerability (see above).
+`dump_svmlight_file` and the `fetch_*` downloaders), scikit-learn's test utilities, and internal
+helpers that unpickle data, import modules by name or open sockets (SciPy's `uarray` backend, the
+`array_api_extra` pickle helpers bundled in SciPy and scikit-learn, and scikit-learn's callback
+transport). Saving a model that uses one fails with `SerializationError`. This list is a best
+effort over packages with thousands of functions: report a function it misses as a
+vulnerability (see above).
 
 To load models that use your own functions, list their modules explicitly:
 `SklearnSerializer(trusted_function_modules=["mypkg"])`. Those modules (and their submodules)

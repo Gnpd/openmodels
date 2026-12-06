@@ -18,6 +18,14 @@
    :show-inheritance:
 ```
 
+## Exceptions
+
+```{eval-rst}
+.. automodule:: openmodels.exceptions
+   :members:
+   :show-inheritance:
+```
+
 ## Format Registry
 
 ```{eval-rst}
@@ -51,6 +59,24 @@
 
 ```{eval-rst}
 .. automodule:: openmodels.converters.json_converter
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+### MessagePack Converter
+
+```{eval-rst}
+.. automodule:: openmodels.converters.msgpack_converter
+   :members:
+   :undoc-members:
+   :show-inheritance:
+```
+
+### YAML Converter
+
+```{eval-rst}
+.. automodule:: openmodels.converters.yaml_converter
    :members:
    :undoc-members:
    :show-inheritance:

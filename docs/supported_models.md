@@ -113,6 +113,8 @@ A few kinds of objects can't be saved; saving one raises `SerializationError`:
 | A scorer class of your own, or a scorer with a metadata request (`set_score_request`) | A scorer from `make_scorer(...)` or `get_scorer(name)`, which saves; request the metadata again after loading |
 | A cross-validation splitter class of your own | A `sklearn.model_selection` splitter, or `cv=` a list of `(train, test)` index arrays |
 | A function from a module that isn't trusted | See "Functions" in [the format reference](format.md) |
+| A function that reads or writes files, downloads or runs code (`np.save`, `np.load`, `scipy.io.savemat`, `sklearn.datasets.dump_svmlight_file`, ...) | A function that doesn't: these are never loaded from a model file, so they aren't saved (see [SECURITY.md](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md)) |
+| A `functools.partial` with positional arguments, e.g. `partial(np.round, 2)` | Keyword arguments: `partial(np.round, decimals=2)` |
 
 ## Custom & Third-Party Estimators
 
@@ -163,7 +165,7 @@ would scikit-learn's: see [Making Your Estimators OpenModels-Friendly](estimator
 
 [chemotools](https://github.com/paucablop/chemotools) (>= 0.2.2) is a scikit-learn compatible
 library for chemometrics preprocessing. It works through its built-in `all_estimators` discovery
-function:
+function (the example uses the parameter names of chemotools 0.3 and later):
 
 ```python
 from openmodels import SerializationManager, SklearnSerializer
@@ -174,7 +176,7 @@ from sklearn.pipeline import make_pipeline
 
 # Build and fit a pipeline with chemotools + sklearn
 pipeline = make_pipeline(
-    SavitzkyGolay(window_size=3, polynomial_order=1, derivate_order=1),
+    SavitzkyGolay(window_length=3, polyorder=1, deriv=1),
     PLSRegression(n_components=2),
 )
 pipeline.fit(X_train, y_train)
@@ -204,12 +206,16 @@ against "What a third-party estimator needs" above, or
 
 ## Serialization Formats
 
-OpenModels ships with two built-in format converters:
+OpenModels ships with four built-in format converters. All four store the same model
+dict ({doc}`format`); only the encoding differs.
 
-| Format | Converter | Human-Readable |
-|---|---|---|
-| JSON | `JSONConverter` | Yes |
-| Pickle | `PickleConverter` | No |
+| Format | `format_name` | Converter | Human-readable | Safe for untrusted files | Install |
+|---|---|---|---|---|---|
+| JSON (default) | `"json"` | `JSONConverter` | Yes | Yes | included |
+| MessagePack | `"msgpack"` | `MsgpackConverter` | No (binary) | Yes | `pip install openmodels[msgpack]` |
+| YAML | `"yaml"` | `YAMLConverter` | Yes | Yes (`yaml.safe_load` only) | `pip install openmodels[yaml]` |
+| Pickle | `"pickle"` | `PickleConverter` | No (binary) | **No**: only load files you trust | included |
 
-Custom formats can be added by implementing the `FormatConverter` protocol and
-registering with `FormatRegistry`. See the {doc}`getting_started` guide for details.
+See [SECURITY.md](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md) for what
+"safe" covers. Custom formats can be added by implementing the `FormatConverter` protocol
+and registering with `FormatRegistry`; see {ref}`adding-a-format`.
