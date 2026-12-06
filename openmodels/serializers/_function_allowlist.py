@@ -27,6 +27,18 @@ def is_python_function(obj: Any) -> bool:
     return inspect.isfunction(obj) or inspect.isbuiltin(obj) or inspect.ismethod(obj)
 
 
+def is_bound_method(obj: Any) -> bool:
+    """A method bound to an object: a Python method, or a builtin whose `__self__` is an
+    object rather than its module (NumPy before 1.25 makes RandomState's methods builtins).
+    """
+    owner = getattr(obj, "__self__", None)
+    return inspect.ismethod(obj) or (
+        inspect.isbuiltin(obj)
+        and owner is not None
+        and not isinstance(owner, ModuleType)
+    )
+
+
 def find_function_module(func: Any, candidates: Sequence[str]) -> Optional[str]:
     """Name of the module (among `candidates`, in order) that exposes `func` under its own
     `__name__`, or None."""
@@ -43,20 +55,21 @@ def function_reference(func: Callable, candidates: Sequence[str]) -> Dict[str, s
     """A function as the module and name it's saved by."""
     name = getattr(func, "__name__", None)
     module = getattr(func, "__module__", None) or find_function_module(func, candidates)
-    if not isinstance(name, str) or module is None:
-        raise SerializationError(
-            f"Can't serialize callable {func!r}: it has no importable module and name"
-        )
     # A bound method can only be saved by name when its module exposes that very method
     # (np.random.rand is the global RandomState's); otherwise the object it's bound to,
     # e.g. a fitted scaler's fit_transform, would be lost.
     if (
-        inspect.ismethod(func)
-        and getattr(sys.modules.get(module), name, None) is not func
+        isinstance(name, str)
+        and is_bound_method(func)
+        and (module is None or getattr(sys.modules.get(module), name, None) is not func)
     ):
         raise SerializationError(
             f"Can't serialize bound method {func!r}: only functions a module exposes by "
             f"name can be saved, not methods of an object"
+        )
+    if not isinstance(name, str) or module is None:
+        raise SerializationError(
+            f"Can't serialize callable {func!r}: it has no importable module and name"
         )
     return {"module": module, "name": name}
 

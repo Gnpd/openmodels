@@ -169,8 +169,15 @@ def test_module_level_bound_method_roundtrips(func):
         _Holder().method,
         _Holder.class_method,
         np.random.RandomState(0).rand,
+        [].append,
     ],
-    ids=["estimator-method", "instance-method", "classmethod", "other-randomstate"],
+    ids=[
+        "estimator-method",
+        "instance-method",
+        "classmethod",
+        "other-randomstate",
+        "builtin-method",
+    ],
 )
 def test_method_of_an_object_fails_at_save(func):
     with pytest.raises(SerializationError, match="Can't serialize bound method"):

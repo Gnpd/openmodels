@@ -62,7 +62,9 @@ RAISES = [
     (
         "csr_matrix",
         {"data": [1], "indices": [5], "indptr": [0, 1], "shape": [1, 2]},
-        "Invalid sparse matrix in the model file: indices must be <",
+        # Then SciPy's own message: "indices must be < 2" ("column index values must be < 2" in
+        # older SciPy).
+        "Invalid sparse matrix in the model file: ",
     ),
     ("interp1d", 5, "Invalid interp1d in the model file: expected a dict"),
     ("interp1d", {"x": [0, 1]}, "Invalid interp1d in the model file: missing ['y'"),

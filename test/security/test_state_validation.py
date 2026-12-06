@@ -271,20 +271,22 @@ CASES: Dict[str, tuple] = {
         "must store all",
     ),
     # --- scipy sparse attributes ---
+    # SciPy's own message: "indices must be < n" ("column index values must be < n" in older
+    # SciPy), so only the part both share is matched.
     "svc_sparse_support_vectors_index_out_of_range": (
         "svc_sparse",
         _sparse_indices(10**7),
-        "indices must be <",
+        "must be <",
     ),
     "logreg_sparse_coef_index_out_of_range": (
         "logreg_sparse_coef",
         _sparse_indices(10**7),
-        "indices must be <",
+        "must be <",
     ),
     "logreg_sparse_coef_index_negative": (
         "logreg_sparse_coef",
         _sparse_indices(-(10**7)),
-        "indices must be >= 0",
+        "must be >= 0",
     ),
     # --- KMeans family ---
     "kmeans_centers_narrow": (

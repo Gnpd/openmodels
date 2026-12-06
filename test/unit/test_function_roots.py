@@ -45,11 +45,9 @@ def test_each_layer_adds_its_own_root(serializer, roots):
 
 def test_module_candidates_keep_numpy_first():
     """The order decides which module a function without __module__ is saved under."""
-    assert Shared()._function_module_candidates() == ("numpy", "scipy.special")
-    assert SklearnSerializer()._function_module_candidates() == (
-        "numpy",
-        "scipy.special",
-    )
+    expected = ("numpy", "numpy.random", "scipy.special")
+    assert Shared()._function_module_candidates() == expected
+    assert SklearnSerializer()._function_module_candidates() == expected
 
 
 def test_sklearn_serializer_allows_numpy_scipy_and_sklearn():

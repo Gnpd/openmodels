@@ -2,6 +2,7 @@
 
 import ast
 import sys
+import types
 from typing import Any, Dict, Optional, Set, Tuple
 
 import numpy as np
@@ -15,8 +16,11 @@ from openmodels.serializers.mixins.numpy_random import (
     _write_state_field,
 )
 
-# Type of NumPy's array functions (np.mean, np.std, np.linalg.norm, ...).
+# Type of NumPy's array functions (np.mean, np.std, np.linalg.norm, ...). NumPy 1.25 gave them
+# their own type (_ArrayFunctionDispatcher); before, they're plain Python functions, which must
+# not be caught by the array-function handler: they're saved like any other function.
 _NUMPY_ARRAY_FUNCTION_TYPE = type(np.mean)
+_HAS_ARRAY_FUNCTION_TYPE = _NUMPY_ARRAY_FUNCTION_TYPE is not types.FunctionType
 
 # NumPy's integer and float scalar types by name (int8 ... uint64, float16 ... float64, ...),
 # for scalar values, which are tagged with `type(value).__name__` and written as their
@@ -41,7 +45,9 @@ class NumpySerializerMixin(SerializerMixin):
         return super()._allowed_function_roots() | {"numpy"}
 
     def _function_module_candidates(self) -> Tuple[str, ...]:
-        return ("numpy",) + super()._function_module_candidates()
+        # numpy.random: before NumPy 1.25, np.random.rand and the other methods of its global
+        # RandomState have no __module__.
+        return ("numpy", "numpy.random") + super()._function_module_candidates()
 
     def _function_tags(self) -> Set[str]:
         return super()._function_tags() | {"ufunc", "_ArrayFunctionDispatcher"}
@@ -414,7 +420,11 @@ class NumpySerializerMixin(SerializerMixin):
                 lambda v: [self.convert_to_serializable(x) for x in v.get_state()],
             ),
             (np.random.Generator, self._serialize_generator),
-            (type(np.mean), self._serialize_numpy_function),
+            *(
+                [(_NUMPY_ARRAY_FUNCTION_TYPE, self._serialize_numpy_function)]
+                if _HAS_ARRAY_FUNCTION_TYPE
+                else []
+            ),
         ] + super()._get_serializer_handlers()
 
     def _get_deserializer_handlers(self):

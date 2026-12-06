@@ -60,10 +60,12 @@ def test_type_roundtrips_to_identical_object(t):
     assert _type_roundtrip(t) is t
 
 
-def test_numpy_bool_loads_as_python_bool():
-    # Both are named "bool", so the file can't tell them apart; they're the same dtype.
-    assert _type_roundtrip(np.bool_) is bool
-    assert np.dtype(bool) == np.dtype(np.bool_)
+def test_numpy_bool_loads_as_a_bool_type():
+    # NumPy 2 names np.bool_ "bool", like Python's, so the file can't tell them apart and it
+    # loads as bool, the same dtype. NumPy 1 names it "bool_", and it loads back exactly.
+    loaded = _type_roundtrip(np.bool_)
+    assert loaded is (bool if np.bool_.__name__ == "bool" else np.bool_)
+    assert np.dtype(loaded) == np.dtype(np.bool_)
 
 
 @pytest.mark.parametrize(

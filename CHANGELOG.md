@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With NumPy older than 1.25 (which scikit-learn 1.6–1.9 still allow), a model holding any
+  Python function (a scorer, a `FunctionTransformer`'s `func`, a `score_func`, ...) saved without
+  error but couldn't be loaded: `Invalid function in the model file: missing ['name']`. NumPy's
+  array functions (`np.mean`) were plain Python functions then, so every function was saved as
+  one. Functions are now saved by module and name there too. Also with old NumPy,
+  `np.random.rand` and the other functions of `np.random` can now be saved, and a method of
+  another `RandomState` is refused at save with the same error as any other bound method
 - An empty array with a 0 dimension before its last one (`(0, 5)`, `(2, 0, 3)`) loaded with the
   wrong shape (`(0,)`, `(2, 0)`), in every format.
   It's now saved with its shape and dtype; `(0,)` and `(2, 0)` are saved as before. openmodels
