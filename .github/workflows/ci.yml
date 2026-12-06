@@ -30,7 +30,8 @@ jobs:
             [{"python-version": "3.11", "scope": "tiers", "markers": "not conformance"},
             {"python-version": "3.12", "scope": "tiers", "markers": "not conformance"},
             {"python-version": "3.13", "scope": "tiers", "markers": "not conformance"},
-            {"python-version": "3.14", "scope": "full", "markers": ""}]
+            {"python-version": "3.14", "scope": "tiers", "markers": "not conformance"},
+            {"python-version": "3.15", "scope": "full", "markers": ""}]
           PUSH_MATRIX: >-
             [{"python-version": "3.11", "scope": "full", "markers": ""}]
         run: |

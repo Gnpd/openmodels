@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Removed
 
 - Python 3.10 support: openmodels now requires Python 3.11 or later (`requires-python =
-  ">=3.11"`). Python 3.14 is now tested in CI and listed as supported
+  ">=3.11"`). Python 3.14 and 3.15 are now tested in CI and listed as supported
 - `openmodels.serializers.base.DEFAULT_FUNCTION_ROOTS`. The packages a model file may take
   functions from are no longer one shared constant: each serializer builds its own set
   (`SklearnSerializer` allows numpy, scipy, scikit-learn and the packages of its registered
