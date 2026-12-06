@@ -112,6 +112,36 @@ task check # lint, format and type check
 task test
 ```
 
+## Running the tests
+
+Tests live in folders of `test/` by depth, and each test gets its folder's marker, so a tier
+can be run on its own (`pytest -m unit`, `-m "unit or security"`, ...):
+
+| Folder | Marker | What |
+|---|---|---|
+| `test/unit/` | `unit` | serializer internals and architecture, converters, core API, format |
+| `test/security/` | `security` | crafted and malformed files, which must be rejected at load |
+| `test/roundtrip/` | `roundtrip` | every estimator through save and load: inference parity, resume training, options |
+| `test/conformance/` | `conformance` | scikit-learn's estimator checks, and openmodels' own, on every estimator |
+| `test/upstream/` | `upstream` | scikit-learn's own test modules, run on round-tripped estimators |
+| `test/third_party/` | `third_party` | optional suites for third-party packages (opt-in) |
+
+Put a new test file in the folder that fits: a file directly under `test/` stops the run with an
+error, since it would belong to no tier.
+
+| Task | Runs | Time |
+|---|---|---|
+| `task test:fast` | `unit` | ~15 s |
+| `task test` | `unit`, `security` and `upstream`, in parallel: the everyday check | ~25 s |
+| `task test:roundtrip` | `roundtrip`, in parallel | ~1 min |
+| `task test:full` | everything, in parallel: what CI runs | ~2 min |
+| `task test:sweep` | the options sweep (`sweep` marker, opt-in) | ~3 min |
+| `task test:third-party` | the third-party suites (each package installed first) | |
+
+Times are on a 12-core machine. Any task takes extra pytest arguments after `--`, e.g.
+`task test -- -k kernel`. The `sweep` and `third_party` tests only run when the `-m` expression
+names them.
+
 ## Test Coverage
 
 Ensure your changes don't reduce OpenModels's test coverage. Check locally with:

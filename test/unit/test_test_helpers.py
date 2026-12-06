@@ -5,7 +5,7 @@ with exactly the state a loaded model has.
 """
 
 import inspect
-import os
+import tempfile
 
 import numpy as np
 import pandas as pd
@@ -69,16 +69,27 @@ def test_callers_model_is_left_unfitted():
         check_is_fitted(model)
 
 
-def test_temp_file_removed_and_failure_labelled(monkeypatch):
-    def failing_compare(*args, **kwargs):
-        raise AssertionError("mismatch")
+def test_temp_file_removed_and_failure_labelled(monkeypatch, tmp_path):
+    """The file copy is written in a temporary directory of its own, which is gone afterwards
+    even when comparing that copy fails (the second comparison; the first is in memory).
+    """
+    calls = []
 
-    monkeypatch.setattr(test_helpers, "run_test_predictions", failing_compare)
+    def compare_fails_on_file_copy(*args, **kwargs):
+        calls.append(1)
+        if len(calls) == 2:
+            raise AssertionError("mismatch")
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    monkeypatch.setattr(
+        test_helpers, "run_test_predictions", compare_fails_on_file_copy
+    )
     with pytest.raises(AssertionError, match=r"\[helper_fail\] mismatch"):
         test_helpers.run_test_model(
             KNeighborsRegressor(), X, Y, None, None, "helper_fail"
         )
-    assert not os.path.exists("./test/temp/helper_fail.json")
+    assert len(calls) == 2
+    assert list(tmp_path.iterdir()) == []
 
 
 # ==== roundtrip_fit ====

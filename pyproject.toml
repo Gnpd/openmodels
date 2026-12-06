@@ -51,6 +51,7 @@ pre-commit = "^3.7.1"
 black = "^26.3.1"
 flake8 = "^7.1.1"
 pytest-cov = "^7.0.0"
+pytest-xdist = "^3.8"
 msgpack = "^1.0"
 PyYAML = "^6.0"
 pandas = ">=2.2"
@@ -78,9 +79,14 @@ module = ["msgpack", "yaml"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]
+# Tiers: each test's marker comes from its folder of test/ (see conftest.py). `sweep` and
+# `third_party` are opt-in: deselected unless the -m expression names them.
 markers = [
-    "sweep: slow options sweep, deselected by default; run with `pytest -m sweep` (task test:sweep)",
-    "third_party: optional third-party round-trip suites under test/third_party, deselected by default; need each package installed (task test:third-party)",
+    "unit: serializer internals and architecture, converters, core API, format (test/unit)",
+    "security: crafted and malformed files that must be rejected at load (test/security)",
+    "roundtrip: every estimator through save and load (test/roundtrip)",
+    "conformance: scikit-learn's estimator checks and openmodels' own, on every estimator (test/conformance)",
+    "upstream: scikit-learn's own test modules, run on round-tripped estimators (test/upstream)",
+    "sweep: slow options sweep, opt-in; run with `pytest -m sweep` (task test:sweep)",
+    "third_party: optional third-party round-trip suites under test/third_party, opt-in; need each package installed (task test:third-party)",
 ]
-# A later -m on the command line replaces this one.
-addopts = "-m 'not sweep and not third_party'"

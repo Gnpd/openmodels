@@ -35,6 +35,7 @@ import re
 import warnings
 from pathlib import Path
 
+import joblib
 import numpy as np
 import pandas as pd
 import pytest
@@ -69,6 +70,7 @@ from sklearn.preprocessing import (
     StandardScaler,
 )
 from sklearn.svm import SVC
+from threadpoolctl import threadpool_limits
 
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
 
@@ -315,8 +317,20 @@ def _load_model(stored):
         )
 
 
+def _fit(name):
+    """
+    Build and fit a case with the thread count scikit-learn's test setup gives a serial run
+    (one per physical core): fitted numbers can depend on it (BisectingKMeans' cluster scores
+    are sums whose order follows the threads, and `_n_threads` is saved). Under pytest-xdist,
+    scikit-learn divides the cores among the workers, so without this a parallel run would fit
+    differently from the serial run that wrote the snapshot.
+    """
+    with threadpool_limits(joblib.cpu_count(only_physical_cores=True)):
+        return CASES[name]()
+
+
 def _write(name, path):
-    model, X, method, kwargs = CASES[name]()
+    model, X, method, kwargs = _fit(name)
     snapshot = {
         "environment": _environment(),
         "serializer_kwargs": kwargs,
@@ -372,7 +386,7 @@ def test_fresh_save_is_identical(name):
             f"fitting is only reproducible in the environment that wrote the snapshot: "
             f"{stored['environment']}"
         )
-    model, _, _, kwargs = CASES[name]()
+    model, _, _, kwargs = _fit(name)
     fresh = _without_timings(_save(kwargs, model))
     assert _canonical(fresh) == _canonical(_without_timings(stored["model"]))
 

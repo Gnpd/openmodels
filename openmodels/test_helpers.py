@@ -5,6 +5,7 @@ models using the `openmodels` library.
 
 import functools
 import os
+import tempfile
 from contextlib import contextmanager
 from typing import (
     Iterator,
@@ -322,6 +323,19 @@ def run_test_transformed_data(
         )
 
 
+def _through_file(serialized_model: str, model_name: str) -> str:
+    """
+    Write a saved model to `<model_name>.json` and read it back, in a temporary directory of
+    its own (removed afterwards), so parallel test runs never share a path.
+    """
+    with tempfile.TemporaryDirectory() as directory:
+        path = os.path.join(directory, f"{model_name}.json")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(serialized_model)
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+
+
 def _roundtrip_and_compare(
     fitted_model: FittableModel,
     x: Union[np.ndarray, csr_matrix],
@@ -351,21 +365,12 @@ def _roundtrip_and_compare(
                 x,
             )
 
-    model_file_path = f"./test/temp/{model_name}.json"
-    os.makedirs(os.path.dirname(model_file_path), exist_ok=True)
     try:
         compare(manager.deserialize(serialized_model, format_name="json"))
-
-        with open(model_file_path, "w", encoding="utf-8") as f:
-            f.write(serialized_model)
-        with open(model_file_path, "r", encoding="utf-8") as f:
-            serialized_model_from_file = f.read()
-        compare(manager.deserialize(serialized_model_from_file, format_name="json"))
+        from_file = _through_file(serialized_model, model_name)
+        compare(manager.deserialize(from_file, format_name="json"))
     except AssertionError as e:
         raise AssertionError(f"[{model_name}] {e}") from e
-    finally:
-        if os.path.exists(model_file_path):
-            os.remove(model_file_path)
 
 
 def run_test_model(
@@ -461,15 +466,8 @@ def run_test_label_binarizer(
     testing.assert_array_equal(transformed, transformed_deserialized)
 
     # File round-trip
-    model_file_path = f"./test/temp/{model_name}.json"
-    os.makedirs(os.path.dirname(model_file_path), exist_ok=True)
-    with open(model_file_path, "w", encoding="utf-8") as f:
-        f.write(serialized_model)
-    with open(model_file_path, "r", encoding="utf-8") as f:
-        serialized_model_from_file = f.read()
     deserialized_model_from_file = manager.deserialize(
-        serialized_model_from_file, format_name="json"
+        _through_file(serialized_model, model_name), format_name="json"
     )
     transformed_from_file = deserialized_model_from_file.transform(y)
     testing.assert_array_equal(transformed, transformed_from_file)
-    os.remove(model_file_path)
