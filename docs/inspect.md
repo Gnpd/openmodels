@@ -65,6 +65,7 @@ if not report.ok:
 | `tree` | The estimator tree. Every node has its `path` in the document, class, recorded and resolved package, `role` (the param or attribute holding it), `name` (a pipeline step's name), whether it's `fitted`, and its scalar `params`. |
 | `classes` | Every class referenced, once, with a count. |
 | `functions` | Every function referenced, with `status` `"allowed"`, `"refused"` or `"unchecked"` and the reason. |
+| `signature` | What the model takes and returns, as `openmodels.signature` derives it (see "Declared inputs and the signature" in the format documentation); printed as `Input:` and `Output:` lines. |
 | `metadata`, `versions`, `format` | The metadata block; each recorded package version next to the installed one; the format version and whether it's newer than this openmodels. |
 | `fingerprint` | The stored and computed fingerprints, and whether they match. |
 | `sizes`, `total_bytes` | Each param and attribute holding data, with its type, dtype, element count and canonical JSON size, largest first; the document's size. |

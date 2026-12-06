@@ -299,6 +299,19 @@ class SklearnSerializer(
             )
         return cls
 
+    def _registered_class(self, data: Dict[str, Any]) -> Optional[Type]:
+        """The class an estimator node would load as, or None if it wouldn't resolve. Quiet
+        (no ambiguity warning) and imports nothing. Used by `openmodels.signature`."""
+        warned = set(self._ambiguity_warned)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                return self._resolve_class(data)
+        except Exception:
+            return None
+        finally:
+            self._ambiguity_warned = warned
+
     def _class_status(self, data: Dict[str, Any]) -> Dict[str, Any]:
         """How an estimator node's class would resolve on load, without building anything:
         ``{"resolved_package": str or None, "problem": str or None, "ambiguous": bool}``.

@@ -34,6 +34,14 @@
    :show-inheritance:
 ```
 
+## Input contract
+
+```{eval-rst}
+.. automodule:: openmodels.contract
+   :members:
+   :show-inheritance:
+```
+
 ## Fingerprint and canonical form
 
 ```{eval-rst}

@@ -154,11 +154,62 @@ Typed dict, and a dict with non-string keys:
 | `created_at` | `str` | ISO 8601 UTC time of `serialize()`. |
 | `dependency_versions` | `dict` | Writer's runtime (`python`, `numpy`, `scipy`). Not checked. |
 | `fingerprint` | `dict` | Since 4.2: `{"algorithm": "sha256", "value": hex}`, the content's fingerprint (see below). Checked on load. |
+| `inputs` | `dict` | Since 4.2, optional: input feature names and dtypes declared at save (see below). Not checked on load. |
 | `title`, `description`, `license` | `str` | Optional, user-supplied. |
 | `author` | `dict` | Optional: `{"name", "email"}`. |
 | `metrics` | `dict` | Optional: e.g. `{"accuracy": 0.94}`. |
 
 Optional fields are passed as `serialize(..., metadata={...})` or `save(..., metadata={...})`.
+
+### Declared inputs and the signature
+
+A model's contract, what it takes and returns, is mostly in the file already: `n_features_in_`,
+`feature_names_in_` and `classes_` are fitted attributes, and the classes give the task and
+methods. `openmodels.signature(path_or_model)` derives it from the document, without loading
+it, so it works on every openmodels file, those saved before it existed included:
+
+```python
+>>> openmodels.signature("model.json")
+{"fitted": True,
+ "inputs":  {"n_features": 1000, "feature_names": ["4000.0", "3997.0", "..."], "dtype": "float64"},
+ "outputs": {"task": "classification", "classes": ["fail", "pass"],
+             "methods": ["predict", "decision_function"],
+             "conditional_methods": ["predict_proba", "predict_log_proba"]}}
+```
+
+| Key | Content | From |
+|---|---|---|
+| `fitted` | Whether the model is fitted. An unfitted model's `methods` are what it will have once fitted. | the root has `attributes` |
+| `inputs.n_features` | Number of input columns. | `n_features_in_` of the first estimator recording it (a pipeline's first step) |
+| `inputs.feature_names` | Column names, in order, as strings. | `feature_names_in_` (fitted on a DataFrame with string columns), or declared |
+| `inputs.dtype`, `inputs.dtypes` | The dtype of every column, or one per column when they differ. | declared |
+| `outputs.task` | `"classification"`, `"regression"`, `"clustering"`, `"outlier_detection"`, `"density_estimation"` or `"transformation"`. | the class's scikit-learn mixins (a pipeline's last step; a search's best estimator; what a wrapper such as `RFE` wraps) |
+| `outputs.classes` | Class labels, in the order of `predict_proba`'s columns. | `classes_` |
+| `outputs.methods` | Which of `predict`, `predict_proba`, `predict_log_proba`, `decision_function`, `transform`, `inverse_transform`, `score_samples` the model always has. | its class |
+| `outputs.conditional_methods` | Those it has depending on its params or steps, e.g. `SVC.predict_proba` with `probability=True`. | its class |
+
+Only what the file can't tell is stored, in `metadata.inputs`, and only when declared at save:
+
+```python
+manager.save(model, "model.json", feature_names=wavenumbers, input_example=X[:2])
+```
+
+- `feature_names`: for a model fitted on an array, which doesn't keep column names, e.g. a
+  spectral model's wavelengths or wavenumbers. Stored as strings. Not stored again for a model
+  that has `feature_names_in_`.
+- `input_example`: a few rows; stores their `dtype` (or `dtypes`, for a DataFrame with mixed
+  types). The rows aren't stored.
+
+Both are checked against the fitted model: a different number of features, or names other than
+the ones it was fitted with, is a `SerializationError`. `metadata.inputs` is part of the content,
+so it's covered by the fingerprint.
+
+`openmodels.check_input(path_or_model, X)` checks data against the signature before predicting.
+It raises `InputMismatchError` listing every mismatch: the wrong number of features, a 1-D
+sample, missing, extra or reordered columns (with a DataFrame), and text where numbers are
+expected (with declared dtypes). With a DataFrame named on another wavelength grid, the columns
+differ, which scikit-learn doesn't notice when the count is the same. For an unfitted model it
+checks only that X is 2-D, and warns.
 
 ## Encodings
 
@@ -222,7 +273,7 @@ appear. A reader warns on any version newer than its own.
 | Version | Written by openmodels | Differences |
 |---|---|---|
 | 4.2 | 0.4.0 | Current. |
-| 4.1 | 0.3.0 | As 4.2, without `metadata.fingerprint`. |
+| 4.1 | 0.3.0 | As 4.2, without `metadata.fingerprint` and `metadata.inputs`. |
 | 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer`, `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. Empty arrays such as `(0, 5)` are written as `[]` and load as `(0,)`; 0.2.x readers don't know the 4.1 `{"shape", "dtype"}` form, so they still mis-read these arrays. |
 | 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |

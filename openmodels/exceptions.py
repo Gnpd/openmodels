@@ -26,6 +26,17 @@ class FingerprintError(DeserializationError):
     """
 
 
+class InputMismatchError(OpenModelsError, ValueError):
+    """Exception raised by `openmodels.check_input` when data doesn't fit a model's input
+    contract. ``problems`` lists every mismatch found."""
+
+    def __init__(self, problems: "list[str]") -> None:
+        self.problems = list(problems)
+        super().__init__(
+            "The data doesn't match the model's input: " + "; ".join(self.problems)
+        )
+
+
 class UnsupportedFormatError(OpenModelsError):
     """Exception raised when an unsupported serialization format is requested."""
 

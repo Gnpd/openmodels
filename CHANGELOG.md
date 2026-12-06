@@ -33,11 +33,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   serializer you'd load with to check against your `custom_estimators`. See "Inspecting a Model
   File" (`docs/inspect.md`)
 - `openmodels.fingerprint` also takes a path given as a one-line `str`, and detects the format
+- **`openmodels.signature(path_or_model)`**: what a model takes (`n_features`,
+  `feature_names`, dtypes) and returns (`task`, `classes`, `methods`, `conditional_methods`),
+  and whether it's `fitted`, derived from the document without loading it: works on files
+  saved by any openmodels version. Inputs from the first step recording them, outputs from the
+  last (a search's best estimator, what a wrapper wraps)
+- **`metadata.inputs`**: `serialize`/`save` take `feature_names=` (a spectral model's wavelength
+  axis, which an array-fitted model doesn't keep) and `input_example=` (stores the dtypes, not
+  the rows), both checked against the model. Only what the model doesn't record is stored
+- **`openmodels.check_input(path_or_model, X)`** raises `InputMismatchError` (a `ValueError`)
+  listing every mismatch: feature count, 1-D input, missing/extra/reordered columns, text where
+  numbers are expected. Warns for an unfitted model. `inspect` shows the signature, and warns
+  for an unfitted model
 
 ### Changed
 
-- **Wire format v4.2:** v4.1 plus the `fingerprint` metadata key. openmodels 0.3.0 and earlier
-  load 4.2 files with their "newer format" warning and ignore the fingerprint
+- **Wire format v4.2:** v4.1 plus the `fingerprint` metadata key and the optional `inputs`
+  key. openmodels 0.3.0 and earlier load 4.2 files with their "newer format" warning and ignore
+  both
 - A file edited by hand after it was saved (its metadata included) no longer loads: remove
   `metadata.fingerprint`, or load the original and save it again with the change. Computing the
   fingerprint costs about one more JSON encoding of the document on save and on load

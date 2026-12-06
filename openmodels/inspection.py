@@ -11,7 +11,10 @@ either (reading YAML or msgpack imports those libraries, once).
 import hashlib
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
+from ._documents import is_data_array as _is_data_array
+from ._documents import is_node as _is_node
 from ._documents import read_document
+from .contract import _from_document as _signature_from_document
 from .integrity import FINGERPRINT_ALGORITHM, canonical_json, content_bytes
 from .serializers import SklearnSerializer
 from .serializers._metadata import OPENMODELS_FORMAT_VERSION, resolve_package_version
@@ -19,14 +22,6 @@ from .serializers._metadata import OPENMODELS_FORMAT_VERSION, resolve_package_ve
 #: Children of one node sharing a role and a class are shown as one line beyond this many
 #: (a forest's 100 trees). `to_dict()` always lists every node.
 _COLLAPSE_AFTER = 3
-
-
-def _is_node(value: Any) -> bool:
-    return (
-        isinstance(value, dict)
-        and isinstance(value.get("estimator_class"), str)
-        and ("params" in value or "attributes" in value)
-    )
 
 
 def _is_function_reference(value: Dict[str, Any]) -> bool:
@@ -37,15 +32,6 @@ def _is_function_reference(value: Dict[str, Any]) -> bool:
 
 def _is_numpy_function(value: Dict[str, Any]) -> bool:
     return "numpy_function" in value and set(value) <= {"numpy_function", "module"}
-
-
-def _is_data_array(value: Any) -> bool:
-    """A (nested) list whose first element, followed down, is a number or a boolean: an
-    array's values, which hold no estimators or functions, so it isn't walked. Lists starting
-    with a string or null are walked: a pipeline step is ``[name, estimator]``."""
-    while isinstance(value, list) and value:
-        value = value[0]
-    return isinstance(value, (bool, int, float))
 
 
 def _scalar_count(value: Any) -> int:
@@ -93,6 +79,9 @@ class InspectReport:
         ``openmodels_format_version``), ``supported`` (this openmodels' version) and ``newer``.
     metadata : dict
         The file's ``metadata`` block, as stored.
+    signature : dict or None
+        What the model takes and returns, as `openmodels.signature` derives it; None if the
+        document isn't a model.
     fingerprint : dict
         ``stored`` and ``computed`` values and whether they ``match`` (None without a stored
         one, or with an unknown algorithm).
@@ -173,6 +162,7 @@ class InspectReport:
         lines.append(head)
         if d["tree"]:
             lines.extend(_tree_lines(d["tree"], "", True, True))
+        lines.extend(_signature_lines(d["signature"]))
         if d["versions"]:
             parts = []
             for v in d["versions"]:
@@ -212,6 +202,48 @@ class InspectReport:
         else:
             lines.append("Problems: none found")
         return "\n".join(lines)
+
+
+def _signature_lines(signature: Any) -> List[str]:
+    if not isinstance(signature, dict):
+        return []
+    lines = []
+    inputs, outputs = signature.get("inputs"), signature.get("outputs")
+    if isinstance(inputs, dict) and inputs:
+        parts = []
+        if "n_features" in inputs:
+            parts.append(f"{inputs['n_features']} features")
+        names = inputs.get("feature_names")
+        if isinstance(names, list) and names:
+            parts.append(
+                f"{names[0]} ... {names[-1]}"
+                if len(names) > 3
+                else ", ".join(str(n) for n in names)
+            )
+        if isinstance(inputs.get("dtype"), str):
+            parts.append(inputs["dtype"])
+        elif isinstance(inputs.get("dtypes"), list):
+            parts.append(f"{len(set(map(str, inputs['dtypes'])))} dtypes")
+        lines.append("Input: " + "; ".join(parts))
+    if isinstance(outputs, dict) and outputs:
+        parts = []
+        if "task" in outputs:
+            parts.append(str(outputs["task"]))
+        classes = outputs.get("classes")
+        if isinstance(classes, list):
+            shown = ", ".join(map(str, classes[:5])) + (
+                ", ..." if len(classes) > 5 else ""
+            )
+            parts.append(f"classes {shown}")
+        if isinstance(outputs.get("methods"), list):
+            parts.append(", ".join(map(str, outputs["methods"])))
+        if isinstance(outputs.get("conditional_methods"), list):
+            parts.append(
+                "depending on params: "
+                + ", ".join(map(str, outputs["conditional_methods"]))
+            )
+        lines.append("Output: " + "; ".join(parts))
+    return lines
 
 
 def _human_bytes(n: int) -> str:
@@ -481,8 +513,11 @@ def _warnings(
     version: Any,
     versions: List[Dict[str, Any]],
     functions: List[Dict[str, Any]],
+    signature: Any = None,
 ) -> List[str]:
     notes: List[str] = []
+    if isinstance(signature, dict) and signature.get("fitted") is False:
+        notes.append("The model isn't fitted: it can't predict until it's fitted")
     for row in class_rows:
         if row["ambiguous"]:
             notes.append(
@@ -578,6 +613,7 @@ def inspect(
             "it was saved, or damaged"
         )
     versions = _versions(metadata)
+    signature = _signature_from_document(doc, serializer) if tree else None
 
     return InspectReport(
         {
@@ -588,6 +624,7 @@ def inspect(
                 "newer": newer,
             },
             "metadata": metadata,
+            "signature": signature,
             "fingerprint": fingerprint,
             "versions": versions,
             "tree": tree,
@@ -597,7 +634,12 @@ def inspect(
             "total_bytes": fingerprint.pop("bytes"),
             "problems": problems,
             "warnings": _warnings(
-                class_rows, newer, version, versions, walker.functions
+                class_rows,
+                newer,
+                version,
+                versions,
+                walker.functions,
+                signature,
             ),
         }
     )

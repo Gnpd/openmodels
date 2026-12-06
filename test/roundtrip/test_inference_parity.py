@@ -289,6 +289,54 @@ def test_inspect_finds_no_problems(name):
     json.dumps(report.to_dict())  # plain data
 
 
+_TASKS = {
+    "classifier": "classification",
+    "regressor": "regression",
+    "clusterer": "clustering",
+    "outlier_detector": "outlier_detection",
+    "density_estimator": "density_estimation",
+}
+
+
+@pytest.mark.parametrize("name", ESTIMATOR_NAMES)
+def test_signature_derived_from_the_file_matches_the_model(name):
+    """`openmodels.signature`, read from every estimator's file, agrees with the fitted model:
+    its feature count, classes and task; every method it lists exists, and every method the
+    model has is listed (as always or conditionally available). The training data passes
+    `check_input`."""
+    from sklearn.utils import get_tags
+
+    from openmodels.contract import SIGNATURE_METHODS
+
+    pristine, data = _fitted(name, "dense")
+    text = SerializationManager(SklearnSerializer()).serialize(pristine)
+    sig = openmodels.signature(text)
+    assert sig["fitted"] is True, name
+    inputs, outputs = sig.get("inputs", {}), sig.get("outputs", {})
+
+    n_features = getattr(pristine, "n_features_in_", None)
+    if isinstance(n_features, int):
+        assert inputs.get("n_features") == n_features, name
+    classes = getattr(pristine, "classes_", None)
+    if isinstance(classes, np.ndarray) and classes.ndim == 1:
+        assert outputs.get("classes") == classes.tolist(), name
+    estimator_type = get_tags(pristine).estimator_type
+    if estimator_type in _TASKS:
+        assert outputs.get("task") == _TASKS[estimator_type], name
+
+    listed = set(outputs.get("methods", []))
+    possible = listed | set(outputs.get("conditional_methods", []))
+    for method in SIGNATURE_METHODS:
+        has = callable(getattr(pristine, method, None))
+        if method in listed:
+            assert has, f"{name}: lists {method}, which the model doesn't have"
+        if has:
+            assert method in possible, f"{name}: has {method}, not listed"
+
+    if data.X is not None and getattr(data.X, "ndim", 0) == 2:
+        assert openmodels.check_input(sig, data.X) == []
+
+
 def _assert_parity(name: str, format_name: str, case: str) -> None:
     pristine, data = _fitted(name, case)
     manager = SerializationManager(SklearnSerializer())

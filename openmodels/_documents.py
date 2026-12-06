@@ -30,6 +30,25 @@ _PICKLE_REFUSED = (
 )
 
 
+def is_node(value: Any) -> bool:
+    """An estimator node of a model document: a dict with ``estimator_class`` and
+    ``params`` or ``attributes``."""
+    return (
+        isinstance(value, dict)
+        and isinstance(value.get("estimator_class"), str)
+        and ("params" in value or "attributes" in value)
+    )
+
+
+def is_data_array(value: Any) -> bool:
+    """A (nested) list whose first element, followed down, is a number or a boolean: an
+    array's values, which hold no estimators or functions, so it isn't walked. Lists starting
+    with a string or null are walked: a pipeline step is ``[name, estimator]``."""
+    while isinstance(value, list) and value:
+        value = value[0]
+    return isinstance(value, (bool, int, float))
+
+
 def is_path(obj: Any) -> bool:
     """Whether `obj` names a file: any `os.PathLike`, or a one-line `str` that isn't JSON
     and names an existing file."""

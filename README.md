@@ -89,6 +89,16 @@ report.ok      # False if a class or function would be refused
 
 See [Inspecting a Model File](https://gnpd.github.io/openmodels/inspect.html).
 
+`openmodels.signature("model.json")` tells what a model takes and returns (number and names of
+features, task, classes, methods), read from the file without loading it. Check new data against
+it before predicting:
+
+```python
+# A model fitted on an array doesn't keep column names: declare a spectral model's axis.
+manager.save(model, "model.json", feature_names=wavenumbers)
+openmodels.check_input("model.json", X_new)  # InputMismatchError if X_new doesn't fit
+```
+
 ## Extensibility
 
 OpenModels is designed to be easily extended with new serialization formats and model types.

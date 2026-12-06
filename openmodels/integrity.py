@@ -166,7 +166,9 @@ def fingerprint(
     str
         SHA-256 hex digest, the ``value`` that ``metadata.fingerprint`` stores. Volatile
         metadata (creation time, writer versions) doesn't affect it, so the same model saved
-        at another time, or in another format, has the same fingerprint.
+        at another time, or in another format, has the same fingerprint. A model's
+        fingerprint is that of a file saved without ``metadata``, ``input_example`` or
+        ``feature_names``, which are part of the content.
 
     Examples
     --------

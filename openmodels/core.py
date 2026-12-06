@@ -5,12 +5,13 @@ This module contains the SerializationManager class, which is the main interface
 for serializing and deserializing machine learning models using various formats.
 """
 
-from typing import Any, Dict, Optional, Union
+from typing import Any, Dict, Optional, Sequence, Union
 from pathlib import Path
 from .protocols import ModelSerializer
 from .format_registry import FormatRegistry
 from .exceptions import OpenModelsError, SerializationError, DeserializationError
 from .integrity import check_fingerprint, fingerprint_block
+from .contract import declared_inputs
 
 
 class SerializationManager:
@@ -43,6 +44,8 @@ class SerializationManager:
         format_name: str = "json",
         metadata: Optional[Dict[str, Any]] = None,
         canonical: bool = False,
+        input_example: Any = None,
+        feature_names: Optional[Sequence[Any]] = None,
     ) -> Any:
         """
         Serialize a model to the specified format.
@@ -64,8 +67,20 @@ class SerializationManager:
             Leaves out ``metadata.created_at`` and sorts keys; JSON is also written without
             whitespace. Available for ``"json"``, ``"yaml"`` and ``"msgpack"`` (default
             False).
+        input_example : array-like or DataFrame, optional
+            A few rows like the ones the model takes. Records the input dtypes in
+            ``metadata.inputs`` (and a DataFrame's column names, if the model doesn't have
+            them); the rows aren't stored.
+        feature_names : sequence, optional
+            Names of the input features of a model fitted on an array, which doesn't record
+            them, e.g. a spectral model's wavelengths or wavenumbers. Stored as strings in
+            ``metadata.inputs.feature_names``, so `openmodels.signature` reports them and
+            `openmodels.check_input` can tell data on another grid.
 
-        The document always gets ``metadata.fingerprint``, the SHA-256 of its content without
+        ``metadata.inputs`` holds only what was declared and the model doesn't record; the
+        rest of the contract is derived from the document (`openmodels.signature`). It
+        replaces an ``inputs`` passed in `metadata`. The document always gets
+        ``metadata.fingerprint``, the SHA-256 of its content without
         volatile fields (see `openmodels.fingerprint`), which loading checks.
 
         Returns
@@ -78,7 +93,8 @@ class SerializationManager:
         SerializationError
             If the model serializer doesn't return a dictionary or if there's an error during
             serialization (e.g. the model isn't an estimator or holds a value the format can't
-            encode), or if `canonical` is requested for a format without canonical output.
+            encode), if `canonical` is requested for a format without canonical output, or if
+            `input_example` or `feature_names` don't match the model's features.
             The original exception, if any, is kept as ``__cause__``.
         UnsupportedFormatError
             If the specified format is not supported.
@@ -99,6 +115,8 @@ class SerializationManager:
                 f"Canonical output isn't available for format {format_name!r}; use "
                 '"json", "yaml" or "msgpack".'
             )
+        # First: a mismatched input_example or feature_names fails before the model is walked.
+        inputs = declared_inputs(model, input_example, feature_names)
         try:
             serialized_dict = self.model_serializer.serialize(model)
         except OpenModelsError:
@@ -116,6 +134,8 @@ class SerializationManager:
             }
         try:
             metadata_block = serialized_dict.setdefault("metadata", {})
+            if inputs is not None:
+                metadata_block["inputs"] = inputs
             if canonical:
                 metadata_block.pop("created_at", None)
             # Computed over everything above, user metadata included; the fingerprint itself
@@ -191,6 +211,8 @@ class SerializationManager:
         format_name: str = "json",
         metadata: Optional[Dict[str, Any]] = None,
         canonical: bool = False,
+        input_example: Any = None,
+        feature_names: Optional[Sequence[Any]] = None,
     ) -> None:
         """
         Save a model to a file in the specified format.
@@ -210,6 +232,8 @@ class SerializationManager:
         canonical : bool, optional
             Write canonical output (no ``created_at``, sorted keys), so saving the same model
             again gives an identical file. See `serialize` (default False).
+        input_example, feature_names : optional
+            Recorded in ``metadata.inputs``. See `serialize`.
 
         Raises
         ------
@@ -225,7 +249,12 @@ class SerializationManager:
         >>> manager.save(model, "model.json", format_name="json")
         """
         serialized_data = self.serialize(
-            model, format_name, metadata=metadata, canonical=canonical
+            model,
+            format_name,
+            metadata=metadata,
+            canonical=canonical,
+            input_example=input_example,
+            feature_names=feature_names,
         )
         file_path = Path(file_path)
 
