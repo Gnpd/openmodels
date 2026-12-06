@@ -64,6 +64,20 @@ manager.save(model, "model.json", format_name="json")
 loaded_model = manager.load("model.json", format_name="json")
 ```
 
+Every saved file records a content fingerprint (`metadata.fingerprint`), the same in every format
+and independent of when the file was written, and loading refuses a file whose content no longer
+matches it. `save(..., canonical=True)` writes identical bytes for the same model, so files can be
+compared and diffed in git:
+
+```python
+import openmodels
+
+manager.save(model, "model.json", canonical=True)
+openmodels.fingerprint(model)  # the value stored in metadata.fingerprint
+```
+
+See "Canonical form and fingerprint" in the [format documentation](https://gnpd.github.io/openmodels/format.html).
+
 ## Extensibility
 
 OpenModels is designed to be easily extended with new serialization formats and model types.

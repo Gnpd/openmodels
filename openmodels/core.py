@@ -10,6 +10,7 @@ from pathlib import Path
 from .protocols import ModelSerializer
 from .format_registry import FormatRegistry
 from .exceptions import OpenModelsError, SerializationError, DeserializationError
+from .integrity import check_fingerprint, fingerprint_block
 
 
 class SerializationManager:
@@ -41,6 +42,7 @@ class SerializationManager:
         model: Any,
         format_name: str = "json",
         metadata: Optional[Dict[str, Any]] = None,
+        canonical: bool = False,
     ) -> Any:
         """
         Serialize a model to the specified format.
@@ -56,6 +58,15 @@ class SerializationManager:
             merged into the serialized dict's root-level ``metadata`` object. Autofilled
             fields from the model serializer (e.g. ``producer_version``) always take
             precedence over a colliding key here.
+        canonical : bool, optional
+            Write canonical output: the same model always gives the same text or bytes, in any
+            process and at any time, so files can be compared, cached and diffed in git.
+            Leaves out ``metadata.created_at`` and sorts keys; JSON is also written without
+            whitespace. Available for ``"json"``, ``"yaml"`` and ``"msgpack"`` (default
+            False).
+
+        The document always gets ``metadata.fingerprint``, the SHA-256 of its content without
+        volatile fields (see `openmodels.fingerprint`), which loading checks.
 
         Returns
         -------
@@ -67,7 +78,8 @@ class SerializationManager:
         SerializationError
             If the model serializer doesn't return a dictionary or if there's an error during
             serialization (e.g. the model isn't an estimator or holds a value the format can't
-            encode). The original exception, if any, is kept as ``__cause__``.
+            encode), or if `canonical` is requested for a format without canonical output.
+            The original exception, if any, is kept as ``__cause__``.
         UnsupportedFormatError
             If the specified format is not supported.
 
@@ -81,6 +93,12 @@ class SerializationManager:
         ... )
         """
         converter = FormatRegistry.get_converter(format_name)
+        to_canonical = getattr(converter, "serialize_to_canonical_format", None)
+        if canonical and to_canonical is None:
+            raise SerializationError(
+                f"Canonical output isn't available for format {format_name!r}; use "
+                '"json", "yaml" or "msgpack".'
+            )
         try:
             serialized_dict = self.model_serializer.serialize(model)
         except OpenModelsError:
@@ -97,6 +115,14 @@ class SerializationManager:
                 **serialized_dict.get("metadata", {}),
             }
         try:
+            metadata_block = serialized_dict.setdefault("metadata", {})
+            if canonical:
+                metadata_block.pop("created_at", None)
+            # Computed over everything above, user metadata included; the fingerprint itself
+            # and the other volatile fields are left out of it.
+            metadata_block["fingerprint"] = fingerprint_block(serialized_dict)
+            if canonical and to_canonical is not None:
+                return to_canonical(serialized_dict)
             return converter.serialize_to_format(serialized_dict)
         except OpenModelsError:
             raise
@@ -125,6 +151,9 @@ class SerializationManager:
             If the format converter doesn't return a dictionary or if there's an error during
             deserialization (e.g. malformed data). The original exception, if any, is kept as
             ``__cause__``.
+        FingerprintError
+            If the data stores ``metadata.fingerprint`` and its content doesn't match it (the
+            file was changed after it was saved). Checked before any object is built.
         UnsupportedEstimatorError
             If the data names an estimator class that is unknown or not supported.
         UnsupportedFormatError
@@ -148,6 +177,7 @@ class SerializationManager:
                 f"Format converter must return a dict, got {type(deserialized_dict)}"
             )
         try:
+            check_fingerprint(deserialized_dict)
             return self.model_serializer.deserialize(deserialized_dict)
         except OpenModelsError:
             raise
@@ -160,6 +190,7 @@ class SerializationManager:
         file_path: Union[str, Path],
         format_name: str = "json",
         metadata: Optional[Dict[str, Any]] = None,
+        canonical: bool = False,
     ) -> None:
         """
         Save a model to a file in the specified format.
@@ -176,6 +207,9 @@ class SerializationManager:
             Optional user-supplied metadata (e.g. ``title``, ``description``, ``author``)
             merged into the serialized dict's root-level ``metadata`` object. See
             `serialize`.
+        canonical : bool, optional
+            Write canonical output (no ``created_at``, sorted keys), so saving the same model
+            again gives an identical file. See `serialize` (default False).
 
         Raises
         ------
@@ -190,7 +224,9 @@ class SerializationManager:
         >>> model = LogisticRegression()
         >>> manager.save(model, "model.json", format_name="json")
         """
-        serialized_data = self.serialize(model, format_name, metadata=metadata)
+        serialized_data = self.serialize(
+            model, format_name, metadata=metadata, canonical=canonical
+        )
         file_path = Path(file_path)
 
         try:

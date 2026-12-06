@@ -1,7 +1,7 @@
 # Serialized Model Format
 
 `serialize()` turns a scikit-learn model into a plain `dict`, the same for every encoding
-(`"json"`, `"pickle"`, `"msgpack"`, `"yaml"`). Format version: **4.1**. For what each encoding
+(`"json"`, `"pickle"`, `"msgpack"`, `"yaml"`). Format version: **4.2**. For what each encoding
 requires you to trust, see [Security](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md).
 
 ## Example
@@ -41,13 +41,14 @@ A fitted `LogisticRegression`, as JSON:
   },
   "metadata": {
     "producer_name": "openmodels",
-    "producer_version": "0.3.0",
+    "producer_version": "0.4.0",
     "domain": "sklearn",
     "domain_version": "1.9.1",
     "packages": {"sklearn": "1.9.1"},
-    "openmodels_format_version": 4.1,
+    "openmodels_format_version": 4.2,
     "created_at": "2026-10-08T06:19:40.587109+00:00",
-    "dependency_versions": {"python": "3.11.9", "numpy": "2.4.6", "scipy": "1.17.1"}
+    "dependency_versions": {"python": "3.11.9", "numpy": "2.4.6", "scipy": "1.17.1"},
+    "fingerprint": {"algorithm": "sha256", "value": "9a0c...e41b"}
   }
 }
 ```
@@ -149,9 +150,10 @@ Typed dict, and a dict with non-string keys:
 | `domain` | `str` | Framework the file targets: `"sklearn"`. |
 | `domain_version` | `str` | scikit-learn version of the file; a different installed version warns. |
 | `packages` | `dict` | `{package: version}` of every package with classes in the file; differences warn. |
-| `openmodels_format_version` | number | `4.1`; a newer version than supported warns. |
+| `openmodels_format_version` | number | `4.2`; a newer version than supported warns. |
 | `created_at` | `str` | ISO 8601 UTC time of `serialize()`. |
 | `dependency_versions` | `dict` | Writer's runtime (`python`, `numpy`, `scipy`). Not checked. |
+| `fingerprint` | `dict` | Since 4.2: `{"algorithm": "sha256", "value": hex}`, the content's fingerprint (see below). Checked on load. |
 | `title`, `description`, `license` | `str` | Optional, user-supplied. |
 | `author` | `dict` | Optional: `{"name", "email"}`. |
 | `metrics` | `dict` | Optional: e.g. `{"accuracy": 0.94}`. |
@@ -166,6 +168,51 @@ Optional fields are passed as `serialize(..., metadata={...})` or `save(..., met
 | Pickle | The dict as is, tuples included. |
 | msgpack, YAML | Tuples become lists. |
 
+## Canonical form and fingerprint
+
+Since 4.2, every saved file stores `metadata.fingerprint`: a SHA-256 over the file's content that
+doesn't depend on the encoding, on when the file was written, or on the writer's versions. The
+same model saved as JSON, YAML, msgpack or pickle, today or next year, has the same fingerprint;
+changing any coefficient, param or covered metadata changes it.
+
+**What's covered.** The whole document except four root `metadata` fields: `created_at`,
+`dependency_versions`, `producer_version` and `fingerprint` itself. User metadata (`title`,
+`description`, ...) is covered, so editing it by hand changes the fingerprint too.
+
+**How it's computed.**
+
+1. Take the document as a dict (what `serialize()` builds, or what any encoding reads back) and
+   remove the four fields above from the root `metadata`.
+2. Encode it as **canonical JSON**:
+   - object keys sorted by Unicode code point, at every level;
+   - no whitespace between tokens (`,` and `:` only);
+   - strings escaped as JSON requires (`"`, `\`, control characters as `\n`, `\t`, ... or
+     `\u00XX` in lowercase hex), every other character written as itself;
+   - integers in decimal, exactly, whatever their size;
+   - floats in their shortest form that reads back as the same double, as Python's `repr`
+     writes them: positional with at least one digit after the point (`1.0`, `0.001`) when the
+     decimal exponent is from -4 to 15, otherwise `d.ddde+XX` / `d.ddde-XX` with at least two
+     exponent digits (`1e-07`, `1e+16`); `-0.0` keeps its sign; non-finite values are written
+     `NaN`, `Infinity` and `-Infinity`, as openmodels' JSON files already write them;
+   - `true`, `false`, `null`; arrays and tuples as `[...]`.
+3. Hash the UTF-8 bytes with SHA-256; `value` is the lowercase hex digest.
+
+This isn't RFC 8785 (JCS): JCS writes `1.0` as `1`, can't write integers above 2^53 exactly,
+and has no non-finite numbers, all of which model files need.
+
+**On load**, a file with `metadata.fingerprint` is checked before anything is built from it. A
+mismatch raises `FingerprintError` (a `DeserializationError`): the file was changed after it was
+saved, or damaged. A file without the field (every file before 4.2, and other tools' files)
+loads as before. A file naming an algorithm other than `sha256` loads with a warning, unchecked.
+The fingerprint detects accidental or careless changes; it isn't a signature, since whoever edits
+a file can also recompute or remove it.
+
+**Canonical output.** `serialize(..., canonical=True)` and `save(..., canonical=True)` write the
+same bytes for the same model, in any process: `created_at` is left out and keys are sorted. JSON
+is then exactly the canonical JSON above (with the fingerprint included); YAML and msgpack sort
+their keys. Pickle has no canonical output. `openmodels.fingerprint(...)` computes the value for
+a model, a document, serialized data or a file.
+
 ## Format versions
 
 openmodels reads every earlier version. The version is a number: the major part changes
@@ -174,7 +221,8 @@ appear. A reader warns on any version newer than its own.
 
 | Version | Written by openmodels | Differences |
 |---|---|---|
-| 4.1 | 0.3.0 | Current. |
+| 4.2 | 0.4.0 | Current. |
+| 4.1 | 0.3.0 | As 4.2, without `metadata.fingerprint`. |
 | 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer`, `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. Empty arrays such as `(0, 5)` are written as `[]` and load as `(0,)`; 0.2.x readers don't know the 4.1 `{"shape", "dtype"}` form, so they still mis-read these arrays. |
 | 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
@@ -200,6 +248,9 @@ only resuming is affected, with no warning at load:
 | `HistGradientBoosting*` (`warm_start`) | Raises `AttributeError`. |
 | `MLPClassifier`, `MLPRegressor` with `warm_start` and `early_stopping=True` | Raises `AttributeError`. Without early stopping, `warm_start` resumes the same as the original. |
 | `MLPClassifier`, `MLPRegressor` (`partial_fit`) | Works, but starts a fresh optimizer, so it continues differently from the original. The same happens for version 4.1 files saved without `include_training_state=True`. |
+
+openmodels 0.3.0 and earlier read version 4.2 files with a warning about the newer version, and
+ignore `metadata.fingerprint`: nothing else changed, so they load them as they load 4.1 files.
 
 openmodels 0.2.3 and 0.2.4 read version 4.1 files with a warning, but load the new tags' values as
 their saved JSON (a set as a list, a splitter as a dict) and every sparse value as a

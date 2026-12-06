@@ -50,7 +50,11 @@ import scipy  # type: ignore
 # "set"/"frozenset" (a sorted list, or {"set": [types]} when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
 # BSR, "blocksize", and holds any 2-D SciPy sparse matrix or array. v4 readers warn, load the
 # new tags' values as their saved JSON, and sparse values as csr_matrix.
-OPENMODELS_FORMAT_VERSION = 4.1
+# v4.2 (openmodels 0.4.0): same layout as v4.1, plus the "fingerprint" metadata key
+# ({"algorithm": "sha256", "value": hex}), the SHA-256 of the document's canonical JSON
+# without its volatile metadata fields (openmodels.integrity). Readers from 0.4.0 check it on
+# load; older readers warn about the newer version and ignore the key.
+OPENMODELS_FORMAT_VERSION = 4.2
 
 
 def openmodels_version() -> str:

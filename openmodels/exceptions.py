@@ -18,6 +18,14 @@ class DeserializationError(OpenModelsError):
     """Exception raised when there's an error during model deserialization."""
 
 
+class FingerprintError(DeserializationError):
+    """Exception raised when a file's content doesn't match the fingerprint it stores.
+
+    The file was changed after it was saved, or damaged. Subclasses `DeserializationError`,
+    so code that already catches that keeps working.
+    """
+
+
 class UnsupportedFormatError(OpenModelsError):
     """Exception raised when an unsupported serialization format is requested."""
 

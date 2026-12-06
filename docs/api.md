@@ -26,6 +26,14 @@
    :show-inheritance:
 ```
 
+## Fingerprint and canonical form
+
+```{eval-rst}
+.. automodule:: openmodels.integrity
+   :members:
+   :show-inheritance:
+```
+
 ## Format Registry
 
 ```{eval-rst}

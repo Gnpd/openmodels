@@ -5,6 +5,32 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **Content fingerprint.** Every saved file stores `metadata.fingerprint = {"algorithm":
+  "sha256", "value": ...}`: the SHA-256 of the document's canonical JSON, leaving out
+  `created_at`, `dependency_versions`, `producer_version` and the fingerprint itself. The same model
+  has the same fingerprint in JSON, YAML, msgpack and pickle, and at any time; changing a
+  coefficient, a param or covered metadata (user metadata included) changes it. Loading checks it
+  before building anything and raises `FingerprintError` (a `DeserializationError`) on a
+  mismatch; files without one load as before. `openmodels.fingerprint(...)` computes it for a
+  model, a document, serialized data or a file. See "Canonical form and fingerprint" in
+  `docs/format.md`
+- `serialize(..., canonical=True)` / `save(..., canonical=True)`: the same model always gives the
+  same bytes (no `created_at`, sorted keys; JSON without whitespace), for `json`, `yaml` and
+  `msgpack`. Format converters opt in with a `serialize_to_canonical_format` static method
+- `openmodels.integrity`: `canonical_json`, `compute_fingerprint`, `check_fingerprint`
+
+### Changed
+
+- **Wire format v4.2:** v4.1 plus the `fingerprint` metadata key. openmodels 0.3.0 and earlier
+  load 4.2 files with their "newer format" warning and ignore the fingerprint
+- A file edited by hand after it was saved (its metadata included) no longer loads: remove
+  `metadata.fingerprint`, or load the original and save it again with the change. Computing the
+  fingerprint costs about one more JSON encoding of the document on save and on load
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
