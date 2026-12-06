@@ -238,3 +238,15 @@ def test_named_estimators_restored(cls, format_name):
     np.testing.assert_array_equal(
         loaded.named_estimators_.lr.predict(X), model.named_estimators_.lr.predict(X)
     )
+
+
+@pytest.mark.parametrize(
+    "key_type, text, expected",
+    [("longlong", "3", 3), ("ulonglong", "3", 3), ("longdouble", "0.5", 0.5)],
+)
+def test_numpy_c_named_key_types_load(key_type, text, expected):
+    """On Linux np.longlong keys are tagged "longlong" (on Windows "int64"), so a file from
+    either must load on the other."""
+    key = SklearnSerializer()._text_to_key(text, key_type)
+    assert key == expected
+    assert isinstance(key, getattr(np, key_type))

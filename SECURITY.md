@@ -76,8 +76,19 @@ a module named by the file, and only accepts functions from numpy, scipy, scikit
 packages of your registered `custom_estimators`, checked against the module each function is
 defined in, so functions those packages merely re-export (e.g. `os.makedirs`) are refused. Any
 other function reference raises `DeserializationError`. A `functools.partial`, and a scorer's
-metric (`scoring=make_scorer(fbeta_score, beta=2)`), are loaded the same way, with arguments
-from the file, as a `FunctionTransformer`'s `kw_args` already are.
+metric (`scoring=make_scorer(fbeta_score, beta=2)`), are loaded the same way, with keyword
+arguments from the file, as a `FunctionTransformer`'s `kw_args` are. A partial's positional
+arguments are never loaded (nor saved): they could fix an argument the estimator never passes
+itself, such as a path.
+
+Because the file chooses some of a function's arguments, functions in those packages that read
+or write files, download, load libraries or run code are never loaded, even from a module you
+trusted: NumPy's `save`, `load`, `savetxt`, `loadtxt`, `genfromtxt`, `fromfile` and the rest
+of its file functions, `numpy.ctypeslib`, `numpy.f2py`, `numpy.testing`, all of `scipy.io` and
+`scipy.datasets`, `scipy.sparse.save_npz`/`load_npz`, all of `sklearn.datasets` (including
+`dump_svmlight_file` and the `fetch_*` downloaders) and scikit-learn's test utilities. Saving a
+model that uses one fails with `SerializationError`. This list is a best effort over packages
+with thousands of functions: report a function it misses as a vulnerability (see above).
 
 To load models that use your own functions, list their modules explicitly:
 `SklearnSerializer(trusted_function_modules=["mypkg"])`. Those modules (and their submodules)

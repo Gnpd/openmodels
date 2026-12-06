@@ -11,6 +11,10 @@ and tested on their own:
 - `is_function_object`: what counts as a function (NumPy adds its ufuncs).
 - `candidates`: modules searched for a function that doesn't record its own `__module__`
   (SciPy's ufuncs, e.g. scipy.special.expit), in order. Only already-imported ones.
+- `is_denied`: functions refused even in an allowed or trusted package, because a file can
+  choose their arguments (a partial's, a `FunctionTransformer`'s `kw_args`): ones that read
+  or write files, download, or run code (`np.save`, `np.load`, `sklearn.datasets`,
+  `numpy.ctypeslib`, ...). The mixins list them.
 """
 
 import importlib
@@ -80,6 +84,7 @@ def resolve_function(
     is_trusted: Callable[[str], bool],
     is_function_object: Callable[[Any], bool],
     candidates: Sequence[str],
+    is_denied: Callable[[Any, Optional[str]], bool] = lambda obj, module: False,
 ) -> Callable:
     """
     The function a saved reference names, if the policy allows it.
@@ -93,6 +98,9 @@ def resolve_function(
     The function's own module (its ``__module__``) must be allowed the same way, since
     allowed modules re-export functions from elsewhere: sklearn.datasets._base.makedirs
     is os.makedirs, and sklearn.utils._testing.check_output is subprocess.check_output.
+
+    Last, `is_denied` refuses a function by its object or by its own module, whatever the user
+    trusted. The module the file names doesn't matter: a re-export is the same function.
     """
     module_name, name = data.get("module"), data.get("name")
     obj: Any = None
@@ -124,5 +132,10 @@ def resolve_function(
         raise DeserializationError(
             f"function '{module_name}.{name}' is defined in '{own_module}', which is "
             f"not allowed; pass trusted_function_modules=[...] to permit it"
+        )
+    if is_denied(obj, own_module):
+        raise DeserializationError(
+            f"function '{module_name}.{name}' is never loaded from a model file: it reads "
+            f"or writes files, downloads or runs code, with arguments the file could choose"
         )
     return obj

@@ -132,3 +132,28 @@ def test_handlers_that_rebuild_their_own_arrays_still_get_lists():
         )
         predictor = loaded._predictors[0][0]
         assert predictor.raw_left_cat_bitsets.shape == (0, 8)
+
+
+class BunchHolder(BaseEstimator):
+    """A custom estimator with empty arrays inside a Bunch (typed under its own name)."""
+
+    def fit(self, X=None, y=None):
+        from sklearn.utils import Bunch
+
+        self.bunch_ = Bunch(a=np.empty((0, 5)), b=np.empty((2, 0, 3), dtype=np.int32))
+        return self
+
+
+@pytest.mark.parametrize("fmt", FORMATS)
+def test_empty_arrays_in_a_bunch_keep_shape(fmt):
+    if fmt in ("msgpack", "yaml"):
+        pytest.importorskip(fmt)
+    model = BunchHolder().fit()
+    manager = SerializationManager(
+        SklearnSerializer(custom_estimators={"BunchHolder": BunchHolder})
+    )
+    loaded = manager.deserialize(
+        manager.serialize(model, format_name=fmt), format_name=fmt
+    )
+    for key in ("a", "b"):
+        _assert_same_array(loaded.bunch_[key], model.bunch_[key], f"bunch_[{key}]")

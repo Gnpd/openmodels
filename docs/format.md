@@ -93,13 +93,13 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `{"dict": ..., "key_types": {key: tag}}` | non-string keys as text | `dict` with typed keys |
 | `{"Bunch": {key: tag}}` | an object | `Bunch` |
 | a class name, e.g. `"StandardScaler"` | an estimator node | the estimator |
-| `estimators_collection` | a list (or list of lists) of nodes | a list (or 2-D object array) of estimators |
+| `estimators_collection` | a list of nodes; a list of lists of nodes (2-D); since 4.1, for an object array of any other shape, `{"shape": [...], "estimators": [nodes in order]}` | a list, or an object array, of estimators |
 | `MaskedArray` | `{"data", "mask", "shape", "dtype"}`, plus `"types"` for object arrays | `np.ma.MaskedArray` |
 | `slice` | `{"start", "stop", "step"}` | `slice` |
 | `type` | `{"type_name": "float32"}` | a builtin or NumPy scalar type |
 | `dtype` | the dtype's text | `np.dtype` |
 | `function`, `ufunc`, `builtin_function_or_method`, `method` | `{"module", "name"}` | the function, if allowed (see below) |
-| `partial` | `{"partial": {"func", "args", "keywords"}, "types", "dtypes"}`: a typed dict | `functools.partial`; its `func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules |
+| `partial` | `{"partial": {"func", "args", "keywords"}, "types", "dtypes"}`: a typed dict | `functools.partial`; its `func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules; `args` is always `[]` (a partial with positional arguments is refused at save and at load) |
 | `cv_splitter` | `{"cv_splitter": {"class", "params"}, "types", "dtypes"}`: a typed dict, like `partial` | a cross-validation splitter (`KFold`, `ShuffleSplit`, `RepeatedKFold`, ...); `class` must be a public splitter class of `sklearn.model_selection`, and params its constructor doesn't accept are dropped |
 | `_Scorer` | `{"scorer": {"score_func", "sign", "kwargs", "response_method"}, "types", "dtypes"}`: a typed dict, like `partial` | a scorer from `make_scorer(...)` or `get_scorer(name)`, rebuilt by `make_scorer`; `score_func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules; `sign` is 1 or -1 |
 | `SGDOptimizer`, `AdamOptimizer` | `{"optimizer": {field: value}, "types", "dtypes"}`: a typed dict of the optimizer's fields (learning rates, momentum or betas, step count, and its velocity or moment arrays) | an MLP's `_optimizer`, written only with `include_training_state=True`; every field is checked, and its arrays must match the MLP's weights and biases in number and shape |
@@ -138,7 +138,7 @@ Typed dict, and a dict with non-string keys:
 |---|---|
 | Saved | module and name; a bound method only if its module exposes it by name (`np.random.rand`) |
 | Loaded from | already-imported modules of `numpy`, `scipy`, `sklearn`, registered estimators' packages, or `trusted_function_modules` |
-| Refused | private names, `__main__`, anything that isn't a function, builtin, ufunc or bound method (`DeserializationError`) |
+| Refused | private names, `__main__`, anything that isn't a function, builtin, ufunc or bound method, and functions that read or write files, download or run code (NumPy's `save`, `load`, ..., `scipy.io`, `sklearn.datasets`; see `SECURITY.md`), even from a trusted module (`DeserializationError`; `SerializationError` at save) |
 
 ## Metadata
 

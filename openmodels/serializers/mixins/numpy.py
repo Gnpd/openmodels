@@ -38,6 +38,42 @@ for _name in ("intc", "uintc", "longlong", "ulonglong", "longdouble"):
     _NUMPY_SCALAR_TYPES.setdefault(_name, getattr(np, _name))
 _NUMPY_SCALAR_TYPES["bool_"] = np.bool_
 
+# NumPy functions a model file may never name (see SerializerMixin._denied_function_modules):
+# they read or write files, download, load libraries or compile and run code, and a file can
+# choose their arguments. By module, and by object for the file functions NumPy exposes as
+# "numpy" (np.save.__module__ is "numpy"). Names missing from the installed NumPy are skipped.
+_DENIED_NUMPY_MODULES = (
+    "numpy.ctypeslib",  # load_library loads any shared library
+    "numpy.distutils",
+    "numpy.f2py",
+    "numpy.lib._datasource",
+    "numpy.lib._format_impl",
+    "numpy.lib._npyio_impl",
+    "numpy.lib.format",
+    "numpy.lib.npyio",
+    "numpy.testing",  # builds and imports C extensions, runs subprocesses
+)
+_DENIED_NUMPY_FUNCTIONS = tuple(
+    func
+    for owner, name in [
+        (np, "save"),
+        (np, "savez"),
+        (np, "savez_compressed"),
+        (np, "savetxt"),
+        (np, "load"),
+        (np, "loadtxt"),
+        (np, "genfromtxt"),
+        (np, "fromfile"),
+        (np, "fromregex"),
+        (np, "recfromtxt"),
+        (np, "recfromcsv"),
+        (np.rec, "fromfile"),
+        (np.ma.core, "fromfile"),
+    ]
+    for func in [getattr(owner, name, None)]
+    if func is not None
+)
+
 
 class NumpySerializerMixin(SerializerMixin):
     # --- Functions (see SerializerMixin and _function_allowlist) ---
@@ -51,6 +87,12 @@ class NumpySerializerMixin(SerializerMixin):
 
     def _function_tags(self) -> Set[str]:
         return super()._function_tags() | {"ufunc", "_ArrayFunctionDispatcher"}
+
+    def _denied_function_modules(self) -> Tuple[str, ...]:
+        return super()._denied_function_modules() + _DENIED_NUMPY_MODULES
+
+    def _denied_functions(self) -> Tuple[Any, ...]:
+        return super()._denied_functions() + _DENIED_NUMPY_FUNCTIONS
 
     def _is_function_object(self, obj: Any) -> bool:
         # NumPy ufuncs, NumPy's own (np.log1p) and SciPy's (scipy.special.expit).
@@ -104,6 +146,14 @@ class NumpySerializerMixin(SerializerMixin):
         if isinstance(key, (np.integer, np.floating, np.bool_)):
             return key.item()
         return super()._plain_key(key)
+
+    def _numeric_key_kind(self, key_type: str) -> Optional[str]:
+        scalar_type = _NUMPY_SCALAR_TYPES.get(key_type)
+        if scalar_type is not None and issubclass(scalar_type, np.integer):
+            return "int"
+        if scalar_type is not None and issubclass(scalar_type, np.floating):
+            return "float"
+        return super()._numeric_key_kind(key_type)
 
     def _resolve_type_name(self, name: Any) -> Optional[type]:
         """
@@ -201,21 +251,48 @@ class NumpySerializerMixin(SerializerMixin):
         return serialized
 
     def _deserialize_masked_array(self, data: Dict[str, Any]) -> np.ma.MaskedArray:
-        shape = tuple(data["shape"])
-        mask = np.array(data["mask"], dtype=bool).reshape(shape)
-        values: np.ndarray
-        if "types" in data:
-            items = [
-                self.convert_from_serializable(item, item_type)
-                for item, item_type in zip(data["data"], data["types"])
-            ]
-            # Filled one by one: np.array would turn list or tuple elements into dimensions.
-            values = np.empty(len(items), dtype=object)
-            for i, item in enumerate(items):
-                values[i] = item
-        else:
-            values = np.array(data["data"], dtype=np.dtype(data["dtype"]))
-        return np.ma.MaskedArray(values.reshape(shape), mask=mask)
+        fields = ("shape", "mask", "data") + (() if "types" in data else ("dtype",))
+        data = require_fields(data, "MaskedArray", fields)
+        shape, mask_list, items_in = data["shape"], data["mask"], data["data"]
+        if not (
+            isinstance(shape, list)
+            and all(isinstance(n, int) and not isinstance(n, bool) for n in shape)
+            and isinstance(mask_list, list)
+            and isinstance(items_in, list)
+        ):
+            raise DeserializationError(
+                "Invalid MaskedArray in the model file: shape, mask and data must be lists"
+            )
+        try:
+            mask = np.array(mask_list, dtype=bool).reshape(shape)
+            values: np.ndarray
+            if "types" in data:
+                types = data["types"]
+                if not isinstance(types, list) or len(types) != len(items_in):
+                    raise DeserializationError(
+                        "Invalid MaskedArray in the model file: one type per element needed"
+                    )
+                items = [
+                    self.convert_from_serializable(item, item_type)
+                    for item, item_type in zip(items_in, types)
+                ]
+                # Filled one by one: np.array would turn list or tuple elements into
+                # dimensions.
+                values = np.empty(len(items), dtype=object)
+                for i, item in enumerate(items):
+                    values[i] = item
+            else:
+                values = np.array(
+                    items_in, dtype=self._deserialize_dtype(data["dtype"])
+                )
+            return np.ma.MaskedArray(values.reshape(shape), mask=mask)
+        except DeserializationError:
+            raise
+        except (TypeError, ValueError) as e:
+            # Lengths that don't fit the shape, or values that don't fit the dtype.
+            raise DeserializationError(
+                f"Invalid MaskedArray in the model file: {e}"
+            ) from e
 
     @staticmethod
     def _empty_ndarray_form(value: np.ndarray) -> Optional[Dict[str, Any]]:
@@ -382,6 +459,7 @@ class NumpySerializerMixin(SerializerMixin):
             raise SerializationError(
                 f"Can't serialize NumPy function {value!r}: no name"
             )
+        self._refuse_denied_at_save(value)
         return {"numpy_function": name, "module": value.__module__}
 
     def _deserialize_numpy_function(self, value):
@@ -406,6 +484,12 @@ class NumpySerializerMixin(SerializerMixin):
         if not isinstance(obj, _NUMPY_ARRAY_FUNCTION_TYPE):
             raise DeserializationError(
                 f"Unknown NumPy function '{module_name}.{name}' in the model file"
+            )
+        if self._is_denied_function(obj, getattr(obj, "__module__", None)):
+            raise DeserializationError(
+                f"function '{module_name}.{name}' is never loaded from a model file: it "
+                f"reads or writes files, downloads or runs code, with arguments the file "
+                f"could choose"
             )
         return obj
 

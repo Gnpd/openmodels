@@ -101,4 +101,10 @@ class CVSplitterSerializerMixin(SklearnTypeMixin):
         if not isinstance(params, dict):
             raise DeserializationError(f"Invalid params for {name} in the model file")
         accepted = _splitter_init_params(cls)
-        return cls(**{k: v for k, v in params.items() if k in accepted})
+        try:
+            return cls(**{k: v for k, v in params.items() if k in accepted})
+        except (TypeError, ValueError) as e:
+            # The constructor checks its params (e.g. n_splits="x" or 1).
+            raise DeserializationError(
+                f"Invalid params for {name} in the model file: {e}"
+            ) from e

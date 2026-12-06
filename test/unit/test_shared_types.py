@@ -73,3 +73,35 @@ def test_masked_array_of_estimators_stays_a_masked_array():
         False,
         True,
     ]
+
+
+class EstimatorArrayHolder(LogisticRegression):
+    """Holds object arrays of estimators that aren't 2-D, which couldn't be saved."""
+
+    def fit(self, X=None, y=None):
+        self.flat_ = np.empty(2, dtype=object)
+        self.flat_[:] = [LogisticRegression(C=0.5), SVC()]
+        self.cube_ = np.empty((1, 2, 1), dtype=object)
+        self.cube_[0, :, 0] = [SVC(C=2.0), LogisticRegression()]
+        return self
+
+
+@pytest.mark.parametrize("fmt", ["json", "pickle", "msgpack", "yaml"])
+def test_object_arrays_of_estimators_keep_their_shape(fmt):
+    from openmodels import SerializationManager
+
+    model = EstimatorArrayHolder().fit()
+    manager = SerializationManager(
+        SklearnSerializer(
+            custom_estimators={"EstimatorArrayHolder": EstimatorArrayHolder}
+        )
+    )
+    loaded = manager.deserialize(
+        manager.serialize(model, format_name=fmt), format_name=fmt
+    )
+    for name in ("flat_", "cube_"):
+        got, expected = getattr(loaded, name), getattr(model, name)
+        assert isinstance(got, np.ndarray) and got.dtype == object, name
+        assert got.shape == expected.shape, name
+        for g, e in zip(got.ravel(), expected.ravel()):
+            assert type(g) is type(e) and g.get_params() == e.get_params(), name

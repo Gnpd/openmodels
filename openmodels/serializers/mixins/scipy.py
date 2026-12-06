@@ -43,6 +43,17 @@ class ScipySerializerMixin(SerializerMixin):
         # SciPy's ufuncs have no __module__ of their own.
         return ("scipy.special",) + super()._function_module_candidates()
 
+    def _denied_function_modules(self) -> Tuple[str, ...]:
+        # File readers and writers (savemat, loadmat, wavfile, mmwrite, ...), dataset
+        # downloads, and the test helpers, which run subprocesses.
+        return super()._denied_function_modules() + (
+            "scipy._lib._testutils",
+            "scipy.datasets",
+            "scipy.io",
+            "scipy.misc",
+            "scipy.sparse._matrix_io",  # save_npz, load_npz
+        )
+
     # --- Type maps ---
     def _node_type(self, item: Any) -> Any:
         tag = super()._node_type(item)

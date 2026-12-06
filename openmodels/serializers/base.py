@@ -123,7 +123,8 @@ class SerializerMixin:
     (dict keys of library scalar types), `_resolve_type_name` (type-valued params),
     `_restore_dict_value` (pre-v4 untyped dict values), and the function policy:
     `_allowed_function_roots`, `_is_trusted_function_module`, `_is_function_object`,
-    `_function_module_candidates`, `_function_tags`. A mixin that grants trust in a package
+    `_function_module_candidates`, `_function_tags`, `_denied_function_modules`,
+    `_denied_functions`. A mixin that grants trust in a package
     is the one that knows it (NumPy's mixin trusts "numpy").
 
     A mixin has no `__init__`; one that needs another's method declares it as a bare
@@ -350,9 +351,39 @@ class SerializerMixin:
         none here; NumPy adds "numpy", SciPy "scipy.special" (its ufuncs have none)."""
         return ()
 
+    def _denied_function_modules(self) -> Tuple[str, ...]:
+        """Modules (and their submodules) whose functions are never loaded, even from an
+        allowed or trusted package: they read or write files, download or run code, and a
+        file can choose a function's arguments (a partial's, a `FunctionTransformer`'s
+        `kw_args`). None here; each mixin adds its library's (e.g. SciPy "scipy.io")."""
+        return ()
+
+    def _denied_functions(self) -> Tuple[Any, ...]:
+        """Functions never loaded, as objects, for ones whose module is otherwise allowed
+        (`np.save`'s module is "numpy"). None here; NumPy adds its file functions."""
+        return ()
+
+    def _is_denied_function(self, obj: Any, module_name: Optional[str]) -> bool:
+        if any(obj is denied for denied in self._denied_functions()):
+            return True
+        return isinstance(module_name, str) and any(
+            module_name == prefix or module_name.startswith(prefix + ".")
+            for prefix in self._denied_function_modules()
+        )
+
     def _serialize_function(self, func: Callable) -> Dict[str, str]:
-        """Serialize a Python function by its module and name."""
-        return function_reference(func, self._function_module_candidates())
+        """Serialize a Python function by its module and name. A function loading would
+        refuse (`_denied_functions`) is refused here already."""
+        reference = function_reference(func, self._function_module_candidates())
+        self._refuse_denied_at_save(func)
+        return reference
+
+    def _refuse_denied_at_save(self, func: Any) -> None:
+        if self._is_denied_function(func, getattr(func, "__module__", None)):
+            raise SerializationError(
+                f"Can't serialize {func!r}: functions that read or write files, download "
+                f"or run code are never loaded from a model file, so they aren't saved"
+            )
 
     def _deserialize_function(self, data: Dict[str, str]) -> Callable:
         """A saved function, under this serializer's policy (see `_function_allowlist`)."""
@@ -362,6 +393,7 @@ class SerializerMixin:
             is_trusted=self._is_trusted_function_module,
             is_function_object=self._is_function_object,
             candidates=self._function_module_candidates(),
+            is_denied=self._is_denied_function,
         )
 
     def _function_tags(self) -> Set[str]:
@@ -408,7 +440,16 @@ class SerializerMixin:
         of its function, positional args and keywords, so each part is saved and restored like
         any other value. The function must be one `_deserialize_function` can load: a partial
         is a way of calling a function, not of storing other callable objects.
+
+        Only keyword arguments are saved: a positional one would let a file fix an argument
+        the estimator never passes itself, such as `np.save`'s path. scikit-learn's own
+        partials take keywords only. `args` is still written, always empty, for older readers.
         """
+        if value.args:
+            raise SerializationError(
+                f"Can't serialize {value!r}: a partial with positional arguments can't be "
+                f"saved; pass them as keywords (partial(func, name=value))"
+            )
         parts = {
             "func": value.func,
             "args": list(value.args),
@@ -428,13 +469,12 @@ class SerializerMixin:
         """
         Inverse of `_serialize_partial`. The function goes through the same allowlist as any
         function reference (`_deserialize_function`); its tag is checked first, so the file
-        can't make it some other callable. The args and keywords are the file's, as for a
-        `FunctionTransformer`'s `kw_args`.
+        can't make it some other callable. The keywords are the file's, as for a
+        `FunctionTransformer`'s `kw_args`; positional args are refused, as at save.
         """
         types = value.get("types") if isinstance(value, dict) else None
-        func_type = (
-            types.get("dict", {}).get("func") if isinstance(types, dict) else None
-        )
+        part_types = types.get("dict") if isinstance(types, dict) else None
+        func_type = part_types.get("func") if isinstance(part_types, dict) else None
         if func_type not in self._function_tags() or not isinstance(
             value.get("partial"), dict
         ):
@@ -454,7 +494,12 @@ class SerializerMixin:
             or not all(isinstance(k, str) for k in keywords)
         ):
             raise DeserializationError("Invalid functools.partial in the model file")
-        return functools.partial(func, *args, **keywords)
+        if args:
+            raise DeserializationError(
+                "Invalid functools.partial in the model file: positional arguments are "
+                "never loaded, only keywords"
+            )
+        return functools.partial(func, **keywords)
 
     # --- Type maps (save side; the load side is _deserialize_typed_dict and the handlers) ---
     def _node_type(self, item: Any) -> Any:
@@ -634,6 +679,16 @@ class SerializerMixin:
             for k, v in value.items()
         }
 
+    def _numeric_key_kind(self, key_type: str) -> Optional[str]:
+        """Hook: "int" or "float" for a numeric dict key's type tag, else None. Here by name
+        ("int", "float"); NumPy's mixin knows its scalar types whatever their name
+        (np.longlong is "longlong" on Linux)."""
+        if key_type.startswith(("int", "uint")):
+            return "int"
+        if key_type.startswith("float"):
+            return "float"
+        return None
+
     def _text_to_key(self, text: str, key_type: str) -> Any:
         """Inverse of `_key_to_text` for a key of type `key_type` (e.g. "int", "float64",
         "bool", "NoneType"): the text is parsed, then restored with that type's handler.
@@ -641,11 +696,12 @@ class SerializerMixin:
         try:
             if key_type == "NoneType" and text == "None":
                 return None
+            kind = self._numeric_key_kind(key_type)
             if key_type in ("bool", "bool_") and text in ("True", "False"):
                 parsed: Any = text == "True"
-            elif key_type.startswith(("int", "uint")):
+            elif kind == "int":
                 parsed = int(text)
-            elif key_type.startswith("float"):
+            elif kind == "float":
                 parsed = float(text)
             else:
                 raise ValueError("unsupported key type")

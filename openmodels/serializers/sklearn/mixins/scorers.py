@@ -128,8 +128,9 @@ class ScorerSerializerMixin(SklearnTypeMixin):
         `partial`'s are.
         """
         types = value.get("types") if isinstance(value, dict) else None
+        part_types = types.get("dict") if isinstance(types, dict) else None
         func_type = (
-            types.get("dict", {}).get("score_func") if isinstance(types, dict) else None
+            part_types.get("score_func") if isinstance(part_types, dict) else None
         )
         if func_type not in self._function_tags():
             raise DeserializationError(

@@ -245,7 +245,8 @@ def test_array_function_refused(value):
 # ==== functools.partial ====
 # HistGradientBoosting with categorical features holds FunctionTransformer(partial(check_array,
 # ...)). A partial is saved as its function (through the same allowlist as any function) plus
-# its args and keywords, typed like any other value.
+# its keywords, typed like any other value. Positional args are refused at save and at load:
+# a file could use them to fix an argument the estimator never passes, such as a path.
 
 
 def _partial_roundtrip(func, data=X):
@@ -267,29 +268,40 @@ def test_partial_with_keywords_roundtrips():
     assert loaded.keywords == original.keywords
 
 
-def test_partial_with_positional_args_roundtrips():
-    loaded = _partial_roundtrip(functools.partial(np.power, 2.0))
-    assert loaded.func is np.power
-    assert loaded.args == (2.0,)
+def test_partial_with_positional_args_refused_at_save():
+    model = FunctionTransformer(func=functools.partial(np.power, 2.0)).fit(X)
+    with pytest.raises(SerializationError, match="positional arguments"):
+        SerializationManager(SklearnSerializer()).serialize(model)
 
 
-def test_partial_with_an_array_arg_keeps_its_dtype():
-    weights = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
+def test_partial_with_positional_args_in_a_file_refused():
+    manager = SerializationManager(SklearnSerializer())
+    model = FunctionTransformer(func=functools.partial(np.round, decimals=2)).fit(X)
+    data = json.loads(manager.serialize(model))
+    data["params"]["func"]["partial"]["args"] = [2]
+    data["params"]["func"]["types"]["dict"]["args"] = ["int"]
+    with pytest.raises(DeserializationError, match="positional arguments"):
+        manager.deserialize(json.dumps(data))
+
+
+def test_partial_with_an_array_keyword_keeps_its_dtype():
+    bound = np.array([1.0, 2.0, 3.0, 4.0], dtype=np.float32)
     loaded = _partial_roundtrip(
-        functools.partial(np.multiply, weights), data=X.astype(np.float32)
+        functools.partial(np.clip, a_min=None, a_max=bound), data=X.astype(np.float32)
     )
-    assert loaded.args[0].dtype == np.float32
-    np.testing.assert_array_equal(loaded.args[0], weights)
+    assert loaded.keywords["a_max"].dtype == np.float32
+    np.testing.assert_array_equal(loaded.keywords["a_max"], bound)
 
 
 def test_partial_of_a_disallowed_function_in_a_file_refused():
     _reexported("sklearn.datasets._base", "makedirs")
     manager = SerializationManager(SklearnSerializer())
-    model = FunctionTransformer(func=functools.partial(np.power, 2.0)).fit(X)
+    model = FunctionTransformer(func=functools.partial(np.round, decimals=2)).fit(X)
     data = json.loads(manager.serialize(model))
     data["params"]["func"]["partial"]["func"] = {
         "module": "sklearn.datasets._base",
         "name": "makedirs",
     }
+    data["params"]["func"]["types"]["dict"]["func"] = "function"
     with pytest.raises(DeserializationError, match="defined in 'os'"):
         manager.deserialize(json.dumps(data))

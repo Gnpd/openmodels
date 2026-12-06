@@ -143,8 +143,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `SVC`, `NuSVC`, `SVR`, `NuSVR` and `OneClassSVM` with `kernel="precomputed"` couldn't predict
   after loading. Files saved earlier work too
 - `HistGradientBoostingClassifier`/`Regressor` with categorical features couldn't be saved.
-  Functions wrapped in `functools.partial` (e.g. a `FunctionTransformer`'s `func`) can now be
-  saved; the function is loaded under the same allowlist as any other
+  Functions wrapped in `functools.partial` with keyword arguments (e.g. a
+  `FunctionTransformer`'s `func`) can now be saved; the function is loaded under the same
+  allowlist as any other. A partial with positional arguments is refused at save (pass them as
+  keywords) and in a file (see Security)
 - A scorer object as `scoring` (`GridSearchCV(..., scoring=make_scorer(fbeta_score, beta=2))`,
   `get_scorer("roc_auc")`, a dict of them, `LogisticRegressionCV`, `RidgeCV`,
   `TunedThresholdClassifierCV`, ...) couldn't be saved. It's saved as its metric function (loaded
@@ -159,8 +161,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `KeyError`, `AttributeError` or `TypeError`, or, for a slice, loaded as `slice(None)`. It now
   raises a `DeserializationError` naming the type and what's wrong, e.g.
   `Invalid sparse matrix in the model file: missing ['indices', 'indptr', 'shape']`. A saved type
-  without its name no longer loads as `float`
+  without its name no longer loads as `float`. The same goes for malformed masked arrays (a
+  search's `cv_results_` columns), partials, scorers and cross-validation splitters (e.g.
+  `KFold(n_splits=1)` in a file)
 - A structured dtype value (e.g. `np.dtype([("a", "f4")])` as a param) couldn't be loaded
+- Empty arrays inside a `Bunch` (e.g. `(0, 5)`) still loaded with the wrong shape; they now keep
+  it, as in a dict
+- A dict keyed by `np.longlong`, `np.ulonglong` or `np.longdouble` values saved on Linux, where
+  NumPy names their types that way, couldn't be loaded
+- An object array of estimators that isn't 2-D (e.g. a 1-D array in a custom estimator's
+  fitted state) couldn't be saved. It's saved with its shape and loads back as the same array;
+  2-D arrays (gradient boosting's `estimators_`) are saved as before
 
 ### Security
 
@@ -169,6 +180,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   drawing from it, e.g. refitting the loaded model with `clone(loaded).fit(...)`, read memory
   outside the buffer or crashed the process. Every field of a saved `RandomState` is now checked
   on load, and so is every field of the new `Generator` type
+- A crafted JSON, MessagePack or YAML file could make using the loaded model write a file at a
+  path of the file's choosing: a file chooses some arguments of the functions a model calls (a
+  `FunctionTransformer`'s `kw_args`), and allowed packages have functions that write files, e.g.
+  `FunctionTransformer(func=sklearn.datasets.dump_svmlight_file, kw_args={"f": path})` wrote
+  `path` on `transform` (also in 0.2.x). 0.3.0's `functools.partial` support would have added
+  `np.save`, and `np.load(..., allow_pickle=True)` on a planted file, through positional
+  arguments. Functions that read or write files, download, load libraries or run code are now
+  never loaded from a model file, nor saved: NumPy's file functions (`save`, `load`, `savetxt`,
+  `loadtxt`, `genfromtxt`, `fromfile`, ...), `numpy.ctypeslib`, `numpy.f2py`, `numpy.testing`,
+  `scipy.io`, `scipy.datasets`, `scipy.sparse.save_npz`/`load_npz`, `sklearn.datasets` and
+  scikit-learn's test utilities. A partial's positional arguments are never loaded either. See
+  "Functions referenced by a model" in `SECURITY.md`
 
 ## [0.2.4] - 2026-12-01
 

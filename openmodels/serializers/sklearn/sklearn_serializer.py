@@ -181,9 +181,11 @@ class SklearnSerializer(
     include_training_state : bool, default=False
         Also save training state too large to save by default, which a loaded model only
         needs to continue training with ``partial_fit`` or ``warm_start`` exactly as the
-        original would. Today that's ``MLPClassifier``/``MLPRegressor``'s best-weights copies
-        (kept with ``early_stopping=True``), one more copy of the weights. Without it, such a
-        model still loads and predicts the same. Other estimators' training state is small
+        original would. Today that's ``MLPClassifier``/``MLPRegressor``'s optimizer
+        (``_optimizer``: Adam's moment arrays or SGD's velocities, one or two more copies of
+        the weights), so ``partial_fit`` continues exactly like the original. Without it,
+        such a model still loads and predicts the same, and ``partial_fit`` starts a fresh
+        optimizer. Other estimators' training state is small
         and always saved. Applies to nested estimators too (e.g. an MLP in a ``Pipeline``).
 
     References
@@ -374,14 +376,21 @@ class SklearnSerializer(
                 self._keep_empty_array_shapes(v, s, t)
                 for v, s, t in zip(value, serialized, value_type)
             ]
+        # A dict (its "dict" entry, next to "key_types" for non-string keys), or a dict typed
+        # under its own name (a Bunch, see `_typed_dict_tag`).
+        item_types = None
+        if isinstance(value_type, dict):
+            item_types = value_type.get("dict")
+            if item_types is None and len(value_type) == 1:
+                item_types = next(iter(value_type.values()))
         if (
             isinstance(value, dict)
-            and isinstance(value_type, dict)
-            and "dict" in value_type
+            and isinstance(serialized, dict)
+            and isinstance(item_types, dict)
         ):
             # Keys are saved as text, in the same order (see `_get_dict_types`).
             return {
-                key: self._keep_empty_array_shapes(v, s, value_type["dict"][key])
+                key: self._keep_empty_array_shapes(v, s, item_types.get(key))
                 for (key, s), v in zip(serialized.items(), value.values())
             }
         return serialized

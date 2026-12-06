@@ -76,6 +76,47 @@ RAISES = [
         "Invalid norm distribution in the model file",
     ),
     ("rv_discrete_frozen", {}, "Invalid distribution in the model file: missing"),
+    # --- NumPy masked arrays ---
+    ("MaskedArray", {"mask": []}, "Invalid MaskedArray in the model file: missing"),
+    (
+        "MaskedArray",
+        {"shape": "x", "mask": [], "data": [], "dtype": "float64"},
+        "Invalid MaskedArray in the model file: shape, mask and data must be lists",
+    ),
+    (
+        "MaskedArray",
+        {"shape": [3], "mask": [False], "data": [1.0], "dtype": "float64"},
+        "Invalid MaskedArray in the model file: ",  # then NumPy's reshape message
+    ),
+    (
+        "MaskedArray",
+        {"shape": [2], "mask": [False, False], "data": [1, 2], "types": ["int"]},
+        "Invalid MaskedArray in the model file: one type per element needed",
+    ),
+    (
+        "MaskedArray",
+        {"shape": [1], "mask": [False], "data": [1.0], "dtype": 5},
+        "Invalid dtype in the model file: expected text",
+    ),
+    # --- Typed payloads with a malformed type entry ---
+    ("partial", {"partial": {}, "types": {"dict": "x"}}, "Invalid functools.partial"),
+    ("_Scorer", {"_Scorer": {}, "types": {"dict": "x"}}, "Invalid scorer"),
+    (
+        "cv_splitter",
+        {
+            "cv_splitter": {"class": "KFold", "params": {"n_splits": 1}},
+            "types": {
+                "dict": {"class": "str", "params": {"dict": {"n_splits": "int"}}}
+            },
+            "dtypes": None,
+        },
+        "Invalid params for KFold in the model file: ",  # then KFold's own message
+    ),
+    (
+        "estimators_collection",
+        {"shape": [3], "estimators": [None]},
+        "Invalid array of estimators in the model file",
+    ),
 ]
 
 
