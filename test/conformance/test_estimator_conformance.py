@@ -5,10 +5,9 @@ estimators.
 
 This is the same battery scikit-learn runs against itself for every estimator it ships
 (check_fit_idempotent, check_methods_subset_invariance, transformer/classifier/regressor
-contract checks, ...). Discovery reuses the same all_estimators() + NOT_SUPPORTED_ESTIMATORS
-pattern as test_regression.py/test_classification.py/test_clustering.py/test_transformation.py,
-so it automatically covers every estimator openmodels claims to support, with no per-module
-mapping to maintain.
+contract checks, ...). Discovery uses all_estimators() minus NOT_SUPPORTED_ESTIMATORS, like
+test_inference_parity.py, so it automatically covers every estimator openmodels claims to
+support, with no per-module mapping to maintain.
 
 Deliberately uses the public, version-stable parametrize_with_checks(estimators) form rather
 than the private sklearn.utils._test_common.instance_generator helpers (expected_failed_checks,

@@ -1,7 +1,8 @@
 """
 Fitted state, mostly private attributes, that estimators need after loading for methods other
-than predict/transform. Each used to be missing, so the method raised on the loaded copy while
-predict kept working, which is all the smoke tests compare.
+than predict/transform, with non-default params or data the inference parity test doesn't use, or
+checks of what is saved. Each used to be missing, so the method raised on the loaded copy while
+predict kept working.
 """
 
 import json
@@ -12,21 +13,15 @@ import pytest
 from sklearn.cluster import HDBSCAN, KMeans
 from sklearn.decomposition import PCA
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
-from sklearn.ensemble import (
-    HistGradientBoostingClassifier,
-    HistGradientBoostingRegressor,
-    VotingClassifier,
-)
+from sklearn.ensemble import HistGradientBoostingClassifier, VotingClassifier
 from sklearn.linear_model import LogisticRegression, Ridge
 from sklearn.metrics import make_scorer, mean_absolute_error
 from sklearn.model_selection import GridSearchCV, RandomizedSearchCV
 from sklearn.pipeline import make_pipeline
-from sklearn.utils.discovery import all_estimators
 
 from openmodels.core import SerializationManager
 from openmodels.exceptions import DeserializationError
 from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
-from test._estimator_construction import construct
 
 FORMATS = ["json", "pickle", "msgpack", "yaml"]
 
@@ -42,27 +37,7 @@ def _roundtrip(model, format_name="json"):
     return manager.deserialize(manager.serialize(model, format_name), format_name)
 
 
-# ==== HistGradientBoostingClassifier._loss, HistGradientBoosting*._n_features ====
-
-
-@pytest.mark.parametrize("format_name", FORMATS)
-@pytest.mark.parametrize("target", [y, y3], ids=["binary", "multiclass"])
-def test_hgb_classifier_predict_proba(target, format_name):
-    model = HistGradientBoostingClassifier(max_iter=10).fit(X, target)
-    loaded = _roundtrip(model, format_name)
-    np.testing.assert_array_equal(loaded.predict_proba(X), model.predict_proba(X))
-    for got, expected in zip(
-        loaded.staged_predict_proba(X), model.staged_predict_proba(X)
-    ):
-        np.testing.assert_array_equal(got, expected)
-
-
-def test_hgb_regressor_staged_predict():
-    model = HistGradientBoostingRegressor(max_iter=10).fit(X, yr)
-    loaded = _roundtrip(model)
-    staged = list(loaded.staged_predict(X))
-    assert len(staged) == 10
-    np.testing.assert_array_equal(staged[-1], model.predict(X))
+# ==== HistGradientBoostingClassifier._loss inside a soft VotingClassifier ====
 
 
 def test_soft_voting_with_hgb_classifier_predicts():
@@ -88,49 +63,7 @@ def test_lda_transform(n_components):
     assert list(loaded.get_feature_names_out()) == list(model.get_feature_names_out())
 
 
-# ==== _n_features_out (generic) and Stacking's _n_feature_outs ====
-
-N_FEATURES_OUT_ESTIMATORS = [
-    "BernoulliRBM",
-    "Birch",
-    "BisectingKMeans",
-    "CCA",
-    "FeatureAgglomeration",
-    "GaussianRandomProjection",
-    "Isomap",
-    "KMeans",
-    "KNeighborsTransformer",
-    "LinearDiscriminantAnalysis",
-    "LocallyLinearEmbedding",
-    "MiniBatchKMeans",
-    "Nystroem",
-    "PLSCanonical",
-    "PLSRegression",
-    "PLSSVD",
-    "PolynomialCountSketch",
-    "RBFSampler",
-    "RadiusNeighborsTransformer",
-    "RandomTreesEmbedding",
-    "SkewedChi2Sampler",
-    "SparseRandomProjection",
-    "StackingClassifier",
-    "StackingRegressor",
-]
-_CLASSES = dict(all_estimators())
-
-
-@pytest.mark.parametrize("name", N_FEATURES_OUT_ESTIMATORS)
-def test_get_feature_names_out(name):
-    model = construct(_CLASSES[name])
-    target = (
-        yr
-        if name
-        in ("CCA", "PLSCanonical", "PLSRegression", "PLSSVD", "StackingRegressor")
-        else y
-    )
-    model.fit(X, target)
-    loaded = _roundtrip(model)
-    assert list(loaded.get_feature_names_out()) == list(model.get_feature_names_out())
+# ==== _n_features_out ====
 
 
 def test_pandas_output_pipeline_predicts():

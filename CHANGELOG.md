@@ -55,6 +55,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`SklearnSerializer` allows numpy, scipy, scikit-learn and the packages of its registered
   `custom_estimators`, as before). To allow more, pass
   `SklearnSerializer(trusted_function_modules=[...])`. Loading behaves the same
+- Test helpers in `openmodels/test_helpers.py` other than `roundtrip_fit`: `run_test_model`,
+  `run_test_predictions`, `run_test_transformed_data`, `run_test_label_binarizer`, `fit_model`,
+  `ensure_correct_sparse_format`, `assert_sparse_matrix_equal`, `create_test_data` and the
+  `PredictorModel`/`TransformerModel`/`FittableModel` protocols. They served openmodels' own
+  per-family smoke tests, which compared only `predict`/`transform` through JSON; the inference
+  parity test, which compares every inference method in every format (now also on sparse and
+  multiclass fits), replaces them
 
 ### Fixed
 

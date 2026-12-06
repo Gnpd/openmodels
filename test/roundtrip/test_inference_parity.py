@@ -2,9 +2,10 @@
 Post-load inference parity: for every supported estimator, every public inference method must
 give the same result on the original fitted model and on its serialize -> deserialize copy.
 
-The smoke tests (run_test_model) compare only predict/transform, and scikit-learn's conformance
-battery never calls get_feature_names_out, staged_*, dbscan_clustering, ... So private state
-that only those methods need could go unsaved unnoticed (see test_private_attributes.py).
+scikit-learn's conformance battery checks round-tripped models for self-consistency, not
+equality with the original, and never calls get_feature_names_out, staged_*,
+dbscan_clustering, ... So private state that only those methods need could go unsaved unnoticed
+(see test_private_attributes.py).
 
 `test_every_public_method_is_classified` keeps "every" true: a public method scikit-learn adds
 to a supported estimator fails it until it's listed in INFERENCE_CALLS or NOT_INFERENCE.
@@ -90,6 +91,7 @@ def _data_for(name: str, estimator: Any) -> SimpleNamespace:
     data = SimpleNamespace(X=X, y=target, fit_args=(X, target))
     if name.startswith("MultiTask") or name in (
         "MultiOutputRegressor",
+        "PLSRegression",  # 2-D y: one y_loadings_/coef_ row per target
         "RegressorChain",
     ):
         data.y = np.c_[yr, -yr]

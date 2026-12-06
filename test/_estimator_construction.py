@@ -3,25 +3,16 @@ Shared source of truth for "what does it take to construct this estimator at all
 meta-estimators that wrap another estimator or composite transformers that require
 sub-components, which raise TypeError if built with bare defaults.
 
-This is used two ways:
-- test_estimator_conformance.py imports CONSTRUCTOR_ARGS/construct() wholesale: it only needs
-  *unfitted* instances (sklearn's own check_estimator machinery fits them with its own
-  synthetic data), so the minimal entries here are sufficient on their own.
-- test_classification.py/test_regression.py/test_transformation.py import individual
-  CONSTRUCTOR_ARGS[name] entries (via BASE_CLASSIFIER/BASE_REGRESSOR or the dict directly) for
-  the subset of estimators where their own special-casing needs nothing more than "a valid
-  estimator to wrap" - avoiding maintaining the same "this class needs an estimator= kwarg"
-  fact independently in multiple files (that once caused HalvingGridSearchCV support to be
-  added in only one of the two files that needed it). Where a file's fitting data legitimately calls for a richer choice than the minimal
-  default here (e.g. StackingRegressor/VotingRegressor mixing in a RandomForestRegressor for
-  more realistic coverage, or ColumnTransformer/FeatureUnion needing column selectors matched
-  to real data), that file keeps its own local, richer construction instead of using this
-  registry - this file only holds the bare minimum needed to construct, not every reasonable
-  choice.
+Used through construct() by the conformance tests (test_estimator_conformance.py,
+test_utils_estimator_checks.py: unfitted instances, which scikit-learn's check machinery fits
+on its own synthetic data) and the inference parity test and the tests built on it. Keeping the "this class needs an estimator= kwarg" fact in one
+place avoids adding support for an estimator in only one of the files that need it (which once
+happened with HalvingGridSearchCV). This file only holds the bare minimum needed to construct,
+not every reasonable choice.
 
-This is deliberately separate from the fit-data special-casing in test_regression.py,
-test_classification.py, etc. - those shape input data for this repo's own smoke tests, which
-is a different concern from what's required to construct the estimator at all.
+This is deliberately separate from the fit-data special-casing in test_inference_parity.py's
+_data_for, which shapes input data for each estimator: a different concern from what's
+required to construct the estimator at all.
 """
 
 import inspect
@@ -112,8 +103,8 @@ CONSTRUCTOR_ARGS: Dict[str, Dict[str, Any]] = {
 # Composite/meta transformers whose valid construction and/or expected input shape is too
 # specific to the estimator (column selectors, dictionaries sized to a particular n_features,
 # text-only input, y-only fit/transform) to be exercised meaningfully by sklearn's generic,
-# single-2D-X check battery. They're still covered by this repo's own smoke tests
-# (test_transformation.py), which know how to build fitting data for them.
+# single-2D-X check battery. They're still covered by the inference parity test
+# (test_inference_parity.py), whose _data_for builds fitting data for them.
 NOT_CHECKED: Dict[str, str] = {
     "ColumnTransformer": "column selectors are tied to a specific input shape/dtype",
     "FeatureUnion": "sub-transformers are tied to a specific input shape",
