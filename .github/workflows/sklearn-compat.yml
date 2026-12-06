@@ -19,10 +19,12 @@ jobs:
       matrix:
         # Each scikit-learn version with the newest NumPy and SciPy it allows, plus the oldest
         # versions openmodels supports: the oldest scikit-learn on the oldest Python, with the
-        # oldest NumPy, SciPy and pandas that have wheels for it. `pins` are installed with
+        # oldest NumPy and SciPy that have wheels for it. `pins` are installed with
         # scikit-learn. SciPy 1.9.3, not 1.9.2 (the first with Python 3.11 wheels): 1.9.2's
         # scipy.linalg.eigh(subset_by_index=...) corrupts memory on a rank-deficient matrix,
         # which crashes KernelPCA's dense solver in scikit-learn itself.
+        # pandas is a test-only dependency, pinned only because pandas 3 doesn't support
+        # NumPy 1.23; it isn't a supported-version claim.
         include:
           - {sklearn-version: '1.6.1', python-version: '3.12', deps: newest, pins: ''}
           - {sklearn-version: '1.7.2', python-version: '3.12', deps: newest, pins: ''}

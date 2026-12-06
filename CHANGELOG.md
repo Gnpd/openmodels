@@ -43,6 +43,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fitted state follows the contract in "Custom & Third-Party Estimators"
   (`docs/supported_models.md`), which is new
 
+- The oldest supported versions are now tested: Python 3.11 with scikit-learn 1.6.1, NumPy
+  1.23.2 and SciPy 1.9.3 (scikit-learn compatibility workflow)
+
 ### Removed
 
 - Python 3.10 support: openmodels now requires Python 3.11 or later (`requires-python =
