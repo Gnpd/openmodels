@@ -24,46 +24,18 @@ def get_fitted_model():
     return model, X
 
 
-def test_save_and_load_logistic_regression_json(tmp_path):
+@pytest.mark.parametrize(
+    "format_name, suffix",
+    [("json", "json"), ("pickle", "pkl"), ("msgpack", "msgpack"), ("yaml", "yaml")],
+    ids=["json", "pickle", "msgpack", "yaml"],
+)
+def test_save_and_load_logistic_regression(tmp_path, format_name, suffix):
     model, X = get_fitted_model()
     manager = SerializationManager(SklearnSerializer())
-    file_path = tmp_path / "model.json"
-    manager.save(model, file_path, format_name="json")
+    file_path = tmp_path / f"model.{suffix}"
+    manager.save(model, file_path, format_name=format_name)
     assert file_path.exists()
-    loaded_model = manager.load(file_path, format_name="json")
-    assert hasattr(loaded_model, "predict")
-    assert np.array_equal(model.predict(X), loaded_model.predict(X))
-
-
-def test_save_and_load_logistic_regression_pickle(tmp_path):
-    model, X = get_fitted_model()
-    manager = SerializationManager(SklearnSerializer())
-    file_path = tmp_path / "model.pkl"
-    manager.save(model, file_path, format_name="pickle")
-    assert file_path.exists()
-    loaded_model = manager.load(file_path, format_name="pickle")
-    assert hasattr(loaded_model, "predict")
-    assert np.array_equal(model.predict(X), loaded_model.predict(X))
-
-
-def test_save_and_load_logistic_regression_msgpack(tmp_path):
-    model, X = get_fitted_model()
-    manager = SerializationManager(SklearnSerializer())
-    file_path = tmp_path / "model.msgpack"
-    manager.save(model, file_path, format_name="msgpack")
-    assert file_path.exists()
-    loaded_model = manager.load(file_path, format_name="msgpack")
-    assert hasattr(loaded_model, "predict")
-    assert np.array_equal(model.predict(X), loaded_model.predict(X))
-
-
-def test_save_and_load_logistic_regression_yaml(tmp_path):
-    model, X = get_fitted_model()
-    manager = SerializationManager(SklearnSerializer())
-    file_path = tmp_path / "model.yaml"
-    manager.save(model, file_path, format_name="yaml")
-    assert file_path.exists()
-    loaded_model = manager.load(file_path, format_name="yaml")
+    loaded_model = manager.load(file_path, format_name=format_name)
     assert hasattr(loaded_model, "predict")
     assert np.array_equal(model.predict(X), loaded_model.predict(X))
 
