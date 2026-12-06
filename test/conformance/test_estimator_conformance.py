@@ -17,6 +17,7 @@ tests against in .github/workflows/sklearn-compat.yml.
 """
 
 import pytest
+import scipy
 import sklearn
 from sklearn.base import clone
 from sklearn.utils.discovery import all_estimators
@@ -37,6 +38,7 @@ ESTIMATORS = [construct(cls) for cls in ESTIMATOR_CLASSES]
 # (major, minor) of the installed scikit-learn - used only by KNOWN_ROUNDTRIP_VERSION_XFAILS
 # below, for gaps that are fixed upstream as of a specific version rather than permanent.
 _SKLEARN_VERSION = tuple(int(p) for p in sklearn.__version__.split(".")[:2])
+_SCIPY_VERSION = tuple(int(p) for p in scipy.__version__.split(".")[:2])
 
 
 def _entries(reason: str, estimator_checks: dict) -> dict:
@@ -221,6 +223,26 @@ KNOWN_ROUNDTRIP_XFAILS.update(
     )
 )
 
+# Below SciPy 1.11, a BSpline can't be evaluated on read-only coefficients ("buffer source array
+# is read-only"), so SplineTransformer fails the read-only memmap variant of the pickle check on
+# a bare, unpatched estimator too (verified directly with SciPy 1.9.3 and 1.10.1). Only that
+# variant: the plain one passes, and a strict xfail on both would XPASS.
+_READONLY_BSPLINE_REASON = (
+    "SciPy < 1.11 limitation, unrelated to serialization: BSpline can't evaluate read-only "
+    "coefficients, so a bare SplineTransformer fails this check too. Fixed in SciPy 1.11."
+)
+
+
+def _scipy_version_xfail(estimator, check):
+    if (
+        _SCIPY_VERSION < (1, 11)
+        and type(estimator).__name__ == "SplineTransformer"
+        and _check_name(check) == "check_estimators_pickle"
+        and getattr(check, "keywords", {}).get("readonly_memmap")
+    ):
+        return _READONLY_BSPLINE_REASON
+    return None
+
 
 def _check_name(check) -> str:
     return getattr(check, "func", check).__name__
@@ -286,6 +308,8 @@ def test_estimator_conformance_roundtrip(estimator, check, request):
             version_reason, max_version = version_entry
             if _SKLEARN_VERSION < max_version:
                 reason = version_reason
+    if reason is None:
+        reason = _scipy_version_xfail(estimator, check)
 
     # Applied dynamically (rather than pytest.xfail(), which would abort here without ever
     # running the check) so that strict=True can catch the check actually starting to pass -
