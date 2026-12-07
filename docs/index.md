@@ -52,6 +52,7 @@ supported_models
 estimator_checks
 inspect
 verification
+cli
 format
 api
 ```

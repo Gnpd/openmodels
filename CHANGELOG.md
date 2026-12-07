@@ -9,6 +9,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`openmodels` command line** (also `python -m openmodels`): `inspect`, `signature`,
+  `fingerprint [--check]`, `verify [--require]` and `convert`. `convert` re-encodes between
+  openmodels formats without loading the model (the fingerprint is kept), and imports pickle and
+  joblib files with `--trust-input`, and skops files (`pip install skops`). `--estimators
+  MODULE:ATTR` registers third-party estimators. Exit codes: 0 success, 1 a check failed, 2 usage
+  error. See `docs/cli.md`
+- **`openmodels.cli` entry-point group**: other packages add commands to `openmodels`. A plugin
+  that fails is skipped with a warning. `store`, `search`, `pull`, `push`, `login` and `deploy`,
+  when no plugin provides them, point to `pip install openmodels[hub]`
+
 - **Content fingerprint.** Every saved file stores `metadata.fingerprint = {"algorithm":
   "sha256", "value": ...}`: the SHA-256 of the document's canonical JSON, leaving out
   `created_at`, `dependency_versions`, `producer_version` and the fingerprint itself. The same model

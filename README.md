@@ -286,6 +286,22 @@ To run the tests:
    task test
    ```
 
+## Command line
+
+Installing openmodels adds an `openmodels` command:
+
+```bash
+openmodels inspect model.json            # what the file holds, without loading it
+openmodels fingerprint --check model.json
+openmodels verify model.json             # rerun the stored verification rows
+openmodels convert model.json model.yaml
+openmodels convert model.joblib model.json --trust-input   # import a joblib/pickle you trust
+```
+
+Third-party estimators are registered with `--estimators MODULE:ATTR` (e.g.
+`chemotools.utils.discovery:all_estimators`). Exit codes: 0 ok, 1 a check failed, 2 usage error.
+See the [command line docs](https://gnpd.github.io/openmodels/cli.html).
+
 ## Security
 
 Loading a JSON, MessagePack or YAML file doesn't execute code from it, and the model's fitted

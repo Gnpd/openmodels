@@ -1,0 +1,352 @@
+"""
+The ``openmodels`` command line: commands, exit codes and the ``openmodels.cli`` plugin group.
+"""
+
+import json
+import pickle
+import subprocess
+import sys
+
+import joblib
+import numpy as np
+import pytest
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import StandardScaler
+
+from openmodels import SerializationManager, SklearnSerializer, cli
+from openmodels.integrity import fingerprint_block
+
+rng = np.random.RandomState(0)
+SPECTRA = rng.rand(30, 20)
+MODEL = make_pipeline(StandardScaler(), PLSRegression(2)).fit(SPECTRA, SPECTRA[:, 0])
+
+
+class Doubler(TransformerMixin, BaseEstimator):
+    def fit(self, X, y=None):
+        self.n_features_in_ = np.asarray(X).shape[1]
+        return self
+
+    def transform(self, X):
+        return np.asarray(X) * 2
+
+
+CUSTOM = [("Doubler", Doubler)]
+
+
+def _manager(**kwargs):
+    return SerializationManager(SklearnSerializer(**kwargs))
+
+
+@pytest.fixture
+def model_file(tmp_path):
+    path = tmp_path / "model.json"
+    _manager().save(MODEL, path, verify=SPECTRA[:3])
+    return path
+
+
+def _run(capsys, *argv):
+    code = cli.main([str(a) for a in argv])
+    out, err = capsys.readouterr()
+    return code, out, err
+
+
+def _restamped(path, edit):
+    doc = json.loads(path.read_text())
+    edit(doc)
+    del doc["metadata"]["fingerprint"]
+    doc["metadata"]["fingerprint"] = fingerprint_block(doc)
+    path.write_text(json.dumps(doc))
+
+
+def _shift_coef(doc):
+    doc["params"]["steps"][1][1]["attributes"]["coef_"][0][0] += 0.5
+
+
+# --- General ------------------------------------------------------------------------------
+
+
+def test_help_and_version(capsys):
+    code, out, _ = _run(capsys, "--help")
+    assert code == 0
+    for command in ("inspect", "signature", "fingerprint", "verify", "convert"):
+        assert command in out
+    code, out, _ = _run(capsys, "--version")
+    assert code == 0 and out.startswith("openmodels ")
+
+
+def test_no_command_is_a_usage_error(capsys):
+    code, out, _ = _run(capsys)
+    assert code == 2 and "usage:" in out
+
+
+def test_unknown_option_is_a_usage_error(capsys):
+    code, _, err = _run(capsys, "inspect", "--nope", "x.json")
+    assert code == 2 and "unrecognized arguments" in err
+
+
+def test_missing_file(capsys, tmp_path):
+    code, _, err = _run(capsys, "inspect", tmp_path / "nope.json")
+    assert code == 2 and "no such file" in err
+
+
+@pytest.mark.parametrize("command", ["push", "pull", "store", "login", "deploy"])
+def test_hub_commands_point_to_the_extra(capsys, command):
+    code, _, err = _run(capsys, command, "x")
+    assert code == 2 and "pip install openmodels[hub]" in err
+
+
+def test_python_dash_m(model_file):
+    result = subprocess.run(
+        [sys.executable, "-m", "openmodels", "fingerprint", str(model_file)],
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0 and len(result.stdout.strip()) == 64
+
+
+# --- inspect / signature / fingerprint ----------------------------------------------------
+
+
+def test_inspect(capsys, model_file):
+    code, out, _ = _run(capsys, "inspect", model_file)
+    assert code == 0
+    assert "Pipeline (sklearn) fitted" in out and "Problems: none found" in out
+
+
+def test_inspect_json(capsys, model_file):
+    code, out, _ = _run(capsys, "inspect", model_file, "--json")
+    assert code == 0 and json.loads(out)["tree"]["estimator_class"] == "Pipeline"
+
+
+def test_inspect_problem_exits_1_with_a_hint(capsys, tmp_path):
+    path = tmp_path / "custom.json"
+    _manager(custom_estimators=CUSTOM).save(Doubler().fit(SPECTRA), path)
+    code, out, err = _run(capsys, "inspect", path)
+    assert code == 1 and "not registered" in out and "--estimators" in err
+
+
+def test_estimators_option(capsys, tmp_path, monkeypatch):
+    path = tmp_path / "custom.json"
+    _manager(custom_estimators=CUSTOM).save(Doubler().fit(SPECTRA), path)
+    monkeypatch.setattr(sys.modules[__name__], "CUSTOM", CUSTOM, raising=False)
+    code, out, _ = _run(capsys, "inspect", path, "--estimators", f"{__name__}:CUSTOM")
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    "spec, message",
+    [("nomodule", "module:attribute"), ("no_such_module_xyz:x", "No module named")],
+)
+def test_bad_estimators_option(capsys, model_file, spec, message):
+    code, _, err = _run(capsys, "inspect", model_file, "--estimators", spec)
+    assert code == 2 and message in err
+
+
+def test_signature(capsys, model_file):
+    code, out, _ = _run(capsys, "signature", model_file)
+    assert code == 0
+    sig = json.loads(out)
+    assert sig["inputs"]["n_features"] == 20 and sig["outputs"]["task"] == "regression"
+
+
+def test_fingerprint_and_check(capsys, model_file):
+    stored = json.loads(model_file.read_text())["metadata"]["fingerprint"]["value"]
+    code, out, _ = _run(capsys, "fingerprint", model_file, "--check")
+    assert code == 0 and out.strip() == stored
+
+
+def test_fingerprint_check_fails_on_an_edited_file(capsys, model_file):
+    doc = json.loads(model_file.read_text())
+    _shift_coef(doc)
+    model_file.write_text(json.dumps(doc))
+    code, _, err = _run(capsys, "fingerprint", model_file, "--check")
+    assert code == 1 and "differs" in err
+
+
+def test_pickle_is_refused_for_reading_commands(capsys, tmp_path):
+    path = tmp_path / "model.pkl"
+    _manager().save(MODEL, path, format_name="pickle")
+    code, _, err = _run(capsys, "inspect", path)
+    assert code == 1 and "pickle" in err.lower()
+
+
+# --- verify -------------------------------------------------------------------------------
+
+
+def test_verify(capsys, model_file):
+    code, out, _ = _run(capsys, "verify", model_file)
+    assert code == 0 and "Verified 3 rows" in out
+
+
+def test_verify_json(capsys, model_file):
+    code, out, _ = _run(capsys, "verify", model_file, "--json")
+    assert code == 0 and json.loads(out)["ok"] is True
+
+
+def test_verify_failure_exits_1(capsys, model_file):
+    _restamped(model_file, _shift_coef)
+    code, out, _ = _run(capsys, "verify", model_file)
+    assert code == 1 and "predict differs on 3 of 3 rows" in out
+
+
+def test_verify_without_rows(capsys, tmp_path):
+    path = tmp_path / "plain.json"
+    _manager().save(MODEL, path)
+    code, out, err = _run(capsys, "verify", path)
+    assert code == 0 and "Nothing to verify" in out and "warning" not in err
+    code, _, _ = _run(capsys, "verify", path, "--require")
+    assert code == 1
+
+
+# --- convert ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("suffix", [".yaml", ".msgpack", ".json"])
+def test_convert_between_formats_keeps_the_fingerprint(capsys, model_file, suffix):
+    out_path = model_file.with_name("out" + suffix)
+    code, _, _ = _run(capsys, "convert", model_file, out_path)
+    assert code == 0
+    _, original, _ = _run(capsys, "fingerprint", model_file)
+    _, converted, _ = _run(capsys, "fingerprint", out_path)
+    assert original == converted
+    code, _, _ = _run(capsys, "verify", out_path)
+    assert code == 0
+
+
+def test_convert_canonical_is_stable(capsys, model_file, tmp_path):
+    a, b = tmp_path / "a.json", tmp_path / "b.json"
+    _run(capsys, "convert", model_file, a, "--canonical")
+    _run(capsys, "convert", a, b, "--canonical")
+    assert a.read_bytes() == b.read_bytes()
+    assert "created_at" not in json.loads(a.read_text())["metadata"]
+
+
+def test_convert_refuses_an_edited_file(capsys, model_file, tmp_path):
+    doc = json.loads(model_file.read_text())
+    _shift_coef(doc)
+    model_file.write_text(json.dumps(doc))
+    code, _, err = _run(capsys, "convert", model_file, tmp_path / "out.yaml")
+    assert code == 1 and "FingerprintError" in err
+
+
+def test_convert_unknown_output_suffix(capsys, model_file, tmp_path):
+    code, _, err = _run(capsys, "convert", model_file, tmp_path / "out.bin")
+    assert code == 2 and "--to" in err
+
+
+@pytest.mark.parametrize("fmt", ["pickle", "joblib"])
+def test_convert_from_pickle_or_joblib_needs_trust(capsys, tmp_path, fmt):
+    path = tmp_path / ("model.pkl" if fmt == "pickle" else "model.joblib")
+    if fmt == "pickle":
+        path.write_bytes(pickle.dumps(MODEL))
+    else:
+        joblib.dump(MODEL, path)
+    out_path = tmp_path / "model.json"
+    code, _, err = _run(capsys, "convert", path, out_path)
+    assert code == 2 and "--trust-input" in err and not out_path.exists()
+    code, _, err = _run(capsys, "convert", path, out_path, "--trust-input")
+    assert code == 0 and "can run code" in err
+    loaded = _manager().load(out_path)
+    np.testing.assert_allclose(loaded.predict(SPECTRA), MODEL.predict(SPECTRA))
+
+
+def test_convert_openmodels_pickle_document(capsys, tmp_path):
+    """openmodels' own pickle format holds a document, not a model: it's re-encoded."""
+    path = tmp_path / "model.pkl"
+    _manager().save(MODEL, path, format_name="pickle")
+    out_path = tmp_path / "model.json"
+    code, _, _ = _run(capsys, "convert", path, out_path, "--trust-input")
+    assert code == 0
+    assert _manager().load(out_path).predict(SPECTRA).shape == (30,)
+
+
+def test_convert_custom_estimator_from_pickle(capsys, tmp_path, monkeypatch):
+    path = tmp_path / "custom.pkl"
+    path.write_bytes(pickle.dumps(Doubler().fit(SPECTRA)))
+    monkeypatch.setattr(sys.modules[__name__], "CUSTOM", CUSTOM, raising=False)
+    code, _, err = _run(
+        capsys,
+        "convert",
+        path,
+        tmp_path / "custom.json",
+        "--trust-input",
+        "--estimators",
+        f"{__name__}:CUSTOM",
+    )
+    assert code == 0, err
+
+
+def test_convert_from_skops(capsys, tmp_path):
+    sio = pytest.importorskip("skops.io")
+    path = tmp_path / "model.skops"
+    sio.dump(MODEL, path)
+    code, _, err = _run(capsys, "convert", path, tmp_path / "out.json", "--trust-input")
+    assert code == 0, err
+
+
+def test_convert_from_skops_without_skops(capsys, tmp_path, monkeypatch):
+    monkeypatch.setitem(sys.modules, "skops", None)
+    path = tmp_path / "model.skops"
+    path.write_bytes(b"not really")
+    code, _, err = _run(capsys, "convert", path, tmp_path / "out.json")
+    assert code == 2 and "pip install skops" in err
+
+
+# --- Plugins (openmodels.cli entry points) ------------------------------------------------
+
+
+class _EntryPoint:
+    def __init__(self, name, register):
+        self.name, self.value, self._register = name, f"tests:{name}", register
+
+    def load(self):
+        if isinstance(self._register, Exception):
+            raise self._register
+        return self._register
+
+
+def _hello_plugin(sub):
+    p = sub.add_parser("hello", help="say hello")
+    p.add_argument("--to", default="world")
+    p.set_defaults(func=lambda args: print(f"hello {args.to}") or 0)
+
+
+def test_plugin_adds_a_command(capsys, monkeypatch):
+    monkeypatch.setattr(
+        cli, "_entry_points", lambda: [_EntryPoint("hello", _hello_plugin)]
+    )
+    code, out, _ = _run(capsys, "--help")
+    assert "hello" in out
+    code, out, _ = _run(capsys, "hello", "--to", "spectra")
+    assert code == 0 and out.strip() == "hello spectra"
+
+
+def test_plugin_can_provide_a_hub_command(capsys, monkeypatch):
+    def plugin(sub):
+        sub.add_parser("pull").set_defaults(func=lambda args: 0)
+
+    monkeypatch.setattr(cli, "_entry_points", lambda: [_EntryPoint("hub", plugin)])
+    code, _, err = _run(capsys, "pull")
+    assert code == 0 and "openmodels-hub" not in err
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [ImportError("no module"), lambda sub: 1 / 0],
+    ids=["fails to load", "fails to register"],
+)
+def test_broken_plugin_is_skipped_with_a_warning(
+    capsys, monkeypatch, model_file, broken
+):
+    monkeypatch.setattr(
+        cli,
+        "_entry_points",
+        lambda: [_EntryPoint("broken", broken), _EntryPoint("hello", _hello_plugin)],
+    )
+    code, _, err = _run(capsys, "fingerprint", model_file)
+    assert code == 0
+    assert "skipping openmodels CLI plugin 'broken'" in err
+    code, out, _ = _run(capsys, "hello")
+    assert code == 0 and "hello world" in out

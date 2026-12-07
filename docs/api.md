@@ -50,6 +50,13 @@
    :show-inheritance:
 ```
 
+## Command line
+
+```{eval-rst}
+.. automodule:: openmodels.cli
+   :members: main, ENTRY_POINT_GROUP, HUB_COMMANDS
+```
+
 ## Fingerprint and canonical form
 
 ```{eval-rst}
