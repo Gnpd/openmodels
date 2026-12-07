@@ -15,6 +15,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   joblib files with `--trust-input`, and skops files (`pip install skops`). `--estimators
   MODULE:ATTR` registers third-party estimators. Exit codes: 0 success, 1 a check failed, 2 usage
   error. See `docs/cli.md`
+- **Estimator plugins** (`openmodels.estimators` entry points): a package registers its
+  estimators once, and files using them load without `custom_estimators` (or `--estimators`)
+  when it's installed. Loaded lazily, only when a file names a class of the plugin's package
+  (`estimator_package`), at most once per process; a plugin only registers its own package's
+  classes; `custom_estimators` win; a broken plugin is a warning naming it. Files from format
+  1-3 don't use plugins. `SklearnSerializer(discover_plugins=False)` and `--no-plugins` turn it
+  off. `inspect` reports classes a plugin will provide without importing it, and errors for
+  unregistered classes now say whether the package is installed or declares a plugin.
+  `openmodels plugins [--load]` lists them. See `docs/plugins.md`
 - **`openmodels.cli` entry-point group**: other packages add commands to `openmodels`. A plugin
   that fails is skipped with a warning. `store`, `search`, `pull`, `push`, `login` and `deploy`,
   when no plugin provides them, point to `pip install openmodels[hub]`

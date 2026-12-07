@@ -94,6 +94,8 @@ class InspectReport:
     tree : dict
         The root estimator node; each node has ``path``, ``estimator_class``,
         ``estimator_package`` (as recorded), ``resolved_package``, ``problem``, ``ambiguous``,
+        ``plugin`` (the installed estimator plugin that provides the class on load, not
+        imported by `inspect`; None otherwise),
         ``role`` (the param or attribute holding it), ``name`` (a pipeline step's name),
         ``fitted``, ``params`` (scalar params only) and ``children``.
     classes : list of dict
@@ -172,14 +174,7 @@ class InspectReport:
                 f"Verification: {v['rows']} rows; {', '.join(v['methods'])} "
                 "(not run here: openmodels.verify)"
             )
-        if d["versions"]:
-            parts = []
-            for v in d["versions"]:
-                text = f"{v['package']} {v['recorded']}"
-                if v["matches"] is False:
-                    text += f" (installed {v['installed']})"
-                parts.append(text)
-            lines.append("Packages: " + ", ".join(parts))
+        lines.extend(_package_lines(d))
         if d["functions"]:
             lines.append(
                 "Functions: "
@@ -280,6 +275,26 @@ def _human_bytes(n: int) -> str:
     return f"{size:.1f} GB"
 
 
+def _package_lines(d: Dict[str, Any]) -> List[str]:
+    """The "Packages:" line (recorded versions, and installed ones that differ) and the
+    "Plugins:" line (installed estimator plugins the file will use)."""
+    lines = []
+    if d["versions"]:
+        parts = []
+        for v in d["versions"]:
+            text = f"{v['package']} {v['recorded']}"
+            if v["matches"] is False:
+                text += f" (installed {v['installed']})"
+            parts.append(text)
+        lines.append("Packages: " + ", ".join(parts))
+    plugins = sorted({c["plugin"] for c in d["classes"] if c.get("plugin")})
+    if plugins:
+        lines.append(
+            "Plugins: " + ", ".join(plugins) + " (installed; imported on load)"
+        )
+    return lines
+
+
 def _node_label(node: Dict[str, Any]) -> str:
     package = node["estimator_package"] or node["resolved_package"] or "?"
     text = f"{node['estimator_class']} ({package})"
@@ -345,7 +360,12 @@ class _Walker:
     def node(
         self, data: Dict[str, Any], path: str, role: Optional[str], name: Optional[str]
     ) -> Dict[str, Any]:
-        status = {"resolved_package": None, "problem": None, "ambiguous": False}
+        status = {
+            "resolved_package": None,
+            "problem": None,
+            "ambiguous": False,
+            "plugin": None,
+        }
         if self.class_status is not None:
             status = self.class_status(data)
         raw_params = data.get("params")
@@ -525,6 +545,7 @@ def _class_rows(nodes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
                     "resolved_package",
                     "problem",
                     "ambiguous",
+                    "plugin",
                 )
             }
             rows[key]["count"] = 0

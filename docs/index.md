@@ -53,6 +53,7 @@ estimator_checks
 inspect
 verification
 cli
+plugins
 format
 api
 ```

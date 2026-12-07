@@ -87,9 +87,10 @@ def _serializer(args: argparse.Namespace) -> Any:
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         custom = _estimators(getattr(args, "estimators", None))
-        if custom:
-            return SklearnSerializer(custom_estimators=custom)
-        return SklearnSerializer()
+        discover = not getattr(args, "no_plugins", False)
+        return SklearnSerializer(
+            custom_estimators=custom or None, discover_plugins=discover
+        )
 
 
 def _existing(path: str) -> Path:
@@ -119,6 +120,15 @@ def _add_file_args(parser: argparse.ArgumentParser, estimators: bool = True) -> 
             help="register third-party estimators, e.g. "
             "chemotools.utils.discovery:all_estimators (repeatable)",
         )
+        _add_no_plugins(parser)
+
+
+def _add_no_plugins(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--no-plugins",
+        action="store_true",
+        help="don't use installed estimator plugins (openmodels.estimators entry points)",
+    )
 
 
 # --- Commands -----------------------------------------------------------------------------
@@ -184,6 +194,36 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     if not report.verified:
         return CHECK_FAILED if args.require else OK
     return OK if report.ok else CHECK_FAILED
+
+
+def _cmd_plugins(args: argparse.Namespace) -> int:
+    from sklearn.base import BaseEstimator
+
+    from . import plugins
+
+    rows = plugins.plugin_list()
+    failed = False
+    if args.load:
+        for row in rows:
+            pairs, error = plugins.load(row["package"], BaseEstimator)
+            row["classes"] = sorted({cls.__name__ for _, cls in pairs})
+            row["error"] = error
+            failed = failed or error is not None
+    if args.json:
+        _print_json(rows)
+    elif not rows:
+        print("No estimator plugins installed.")
+    for row in [] if args.json else rows:
+        line = f"{row['package']}: {row['entry_point']}"
+        if row["distribution"]:
+            line += f" (from {row['distribution']})"
+        print(line)
+        if args.load:
+            if row["error"]:
+                print(f"  error: {row['error']}")
+            else:
+                print(f"  {len(row['classes'])} classes: " + ", ".join(row["classes"]))
+    return CHECK_FAILED if failed else OK
 
 
 def _foreign_format(path: Path, given: Optional[str]) -> Optional[str]:
@@ -391,7 +431,22 @@ def _build_parser() -> "tuple[argparse.ArgumentParser, Any]":
         metavar="MODULE:ATTR",
         help="register third-party estimators (repeatable)",
     )
+    _add_no_plugins(p)
     p.set_defaults(func=_cmd_convert)
+
+    p = sub.add_parser(
+        "plugins",
+        help="list installed estimator plugins",
+        description="List installed packages that register estimators with openmodels "
+        "(openmodels.estimators entry points). Nothing is imported unless --load is given.",
+    )
+    p.add_argument(
+        "--load",
+        action="store_true",
+        help="import each plugin and list the classes it provides",
+    )
+    p.add_argument("--json", action="store_true", help="print as JSON")
+    p.set_defaults(func=_cmd_plugins)
     return parser, sub
 
 

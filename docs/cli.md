@@ -10,6 +10,7 @@ openmodels signature FILE [--estimators MODULE:ATTR]
 openmodels fingerprint FILE [--check]
 openmodels verify FILE [--json] [--require] [--estimators MODULE:ATTR]
 openmodels convert INPUT OUTPUT [--from FMT] [--to FMT] [--canonical] [--trust-input]
+openmodels plugins [--load] [--json]
 ```
 
 Every command has `--help`. The format of a file comes from its suffix (`.json`, `.yaml`/`.yml`,
@@ -33,15 +34,17 @@ done
 
 ## Third-party estimators
 
-Classes from other packages (chemotools, your own) must be registered, as with
-`custom_estimators` in Python. `--estimators MODULE:ATTR` names a list of `(name, class)` pairs or
-a function returning one, and can be repeated:
+Packages that declare an [estimator plugin](plugins.md) are used automatically when a file names
+their classes. For other packages (or your own classes), register them as with
+`custom_estimators` in Python: `--estimators MODULE:ATTR` names a list of `(name, class)` pairs
+or a function returning one, and can be repeated:
 
 ```bash
 openmodels verify model.json --estimators chemotools.utils.discovery:all_estimators
 ```
 
-Without it, `inspect` reports the classes as not registered, exits 1 and prints a hint.
+Without either, `inspect` reports the classes as not registered, exits 1 and prints a hint.
+`--no-plugins` turns plugin discovery off.
 
 ## Commands
 
@@ -57,6 +60,9 @@ exits 1 when the file's stored fingerprint is missing or different (the file was
 
 **`verify`** loads the model and reruns its [verification rows](verification.md). It exits 1
 when an output differs. A file without rows passes with a note, unless `--require` is given.
+
+**`plugins`** lists installed estimator plugins from package metadata, without importing them.
+`--load` imports each one and lists its classes, exiting 1 if one fails to load.
 
 **`convert`** writes a model in another format.
 

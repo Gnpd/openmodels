@@ -50,6 +50,13 @@
    :show-inheritance:
 ```
 
+## Estimator plugins
+
+```{eval-rst}
+.. automodule:: openmodels.plugins
+   :members: ENTRY_POINT_GROUP, available, describe, load, plugin_list
+```
+
 ## Command line
 
 ```{eval-rst}

@@ -291,6 +291,9 @@ def signature(
         doc, _ = read_document(source, format_name, allow_pickle=False)
     else:
         doc = serializer.serialize(source)
+    use_plugins = getattr(serializer, "_use_plugins_for", None)
+    if use_plugins is not None:
+        use_plugins(doc)  # the derived signature needs the classes
     return _from_document(doc, serializer)
 
 

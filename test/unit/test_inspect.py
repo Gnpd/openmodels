@@ -96,7 +96,9 @@ def test_inspecting_a_document_imports_nothing(import_calls):
     before = set(sys.modules)
     import_calls.clear()  # building the doc and the serializer above may import
     report = openmodels.inspect(doc, serializer=serializer)
-    assert import_calls == []
+    # Looking up estimator plugins reads package metadata: the standard library's
+    # entry_points() runs `from importlib.metadata import ...` (already imported) internally.
+    assert [name for name in import_calls if name != "importlib.metadata"] == []
     assert set(sys.modules) == before
     assert not report.ok
 
