@@ -75,6 +75,7 @@ from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see bel
     resolve_package_version,
 )
 from openmodels import plugins as _plugins
+from openmodels._documents import is_data_array
 from openmodels.serializers._registry import ClassRegistry, package_of as _package_of
 from openmodels.serializers.base import UnsupportedValueError
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
@@ -348,13 +349,15 @@ class SklearnSerializer(
         return {p for p in packages if self._plugin_on_load(p)}
 
     def _collect_recorded_packages(self, data: Any, packages: Set[str]) -> None:
+        """Add the "estimator_package" of every estimator node in `data` to `packages`.
+        Arrays' values (`is_data_array`) hold no estimators and aren't walked."""
         if isinstance(data, dict):
             package = data.get("estimator_package")
             if isinstance(package, str) and "estimator_class" in data:
                 packages.add(package)
             for value in data.values():
                 self._collect_recorded_packages(value, packages)
-        elif isinstance(data, list):
+        elif isinstance(data, list) and not is_data_array(data):
             for item in data:
                 self._collect_recorded_packages(item, packages)
 
@@ -653,7 +656,8 @@ class SklearnSerializer(
         in it, from each node's own "estimator_package" - this is what lets a composite
         estimator mixing packages (e.g. a scikit-learn `Pipeline` with a third-party step)
         report every package involved, not just the outermost one. Nodes without the field
-        fall back to the bare-name class registry.
+        fall back to the bare-name class registry. Arrays' values (`is_data_array`) hold no
+        estimators and aren't walked.
         """
         if isinstance(serialized, dict):
             estimator_class = serialized.get("estimator_class")
@@ -666,7 +670,7 @@ class SklearnSerializer(
                     names.add(package)
             for value in serialized.values():
                 self._collect_package_names(value, names)
-        elif isinstance(serialized, (list, tuple)):
+        elif isinstance(serialized, (list, tuple)) and not is_data_array(serialized):
             for item in serialized:
                 self._collect_package_names(item, names)
 

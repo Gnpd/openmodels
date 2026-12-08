@@ -267,6 +267,32 @@ def test_files_without_packages_dont_use_plugins(monkeypatch, tmp_path):
     assert ep.loads == 0
 
 
+@pytest.mark.parametrize(
+    "walker", ["_collect_recorded_packages", "_collect_package_names"]
+)
+def test_package_walkers_skip_array_values(walker):
+    """Load (plugins to import) and save (metadata.packages) find estimators behind a
+    name or a null, but don't walk arrays' values: a forest's millions of numbers made
+    each walk cost seconds. A node at the end of a list starting with a number is never
+    reached, by the same rule as inspect (`is_data_array`)."""
+
+    def node(package):
+        return {"estimator_class": "C", "estimator_package": package, "params": {}}
+
+    doc = {
+        **node("root"),
+        "params": {
+            "steps": [["step", node("named")], [None, node("after_null")]],
+            "coef_": [[0.5, 1.5], [node("in_array")]],
+            "flat": [1, 2, node("in_flat_array")],
+            "big": list(range(100_000)),
+        },
+    }
+    found = set()
+    getattr(SklearnSerializer(), walker)(doc, found)
+    assert found == {"root", "named", "after_null"}
+
+
 def test_a_loaded_plugin_doesnt_make_old_files_names_ambiguous(monkeypatch, tmp_path):
     """A plugin class named like a scikit-learn one (chemotools' PLSRegression) can't be
     picked for a file without packages, so once the plugin is loaded, an old file using the

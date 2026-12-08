@@ -41,10 +41,11 @@ def is_node(value: Any) -> bool:
 
 
 def is_data_array(value: Any) -> bool:
-    """A (nested) list whose first element, followed down, is a number or a boolean: an
-    array's values, which hold no estimators or functions, so it isn't walked. Lists starting
-    with a string or null are walked: a pipeline step is ``[name, estimator]``."""
-    while isinstance(value, list) and value:
+    """A (nested) list or tuple whose first element, followed down, is a number or a boolean:
+    an array's values, which hold no estimators or functions, so it isn't walked. Lists
+    starting with a string or null are walked: a pipeline step is ``[name, estimator]``.
+    """
+    while isinstance(value, (list, tuple)) and value:
         value = value[0]
     return isinstance(value, (bool, int, float))
 
