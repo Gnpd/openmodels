@@ -26,6 +26,7 @@ from openmodels import _predict
 from openmodels._predict import (
     available_methods,
     choose_methods,
+    prepare,
     read_data,
     run,
     write_output,
@@ -78,6 +79,20 @@ def test_floats_are_read_exactly(tmp_path):
     np.testing.assert_array_equal(
         _values(data.X), values
     )  # bit-exact, not approximately
+
+
+def test_arrays_are_row_major(tmp_path, reader):
+    """pandas gives column-major arrays; BLAS can round differently for them (CI on Linux)."""
+    path = _write(tmp_path, "x.csv", "1,2,3\n4,5,6\n")
+    data = read_data(path, header=False)
+    assert data.X.flags.c_contiguous
+    np.save(tmp_path / "f.npy", np.asfortranarray(np.arange(6.0).reshape(2, 3)))
+    assert read_data(str(tmp_path / "f.npy")).X.flags.c_contiguous
+    # A header read with pandas gives a DataFrame; a model fitted on an array gets an array.
+    with_header = read_data(_write(tmp_path, "h.csv", "a,b\n1,2\n3,4\n"))
+    on_array = PCA(1).fit(np.arange(6.0).reshape(3, 2))
+    X, _, _ = prepare(on_array, None, with_header)
+    assert isinstance(X, np.ndarray) and X.flags.c_contiguous, reader
 
 
 @pytest.mark.usefixtures("reader")

@@ -111,6 +111,8 @@ def read_data(
         delimiter = "\t" if fmt == "tsv" else ","
         data = _read_text(text, source, delimiter, header, id_column)
     _check_shape(data.X, source)
+    if isinstance(data.X, np.ndarray):
+        data.X = np.ascontiguousarray(data.X)  # see _row_major
     return data
 
 
@@ -291,7 +293,15 @@ def prepare(
             problems.extend(_name_problems(columns, expected))
     if hasattr(X, "columns") and not hasattr(model, "feature_names_in_"):
         X = X.to_numpy()
+    if isinstance(X, np.ndarray):
+        X = np.ascontiguousarray(X)  # see _row_major
     return X, notes, problems
+
+
+# _row_major: pandas hands back column-major (Fortran-order) arrays, and BLAS can round a
+# matrix product differently for each layout, so predictions could differ in the last bit
+# from predicting on the same rows as a NumPy array in Python. The model is always given
+# row-major (C-order) arrays, as NumPy makes them.
 
 
 # --- Methods ------------------------------------------------------------------------------
