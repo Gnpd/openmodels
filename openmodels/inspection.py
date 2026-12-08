@@ -13,6 +13,7 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from ._documents import is_data_array as _is_data_array
 from ._documents import is_node as _is_node
+from ._documents import iter_nodes
 from ._documents import read_document
 from .contract import _from_document as _signature_from_document
 from .integrity import FINGERPRINT_ALGORITHM, canonical_json, content_bytes
@@ -58,18 +59,6 @@ def _scalar_count(value: Any) -> int:
                 pass
         return sum(_scalar_count(v) for v in value)
     return 1
-
-
-def _contains_node(value: Any) -> bool:
-    if _is_node(value):
-        return True
-    if isinstance(value, list) and _is_data_array(value):
-        return False
-    if isinstance(value, dict):
-        return any(_contains_node(v) for v in value.values())
-    if isinstance(value, list):
-        return any(_contains_node(v) for v in value)
-    return False
 
 
 def _encoded_bytes(value: Any) -> int:
@@ -438,7 +427,7 @@ class _Walker:
             _is_function_reference(value) or _is_numpy_function(value)
         ):
             return  # a name, listed under functions
-        holds_nodes = _contains_node(value)
+        holds_nodes = next(iter_nodes(value, nested=False), None) is not None
         self.sizes.append(
             {
                 "path": path,

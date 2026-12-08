@@ -7,7 +7,7 @@ call time (`inspect` guarantees that), so every import is at module level.
 
 import os
 from pathlib import Path
-from typing import Any, Dict, Optional, Tuple
+from typing import Any, Dict, Iterator, Optional, Tuple
 
 from .exceptions import DeserializationError, UnsupportedFormatError
 from .format_registry import FormatRegistry
@@ -38,6 +38,27 @@ def is_node(value: Any) -> bool:
         and isinstance(value.get("estimator_class"), str)
         and ("params" in value or "attributes" in value)
     )
+
+
+def iter_nodes(value: Any, nested: bool = True) -> Iterator[Dict[str, Any]]:
+    """Every estimator node (`is_node`) in `value`, in document order: `value` itself if it
+    is one, then those inside it. Arrays' values (`is_data_array`) hold none and aren't
+    walked. With ``nested=False`` a node's own params and attributes aren't searched: only
+    the outermost nodes are yielded.
+
+    The one walk over a model document's estimators; what each caller does with the nodes
+    (their packages, a node's children, whether there are any) is up to it.
+    """
+    if is_node(value):
+        yield value
+        if not nested:
+            return
+    if isinstance(value, dict):
+        for item in value.values():
+            yield from iter_nodes(item, nested)
+    elif isinstance(value, (list, tuple)) and not is_data_array(value):
+        for item in value:
+            yield from iter_nodes(item, nested)
 
 
 def is_data_array(value: Any) -> bool:

@@ -75,7 +75,7 @@ from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see bel
     resolve_package_version,
 )
 from openmodels import plugins as _plugins
-from openmodels._documents import is_data_array
+from openmodels._documents import iter_nodes
 from openmodels.serializers._registry import ClassRegistry, package_of as _package_of
 from openmodels.serializers.base import UnsupportedValueError
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
@@ -344,22 +344,16 @@ class SklearnSerializer(
         `openmodels.inspect` checks the file's functions against."""
         if not self._discover_plugins:
             return set()
-        packages: Set[str] = set()
-        self._collect_recorded_packages(data, packages)
-        return {p for p in packages if self._plugin_on_load(p)}
+        return {p for p in self._recorded_packages(data) if self._plugin_on_load(p)}
 
-    def _collect_recorded_packages(self, data: Any, packages: Set[str]) -> None:
-        """Add the "estimator_package" of every estimator node in `data` to `packages`.
-        Arrays' values (`is_data_array`) hold no estimators and aren't walked."""
-        if isinstance(data, dict):
-            package = data.get("estimator_package")
-            if isinstance(package, str) and "estimator_class" in data:
-                packages.add(package)
-            for value in data.values():
-                self._collect_recorded_packages(value, packages)
-        elif isinstance(data, list) and not is_data_array(data):
-            for item in data:
-                self._collect_recorded_packages(item, packages)
+    @staticmethod
+    def _recorded_packages(data: Any) -> Set[str]:
+        """The "estimator_package" every estimator node in `data` records."""
+        return {
+            node["estimator_package"]
+            for node in iter_nodes(data)
+            if isinstance(node.get("estimator_package"), str)
+        }
 
     def _unregistered_message(self, package: str, name: str) -> str:
         if package in self._plugin_errors:
@@ -649,30 +643,23 @@ class SklearnSerializer(
     # subclasses) can replace it.
     _resolve_package_version = staticmethod(resolve_package_version)
 
-    def _collect_package_names(self, serialized: Any, names: Set[str]) -> None:
+    def _package_names(self, serialized: Any) -> Set[str]:
         """
-        Recursively walk an already-serialized estimator dict (params/attributes, however
-        deeply nested) and collect the top-level package name of every estimator class found
-        in it, from each node's own "estimator_package" - this is what lets a composite
-        estimator mixing packages (e.g. a scikit-learn `Pipeline` with a third-party step)
-        report every package involved, not just the outermost one. Nodes without the field
-        fall back to the bare-name class registry. Arrays' values (`is_data_array`) hold no
-        estimators and aren't walked.
+        The top-level package of every estimator class in an already-serialized estimator
+        dict, however deeply nested, from each node's own "estimator_package": this is what
+        lets a composite estimator mixing packages (e.g. a scikit-learn `Pipeline` with a
+        third-party step) report every package involved, not just the outermost one. Nodes
+        without the field fall back to the bare-name class registry.
         """
-        if isinstance(serialized, dict):
-            estimator_class = serialized.get("estimator_class")
-            if estimator_class is not None:
-                package = serialized.get("estimator_package")
-                if package is None:
-                    cls = self._by_name.get(estimator_class)
-                    package = _package_of(cls) if cls is not None else None
-                if package is not None:
-                    names.add(package)
-            for value in serialized.values():
-                self._collect_package_names(value, names)
-        elif isinstance(serialized, (list, tuple)) and not is_data_array(serialized):
-            for item in serialized:
-                self._collect_package_names(item, names)
+        names: Set[str] = set()
+        for node in iter_nodes(serialized):
+            package = node.get("estimator_package")
+            if package is None:
+                cls = self._by_name.get(node["estimator_class"])
+                package = _package_of(cls) if cls is not None else None
+            if package is not None:
+                names.add(package)
+        return names
 
     def serialize(self, model: BaseEstimator) -> Dict[str, Any]:
         """
@@ -709,8 +696,7 @@ class SklearnSerializer(
         serialized_estimator = self._serialize_core(model)
 
         # The domain package is always a dependency, even when no class in the tree is its own.
-        package_names: Set[str] = {"sklearn"}
-        self._collect_package_names(serialized_estimator, package_names)
+        package_names = {"sklearn"} | self._package_names(serialized_estimator)
         packages = {
             name: self._resolve_package_version(name) for name in sorted(package_names)
         }

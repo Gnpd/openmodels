@@ -24,7 +24,7 @@ from typing import Any, Dict, Iterator, List, Optional, Sequence
 import numpy as np
 from sklearn import base
 
-from ._documents import is_data_array, is_node, read_document
+from ._documents import is_node, iter_nodes, read_document
 from .exceptions import InputMismatchError, SerializationError
 
 #: Inference methods listed in ``outputs.methods``, when the model has them: the ones a caller
@@ -95,19 +95,6 @@ def _steps(node: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     return found
 
 
-def _child_nodes(value: Any) -> Iterator[Dict[str, Any]]:
-    """Estimator nodes inside a node's params and attributes, in document order, without
-    descending into them."""
-    if is_node(value):
-        yield value
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _child_nodes(item)
-    elif isinstance(value, list) and not is_data_array(value):
-        for item in value:
-            yield from _child_nodes(item)
-
-
 def _input_node(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The node recording the model's input: the node itself when it stores
     ``n_features_in_``; a pipeline's first step; else, for a model whose ``n_features_in_``
@@ -120,7 +107,7 @@ def _input_node(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     if steps is not None:
         return _input_node(steps[0]) if steps else None
     for kind in ("params", "attributes"):
-        for child in _child_nodes(node.get(kind)):
+        for child in iter_nodes(node.get(kind), nested=False):
             found = _input_node(child)
             if found is not None:
                 return found

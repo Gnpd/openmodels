@@ -267,30 +267,46 @@ def test_files_without_packages_dont_use_plugins(monkeypatch, tmp_path):
     assert ep.loads == 0
 
 
-@pytest.mark.parametrize(
-    "walker", ["_collect_recorded_packages", "_collect_package_names"]
+def _node(package, **params):
+    return {"estimator_class": "C", "estimator_package": package, "params": params}
+
+
+# Nodes behind a name or a null are found; a list starting with a number is an array's
+# values and is never walked, so a node at its end isn't reached (`is_data_array`).
+WALKED_DOC = _node(
+    "root",
+    steps=[
+        ["step", _node("named", inner=_node("nested"))],
+        [None, _node("after_null")],
+    ],
+    coef_=[[0.5, 1.5], [_node("in_array")]],
+    flat=[1, 2, _node("in_flat_array")],
+    big=list(range(100_000)),
 )
-def test_package_walkers_skip_array_values(walker):
-    """Load (plugins to import) and save (metadata.packages) find estimators behind a
-    name or a null, but don't walk arrays' values: a forest's millions of numbers made
-    each walk cost seconds. A node at the end of a list starting with a number is never
-    reached, by the same rule as inspect (`is_data_array`)."""
 
-    def node(package):
-        return {"estimator_class": "C", "estimator_package": package, "params": {}}
 
-    doc = {
-        **node("root"),
-        "params": {
-            "steps": [["step", node("named")], [None, node("after_null")]],
-            "coef_": [[0.5, 1.5], [node("in_array")]],
-            "flat": [1, 2, node("in_flat_array")],
-            "big": list(range(100_000)),
-        },
-    }
-    found = set()
-    getattr(SklearnSerializer(), walker)(doc, found)
-    assert found == {"root", "named", "after_null"}
+@pytest.mark.parametrize(
+    "packages",
+    [SklearnSerializer._recorded_packages, SklearnSerializer()._package_names],
+    ids=["load", "save"],
+)
+def test_package_walkers_skip_array_values(packages):
+    """Load (plugins to import) and save (metadata.packages) don't walk arrays' values: a
+    forest's millions of numbers made each walk cost seconds."""
+    assert packages(WALKED_DOC) == {"root", "named", "nested", "after_null"}
+
+
+def test_iter_nodes_is_the_one_walk():
+    from openmodels._documents import iter_nodes
+
+    def packages(**kwargs):
+        return [n["estimator_package"] for n in iter_nodes(WALKED_DOC, **kwargs)]
+
+    assert packages() == ["root", "named", "nested", "after_null"]  # document order
+    assert packages(nested=False) == ["root"]
+    children = iter_nodes(WALKED_DOC["params"], nested=False)
+    assert [n["estimator_package"] for n in children] == ["named", "after_null"]
+    assert list(iter_nodes({"estimator_class": "C"})) == []  # no params or attributes
 
 
 def test_a_loaded_plugin_doesnt_make_old_files_names_ambiguous(monkeypatch, tmp_path):
