@@ -237,6 +237,37 @@ def test_element_counts():
     assert counts == {"flat": 3, "rows": 5, "cube": 8, "record": 3}
 
 
+def test_element_counts_with_rows_of_different_kinds():
+    """A list starting with a row can hold elements without a length after it: they are
+    counted on their own instead of failing."""
+    doc = {
+        "estimator_class": "X",
+        "params": {},
+        "attributes": {
+            "null_row": [[2], None],
+            "number_row": [[1, 2], 3, [4]],
+        },
+    }
+    report = openmodels.inspect(doc)
+    counts = {s["name"]: s["elements"] for s in report.sizes}
+    assert counts == {"null_row": 2, "number_row": 4}
+
+
+def test_one_hot_encoder_with_infrequent_categories():
+    """`_infrequent_indices` is ``[[...], None]`` when a column has no infrequent category."""
+    from sklearn.preprocessing import OneHotEncoder
+
+    data = np.array(
+        [["a", "x"]] * 5 + [["b", "x"]] * 5 + [["c", "y"]] * 5 + [["d", "x"]]
+    )
+    encoder = OneHotEncoder(min_frequency=2).fit(data)
+    assert encoder._infrequent_indices[1] is None
+    report = openmodels.inspect(_doc(encoder))
+    assert report.ok, report.problems
+    (indices,) = [s for s in report.sizes if s["name"] == "_infrequent_indices"]
+    assert indices["elements"] == 2
+
+
 def test_estimator_after_a_null_is_still_found():
     """Lists starting with a number are skipped as data; one starting with null isn't."""
     inner = _doc(StandardScaler().fit(X))

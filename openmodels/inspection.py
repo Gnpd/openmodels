@@ -35,8 +35,13 @@ def _is_numpy_function(value: Dict[str, Any]) -> bool:
 
 
 def _scalar_count(value: Any) -> int:
-    """Numbers, strings, booleans and nulls in a value: an array's element count. A flat
-    list counts by its length, so a large array costs one step per row, not per element.
+    """Numbers, strings, booleans and nulls in a value: an array's element count. A list
+    whose first element isn't a list or dict counts by its length, so a large array costs
+    one step per row, not per element. Rows (a 2-D array, a tree's node records: the first
+    element a flat list) are counted in C; if a later element has no length, such as the
+    null in `OneHotEncoder._infrequent_indices` ``[[2], None]``, the list is counted element
+    by element instead. Rows aren't checked further: a later row nested deeper, or a record
+    among them, counts by its length.
     """
     if isinstance(value, dict):
         return sum(_scalar_count(v) for v in value.values())
@@ -47,8 +52,10 @@ def _scalar_count(value: Any) -> int:
         if isinstance(first, list) and (
             not first or not isinstance(first[0], (list, dict))
         ):
-            # Rows of values (a 2-D array, a tree's node records): counted in C.
-            return sum(map(len, value))
+            try:
+                return sum(map(len, value))
+            except TypeError:
+                pass
         return sum(_scalar_count(v) for v in value)
     return 1
 
@@ -343,10 +350,16 @@ def _tree_lines(
 
 
 class _Walker:
-    def __init__(self, serializer: Any) -> None:
+    def __init__(self, serializer: Any, doc: Any) -> None:
         self.serializer = serializer
         self.class_status = getattr(serializer, "_class_status", None)
         self.function_status = getattr(serializer, "_function_reference_status", None)
+        # Plugins that loading `doc` imports before building anything: their packages'
+        # functions are checked as load checks them.
+        plugin_packages = getattr(serializer, "_plugin_packages_on_load", None)
+        self.pending_roots = (
+            frozenset(plugin_packages(doc)) if plugin_packages else frozenset()
+        )
         handlers = {}
         get_handlers = getattr(serializer, "_get_deserializer_handlers", None)
         if get_handlers is not None:
@@ -477,7 +490,7 @@ class _Walker:
             except Exception as e:
                 status, reason = "refused", str(e)
         elif not numpy and self.function_status is not None:
-            status, reason = self.function_status(ref)
+            status, reason = self.function_status(ref, self.pending_roots)
         self.functions.append(
             {
                 "path": path,
@@ -641,7 +654,7 @@ def inspect(
     )
     problems: List[str] = []
 
-    walker = _Walker(serializer)
+    walker = _Walker(serializer, doc)
     tree = None
     if _is_node(doc):
         tree = walker.node(doc, "$", None, None)
