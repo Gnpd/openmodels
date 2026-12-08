@@ -222,9 +222,12 @@ def test_verify_true_warns_when_there_is_nothing_to_verify():
         _manager().deserialize(text)  # default: silent
 
 
-def test_invalid_verify_value():
+@pytest.mark.parametrize("value", ["yes", 0, 1, 0.0, np.False_, np.True_])
+def test_invalid_verify_value(value):
+    """Only None, True, False and "warn": 0 == False, but verify=0 used to pass the check
+    and then verify (the branches test `is False`)."""
     with pytest.raises(ValueError, match="verify must be"):
-        _manager().deserialize(_manager().serialize(PLS), verify="yes")
+        _manager().deserialize(_manager().serialize(PLS), verify=value)
 
 
 def test_load_verifies(tmp_path):

@@ -267,7 +267,10 @@ class SerializationManager:
     def _load_document(self, doc: Dict[str, Any], verify: Any = None) -> Any:
         """Build the model from a document read back by a converter, checking its fingerprint
         first and its verification rows after."""
-        if verify not in (None, True, False, "warn"):
+        # By identity: 0 == False and 1 == True, but the branches below test `is`.
+        if not (
+            verify is None or verify is True or verify is False or verify == "warn"
+        ):
             raise ValueError(
                 f'verify must be None, True, False or "warn", got {verify!r}'
             )
