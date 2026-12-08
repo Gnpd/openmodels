@@ -156,7 +156,7 @@ Typed dict, and a dict with non-string keys:
 | `fingerprint` | `dict` | Since 4.2: `{"algorithm": "sha256", "value": hex}`, the content's fingerprint (see below). Checked on load. |
 | `inputs` | `dict` | Since 4.2, optional: input feature names and dtypes declared at save (see below). Not checked on load. |
 | `verification` | `dict` | Since 4.2, optional: rows and the outputs the model gave for them, `{"inputs", "outputs", "rtol", "atol"?}`, rerun on load. See [Self-verifying files](verification.md). |
-| `title`, `description`, `license` | `str` | Optional, user-supplied. |
+| `title`, `description`, `license` | `str` | Optional, user-supplied. User metadata can't set `inputs`, `verification` or `fingerprint`: writers refuse it. |
 | `author` | `dict` | Optional: `{"name", "email"}`. |
 | `metrics` | `dict` | Optional: e.g. `{"accuracy": 0.94}`. |
 

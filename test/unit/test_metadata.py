@@ -119,6 +119,38 @@ def test_metadata_must_be_json_compatible_in_every_format(format_name):
         )
 
 
+@pytest.mark.parametrize(
+    "key, hint",
+    [
+        ("inputs", "input_example= or feature_names="),
+        ("verification", "verify="),
+        ("fingerprint", "computed on save"),
+    ],
+)
+def test_reserved_metadata_keys_are_refused(key, hint):
+    """openmodels writes and reads these: a user `inputs` gave an unchecked contract (more
+    feature names than features), and a user `verification` a file that failed to load.
+    """
+    from openmodels.exceptions import SerializationError
+
+    model, X = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    with pytest.raises(
+        SerializationError, match=rf"metadata\['{key}'\] is reserved.*{hint}"
+    ):
+        manager.serialize(
+            model, metadata={"title": "ok", key: {}}, feature_names=["a", "b"]
+        )
+
+
+def test_metadata_must_be_a_dict():
+    from openmodels.exceptions import SerializationError
+
+    model, _ = get_fitted_model()
+    with pytest.raises(SerializationError, match="metadata must be a dict, got list"):
+        SerializationManager(SklearnSerializer()).serialize(model, metadata=["title"])
+
+
 @pytest.mark.parametrize("format_name", ["yaml", "msgpack"])
 def test_json_compatible_metadata_round_trips_in_other_formats(format_name):
     model, X = get_fitted_model()

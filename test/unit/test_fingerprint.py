@@ -111,8 +111,11 @@ def test_user_metadata_is_covered():
 
 
 def test_user_metadata_cant_set_the_fingerprint():
-    doc = _doc(metadata={"fingerprint": {"algorithm": "sha256", "value": "0" * 64}})
-    assert _stored(doc) == compute_fingerprint(doc) != "0" * 64
+    """Reserved: refused at save (it used to be overwritten silently)."""
+    with pytest.raises(
+        SerializationError, match=r"metadata\['fingerprint'\] is reserved"
+    ):
+        _doc(metadata={"fingerprint": {"algorithm": "sha256", "value": "0" * 64}})
 
 
 def test_volatile_keys_are_dropped_only_from_root_metadata():

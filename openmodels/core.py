@@ -23,10 +23,30 @@ from .verification import build_block, run_block
 from .contract import _from_document as _contract_of
 from .contract import check_input, declared_inputs
 
+# metadata keys openmodels writes and reads itself: what to pass instead of setting them.
+RESERVED_METADATA_KEYS = {
+    "inputs": "pass input_example= or feature_names=",
+    "verification": "pass verify=",
+    "fingerprint": "it's computed on save",
+}
 
-def _check_json_compatible(metadata: Dict[str, Any]) -> None:
-    """User metadata must be JSON-compatible in every format: the fingerprint is computed
-    over the document's canonical JSON, so YAML or msgpack can't hold more than JSON."""
+
+def _check_user_metadata(metadata: Any) -> None:
+    """User metadata must be a dict without the reserved keys (load, `signature` and
+    `inspect` act on them, unchecked if set by hand), and JSON-compatible in every format:
+    the fingerprint is computed over the document's canonical JSON, so YAML or msgpack
+    can't hold more than JSON. None (no user metadata) passes."""
+    if metadata is None:
+        return
+    if not isinstance(metadata, dict):
+        raise SerializationError(
+            f"metadata must be a dict, got {type(metadata).__name__}"
+        )
+    for key, hint in RESERVED_METADATA_KEYS.items():
+        if key in metadata:
+            raise SerializationError(
+                f"metadata[{key!r}] is reserved: openmodels writes it ({hint})"
+            )
     for key, value in metadata.items():
         try:
             canonical_json({key: value})
@@ -90,7 +110,8 @@ class SerializationManager:
             fields from the model serializer (e.g. ``producer_version``) always take
             precedence over a colliding key here. Values must be JSON-compatible (strings,
             numbers, booleans, None, lists and dicts) in every format, as the fingerprint
-            covers them: store a date as an ISO string, for example.
+            covers them: store a date as an ISO string, for example. ``inputs``,
+            ``verification`` and ``fingerprint`` are reserved (see below).
         canonical : bool, optional
             Write canonical output: the same model always gives the same text or bytes, in any
             process and at any time, so files can be compared, cached and diffed in git.
@@ -120,8 +141,9 @@ class SerializationManager:
             match exactly.
 
         ``metadata.inputs`` holds only what was declared and the model doesn't record; the
-        rest of the contract is derived from the document (`openmodels.signature`). It
-        replaces an ``inputs`` passed in `metadata`. The document always gets
+        rest of the contract is derived from the document (`openmodels.signature`).
+        ``inputs``, ``verification`` and ``fingerprint`` are reserved: `metadata` can't set
+        them (`SerializationError`). The document always gets
         ``metadata.fingerprint``, the SHA-256 of its content without
         volatile fields (see `openmodels.fingerprint`), which loading checks.
 
@@ -158,7 +180,9 @@ class SerializationManager:
                 f"Canonical output isn't available for format {format_name!r}; use "
                 '"json", "yaml" or "msgpack".'
             )
-        # First: a mismatched input_example or feature_names fails before the model is walked.
+        # First: bad metadata, or a mismatched input_example or feature_names, fails before
+        # the model is walked.
+        _check_user_metadata(metadata)
         inputs = declared_inputs(model, input_example, feature_names)
         if verify is None and verify_methods is not None:
             raise SerializationError("verify_methods needs verify=rows")
@@ -173,7 +197,6 @@ class SerializationManager:
                 f"Model serializer must return a dict, got {type(serialized_dict)}"
             )
         if metadata:
-            _check_json_compatible(metadata)
             serialized_dict["metadata"] = {
                 **metadata,
                 **serialized_dict.get("metadata", {}),
