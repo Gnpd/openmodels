@@ -364,6 +364,18 @@ class VerificationReport:
         return "\n".join(lines)
 
 
+#: The warning when verification is asked for but the file has no rows.
+NOTHING_TO_VERIFY = (
+    "Nothing to verify: the file has no verification rows (save with verify=...)"
+)
+
+
+def _stored_block(doc: Dict[str, Any]) -> Any:
+    """The document's ``metadata.verification``, or None."""
+    metadata = doc.get("metadata")
+    return metadata.get("verification") if isinstance(metadata, dict) else None
+
+
 def run_block(model: Any, block: Any) -> VerificationReport:
     """Rerun a ``metadata.verification`` block on a loaded model. A block that can't be run
     (malformed, or rows needing pandas when it's missing) raises `VerificationError`; a
@@ -434,14 +446,9 @@ def verify(
 
         serializer = SklearnSerializer()
     doc, _ = read_document(source, format_name, allow_pickle=False)
-    metadata = doc.get("metadata")
-    block = metadata.get("verification") if isinstance(metadata, dict) else None
+    block = _stored_block(doc)
     if block is None:
-        warnings.warn(
-            "Nothing to verify: the file has no verification rows (save with verify=...)",
-            UserWarning,
-            stacklevel=2,
-        )
+        warnings.warn(NOTHING_TO_VERIFY, UserWarning, stacklevel=2)
         return VerificationReport(False)
     model = SerializationManager(serializer)._load_document(doc, verify=False)
     return run_block(model, block)
@@ -453,6 +460,7 @@ __all__ = [
     "VERIFY_METHODS",
     "VerificationReport",
     "build_block",
+    "NOTHING_TO_VERIFY",
     "run_block",
     "verify",
 ]

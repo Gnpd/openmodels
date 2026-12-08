@@ -212,13 +212,13 @@ def _cmd_fingerprint(args: argparse.Namespace) -> int:
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
-    from .verification import verify
+    from .verification import NOTHING_TO_VERIFY, verify
 
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         report = verify(_existing(args.file), args.format_name, _serializer(args))
     for w in caught:
-        if not str(w.message).startswith("Nothing to verify"):  # the report says so
+        if str(w.message) != NOTHING_TO_VERIFY:  # the report says so
             print(f"warning: {w.message}", file=sys.stderr)
     if args.json:
         _print_json(report.to_dict())

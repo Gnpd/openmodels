@@ -19,7 +19,7 @@ from .exceptions import (
     VerificationError,
 )
 from .integrity import canonical_json, check_fingerprint, fingerprint_block
-from .verification import build_block, run_block
+from .verification import NOTHING_TO_VERIFY, _stored_block, build_block, run_block
 from .contract import _from_document as _contract_of
 from .contract import check_input, declared_inputs
 
@@ -346,10 +346,8 @@ class SerializationManager:
             raise ValueError(
                 f'verify must be None, True, False or "warn", got {verify!r}'
             )
-        metadata = doc.get("metadata")
-        block = metadata.get("verification") if isinstance(metadata, dict) else None
         # Small (<= 20 rows); copied in case building the model changes the document.
-        block = copy.deepcopy(block)
+        block = copy.deepcopy(_stored_block(doc))
         try:
             check_fingerprint(doc)
             model = self.model_serializer.deserialize(doc)
@@ -361,32 +359,25 @@ class SerializationManager:
             return model
         if block is None:
             if verify is True:
-                warnings.warn(
-                    "Nothing to verify: the file has no verification rows",
-                    UserWarning,
-                    stacklevel=3,
-                )
+                warnings.warn(NOTHING_TO_VERIFY, UserWarning, stacklevel=3)
             return model
+        # Every way verification can fail ends here: raised, or with "warn" a warning.
         try:
             report = run_block(model, block)
-        except VerificationError as e:
-            if verify != "warn":
-                raise
-            warnings.warn(
-                f"Can't verify the loaded model: {e}", UserWarning, stacklevel=3
-            )
-            return model
-        if not report.ok:
+            if report.ok:
+                return model
             message = (
                 "The loaded model doesn't reproduce the outputs stored in the file: "
                 + "; ".join(report.failures())
                 + ". It loaded, but computes differently here (another library version, "
                 "platform or a damaged file). Pass verify=False to load it anyway"
             )
-            if verify == "warn":
-                warnings.warn(message, UserWarning, stacklevel=3)
-            else:
-                raise VerificationError(message, report)
+            error, warning = VerificationError(message, report), message
+        except VerificationError as e:  # rows that can't be rerun
+            error, warning = e, f"Can't verify the loaded model: {e}"
+        if verify != "warn":
+            raise error
+        warnings.warn(warning, UserWarning, stacklevel=3)
         return model
 
     def _verification_block(
