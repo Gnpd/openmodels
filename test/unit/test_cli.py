@@ -33,6 +33,17 @@ class Doubler(TransformerMixin, BaseEstimator):
 
 
 CUSTOM = [("Doubler", Doubler)]
+CUSTOM_DICT = {"Doubler": Doubler}
+NOT_PAIRS = [("Doubler", 42)]
+NUMBER = 42
+
+
+def custom_function():
+    return CUSTOM
+
+
+def broken_function():
+    raise RuntimeError("boom")
 
 
 def _manager(**kwargs):
@@ -127,17 +138,26 @@ def test_inspect_problem_exits_1_with_a_hint(capsys, tmp_path):
     assert code == 1 and "not registered" in out and "--estimators" in err
 
 
-def test_estimators_option(capsys, tmp_path, monkeypatch):
+@pytest.mark.parametrize("attr", ["CUSTOM", "CUSTOM_DICT", "custom_function"])
+def test_estimators_option(capsys, tmp_path, attr):
+    """A list of pairs, a dict (as custom_estimators takes) or a function returning one."""
     path = tmp_path / "custom.json"
     _manager(custom_estimators=CUSTOM).save(Doubler().fit(SPECTRA), path)
-    monkeypatch.setattr(sys.modules[__name__], "CUSTOM", CUSTOM, raising=False)
-    code, out, _ = _run(capsys, "inspect", path, "--estimators", f"{__name__}:CUSTOM")
+    code, out, _ = _run(capsys, "inspect", path, "--estimators", f"{__name__}:{attr}")
     assert code == 0, out
 
 
 @pytest.mark.parametrize(
     "spec, message",
-    [("nomodule", "module:attribute"), ("no_such_module_xyz:x", "No module named")],
+    [
+        ("nomodule", "module:attribute"),
+        ("no_such_module_xyz:x", "No module named"),
+        # Used to register nothing silently, or fail with a bare TypeError.
+        (f"{__name__}:Doubler", "got the class Doubler"),
+        (f"{__name__}:NUMBER", "got int"),
+        (f"{__name__}:NOT_PAIRS", "isn't a (name, estimator class) pair"),
+        (f"{__name__}:broken_function", "calling it raised RuntimeError('boom')"),
+    ],
 )
 def test_bad_estimators_option(capsys, model_file, spec, message):
     code, _, err = _run(capsys, "inspect", model_file, "--estimators", spec)

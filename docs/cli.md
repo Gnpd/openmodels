@@ -36,8 +36,9 @@ done
 
 Packages that declare an [estimator plugin](plugins.md) are used automatically when a file names
 their classes. For other packages (or your own classes), register them as with
-`custom_estimators` in Python: `--estimators MODULE:ATTR` names a list of `(name, class)` pairs
-or a function returning one, and can be repeated:
+`custom_estimators` in Python: `--estimators MODULE:ATTR` names a list of `(name, class)` pairs,
+a dict of them, or a function returning either, and can be repeated. Anything else (a single
+class, an item that isn't an estimator class) is a usage error (exit 2):
 
 ```bash
 openmodels verify model.json --estimators chemotools.utils.discovery:all_estimators

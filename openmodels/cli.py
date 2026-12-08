@@ -64,8 +64,10 @@ def _version() -> str:
 
 
 def _estimators(specs: Optional[List[str]]) -> List[Any]:
-    """``--estimators module:attr`` values: each attr is a list of (name, class) pairs or a
-    callable returning one (e.g. ``chemotools.utils.discovery:all_estimators``)."""
+    """``--estimators module:attr`` values, as (name, class) pairs: each attr is a list of
+    pairs, a dict of them, or a function returning either (e.g.
+    ``chemotools.utils.discovery:all_estimators``). Anything else is a `UsageError`, not a
+    class silently left unregistered."""
     found: List[Any] = []
     for spec in specs or []:
         module_name, _, attr = spec.partition(":")
@@ -75,8 +77,44 @@ def _estimators(specs: Optional[List[str]]) -> List[Any]:
             value = getattr(importlib.import_module(module_name), attr)
         except (ImportError, AttributeError) as e:
             raise UsageError(f"--estimators {spec!r}: {e}") from e
-        found.extend(value() if callable(value) else value)
+        found.extend(_estimator_pairs(spec, value))
     return found
+
+
+def _estimator_pairs(spec: str, value: Any) -> List[Any]:
+    from inspect import isclass
+
+    from sklearn.base import BaseEstimator
+
+    from .serializers._registry import is_valid_class
+
+    if callable(value) and not isclass(value):
+        try:
+            value = value()
+        except Exception as e:
+            raise UsageError(f"--estimators {spec!r}: calling it raised {e!r}") from e
+    if isinstance(value, dict):
+        value = list(value.items())
+    if not isinstance(value, (list, tuple)):
+        raise UsageError(
+            f"--estimators {spec!r}: expected a list of (name, class) pairs, a dict, or a "
+            f"function returning one, got "
+            + (
+                f"the class {value.__name__}"
+                if isclass(value)
+                else type(value).__name__
+            )
+        )
+    for item in value:
+        if not (
+            isinstance(item, (list, tuple))
+            and len(item) == 2
+            and is_valid_class(item[0], item[1], BaseEstimator)
+        ):
+            raise UsageError(
+                f"--estimators {spec!r}: {item!r} isn't a (name, estimator class) pair"
+            )
+    return list(value)
 
 
 def _serializer(args: argparse.Namespace) -> Any:
