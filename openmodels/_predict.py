@@ -7,6 +7,8 @@ and numeric CSV still work. It's imported only when a text or Parquet file is re
 """
 
 import csv
+import json
+import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +31,15 @@ METHODS = (
 
 #: The most values a method's output may have: a sparse output is made dense to be written.
 MAX_OUTPUT_VALUES = 10_000_000
+
+#: Output formats by file suffix; no ``-o`` (or ``-``) is CSV on stdout.
+OUTPUT_SUFFIXES = {
+    ".csv": "csv",
+    ".tsv": "tsv",
+    ".json": "json",
+    ".npy": "npy",
+    ".parquet": "parquet",
+}
 
 #: Data formats by file suffix; ``-`` (stdin) is CSV.
 DATA_SUFFIXES = {".csv": "csv", ".tsv": "tsv", ".npy": "npy", ".parquet": "parquet"}
@@ -364,14 +375,134 @@ def _feature_names_out(model: Any) -> Optional[List[str]]:
         return None
 
 
+# --- Output -------------------------------------------------------------------------------
+
+
+def output_format(target: Optional[str]) -> str:
+    """The output format of `target`, from its suffix; None or ``-`` is CSV on stdout."""
+    if target is None or target == "-":
+        return "csv"
+    fmt = OUTPUT_SUFFIXES.get(Path(target).suffix.lower())
+    if fmt is None:
+        raise UsageError(
+            f"{target}: can't tell the output format from its suffix; "
+            f"use {', '.join(OUTPUT_SUFFIXES)}, or leave out -o for CSV on stdout"
+        )
+    return fmt
+
+
+def write_output(
+    target: Optional[str],
+    columns: Sequence[str],
+    blocks: Sequence[np.ndarray],
+    ids: Optional[Sequence[Any]] = None,
+    id_name: Optional[str] = None,
+    stdout: Optional[TextIO] = None,
+) -> int:
+    """Write the results of `run` to `target` (None or ``-``: CSV on stdout); returns the
+    number of rows. Floats are written in their shortest form that reads back as the same
+    value. ``.npy`` holds one method's bare array, so it refuses several methods or ids.
+    """
+    fmt = output_format(target)
+    if fmt == "npy":
+        _write_npy(str(target), blocks, ids)
+        return len(blocks[0])
+    header = ([id_name or "id"] if ids is not None else []) + list(columns)
+    rows = _rows(blocks, ids)
+    if fmt == "parquet":
+        _write_parquet(str(target), header, rows)
+    elif fmt == "json":
+        with open(str(target), "w", encoding="utf-8") as f:
+            json.dump({"columns": header, "rows": _finite(rows)}, f, allow_nan=False)
+            f.write("\n")
+    elif target is None or target == "-":
+        _write_text(stdout or sys.stdout, header, rows, ",")
+    else:
+        with open(target, "w", newline="", encoding="utf-8") as f:
+            _write_text(f, header, rows, "\t" if fmt == "tsv" else ",")
+    return len(rows)
+
+
+def _rows(
+    blocks: Sequence[np.ndarray], ids: Optional[Sequence[Any]]
+) -> List[List[Any]]:
+    """Rows of plain Python values (`tolist` turns NumPy scalars into int, float, str)."""
+    parts = [block.tolist() for block in blocks]
+    n = len(parts[0]) if parts else 0
+    rows = []
+    for i in range(n):
+        row: List[Any] = [_plain(ids[i])] if ids is not None else []
+        for part in parts:
+            row.extend(part[i])
+        rows.append(row)
+    return rows
+
+
+def _plain(value: Any) -> Any:
+    return value.item() if isinstance(value, np.generic) else value
+
+
+def _finite(rows: List[List[Any]]) -> List[List[Any]]:
+    """NaN and infinities as null: strict JSON has no non-finite numbers."""
+    return [
+        [None if isinstance(v, float) and not math.isfinite(v) else v for v in row]
+        for row in rows
+    ]
+
+
+def _write_text(
+    f: TextIO, header: List[str], rows: List[List[Any]], delimiter: str
+) -> None:
+    writer = csv.writer(f, delimiter=delimiter, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)  # str(float) is the shortest form that reads back the same
+
+
+def _write_npy(
+    target: str, blocks: Sequence[np.ndarray], ids: Optional[Sequence[Any]]
+) -> None:
+    if len(blocks) != 1 or ids is not None:
+        raise UsageError(
+            f"{target}: .npy holds one bare array, so it can't take several methods or "
+            "--id-column; write .csv, .json or .parquet instead"
+        )
+    block = blocks[0]
+    if block.dtype == object:
+        if not all(isinstance(v, str) for v in block.flat):
+            raise UsageError(
+                f"{target}: the output holds Python objects, which .npy can't store without "
+                "pickle; write .csv or .json instead"
+            )
+        block = block.astype(str)
+    np.save(target, block, allow_pickle=False)
+
+
+def _write_parquet(target: str, header: List[str], rows: List[List[Any]]) -> None:
+    pd = _pandas()
+    if pd is None:
+        raise UsageError(
+            "writing Parquet needs pandas and pyarrow: pip install pandas pyarrow"
+        )
+    frame = pd.DataFrame(rows, columns=header)
+    try:
+        frame.to_parquet(target, index=False)
+    except ImportError as e:
+        raise UsageError(
+            f"writing Parquet needs pyarrow: pip install pyarrow ({e})"
+        ) from None
+
+
 __all__ = [
     "DATA_SUFFIXES",
+    "OUTPUT_SUFFIXES",
     "MAX_OUTPUT_VALUES",
     "METHODS",
     "Data",
     "available_methods",
     "choose_methods",
     "data_format",
+    "output_format",
     "read_data",
     "run",
+    "write_output",
 ]

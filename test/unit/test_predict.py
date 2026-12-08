@@ -3,7 +3,9 @@
 """
 
 import builtins
+import csv
 import io
+import json
 
 import numpy as np
 import pandas as pd
@@ -21,7 +23,13 @@ from sklearn.preprocessing import OneHotEncoder, StandardScaler
 from sklearn.svm import LinearSVC
 
 from openmodels import _predict
-from openmodels._predict import available_methods, choose_methods, read_data, run
+from openmodels._predict import (
+    available_methods,
+    choose_methods,
+    read_data,
+    run,
+    write_output,
+)
 from openmodels.cli import UsageError
 
 CSV = "sample_id,4000.0,3999.0,3998.0\ns1,0.5,0.25,1e-07\ns2,1.5,,2.0\n"
@@ -76,7 +84,7 @@ def test_csv_without_header(tmp_path, reader):
     assert isinstance(data.X, np.ndarray)  # no names to keep
 
 
-def test_tsv(tmp_path, reader):
+def test_tsv_input(tmp_path, reader):
     data = read_data(_write(tmp_path, "x.tsv", "a\tb\n1\t2\n"))
     np.testing.assert_array_equal(_values(data.X), [[1, 2]])
     assert data.columns == ["a", "b"]
@@ -363,3 +371,117 @@ def test_method_failing_on_the_data_is_a_value_error():
         ValueError, match="predict failed on the data: ValueError: .*features"
     ):
         run(model, rng.rand(2, 5), ["predict"])
+
+
+# --- Writing the output ---------------------------------------------------------------------
+
+FLOATS = np.array([[0.1, 1 / 3], [1e-300, -2.5e16], [np.nan, np.inf]])
+LABEL_BLOCK = np.array([["yes"], ["no"], ["yes"]])
+
+
+def _read_csv(text, delimiter=","):
+    return list(csv.reader(io.StringIO(text), delimiter=delimiter))
+
+
+def test_csv_on_stdout_round_trips_floats_exactly():
+    out = io.StringIO()
+    n = write_output(None, ["label", "p0", "p1"], [LABEL_BLOCK, FLOATS], stdout=out)
+    assert n == 3
+    rows = _read_csv(out.getvalue())
+    assert rows[0] == ["label", "p0", "p1"]
+    assert [r[0] for r in rows[1:]] == ["yes", "no", "yes"]
+    back = np.array([[float(v) for v in r[1:]] for r in rows[1:]])
+    np.testing.assert_array_equal(back, FLOATS)  # NaN == NaN here, and bit-exact floats
+
+
+def test_float32_round_trips_exactly():
+    block = np.array([[0.1], [1 / 3]], dtype=np.float32)
+    out = io.StringIO()
+    write_output("-", ["x"], [block], stdout=out)
+    back = np.array(
+        [float(r[0]) for r in _read_csv(out.getvalue())[1:]], dtype=np.float32
+    )
+    np.testing.assert_array_equal(back, block[:, 0])
+
+
+def test_ids_come_first(tmp_path):
+    path = tmp_path / "out.csv"
+    write_output(
+        str(path), ["prediction"], [np.array([[1.5], [2.5]])], ["s1", "s2"], "sample_id"
+    )
+    assert _read_csv(path.read_text(encoding="utf-8")) == [
+        ["sample_id", "prediction"],
+        ["s1", "1.5"],
+        ["s2", "2.5"],
+    ]
+
+
+def test_numpy_ids_are_written_plainly():
+    out = io.StringIO()
+    write_output(None, ["p"], [np.array([[1.0]])], [np.int64(7)], "id", stdout=out)
+    assert _read_csv(out.getvalue())[1] == ["7", "1.0"]
+
+
+def test_tsv_output(tmp_path):
+    path = tmp_path / "out.tsv"
+    write_output(str(path), ["a", "b"], [np.array([[1, 2]])])
+    assert path.read_text(encoding="utf-8") == "a\tb\n1\t2\n"
+
+
+def test_json_is_strict(tmp_path):
+    path = tmp_path / "out.json"
+    write_output(
+        str(path), ["label", "p0", "p1"], [LABEL_BLOCK, FLOATS], ["a", "b", "c"], "id"
+    )
+    text = path.read_text(encoding="utf-8")
+    assert "NaN" not in text and "Infinity" not in text
+    doc = json.loads(text)
+    assert doc["columns"] == ["id", "label", "p0", "p1"]
+    assert doc["rows"][0] == ["a", "yes", 0.1, 1 / 3]
+    assert doc["rows"][2] == ["c", "yes", None, None]
+
+
+def test_npy_holds_one_bare_array(tmp_path):
+    path = tmp_path / "out.npy"
+    assert write_output(str(path), ["p0", "p1"], [FLOATS]) == 3
+    np.testing.assert_array_equal(np.load(path), FLOATS)
+
+
+def test_npy_string_labels_without_pickle(tmp_path):
+    path = tmp_path / "out.npy"
+    write_output(str(path), ["label"], [LABEL_BLOCK.astype(object)])
+    assert np.load(path, allow_pickle=False).tolist() == LABEL_BLOCK.tolist()
+
+
+@pytest.mark.parametrize(
+    "blocks, ids, message",
+    [
+        ([LABEL_BLOCK, FLOATS], None, "can't take several methods"),
+        ([FLOATS], ["a", "b", "c"], "can't take several methods or --id-column"),
+        ([np.array([[{"a": 1}]], dtype=object)], None, "Python objects"),
+    ],
+)
+def test_npy_refusals(tmp_path, blocks, ids, message):
+    with pytest.raises(UsageError, match=message):
+        write_output(str(tmp_path / "out.npy"), ["x"], blocks, ids)
+    assert not (tmp_path / "out.npy").exists()
+
+
+def test_unknown_output_suffix(tmp_path):
+    with pytest.raises(UsageError, match="can't tell the output format"):
+        write_output(str(tmp_path / "out.xlsx"), ["x"], [FLOATS])
+
+
+def test_parquet_without_pandas(tmp_path, monkeypatch):
+    monkeypatch.setattr(_predict, "_pandas", lambda: None)
+    with pytest.raises(UsageError, match="pandas and pyarrow"):
+        write_output(str(tmp_path / "out.parquet"), ["p0", "p1"], [FLOATS])
+
+
+def test_parquet_without_an_engine(tmp_path, monkeypatch):
+    def no_engine(*args, **kwargs):
+        raise ImportError("Unable to find a usable engine")
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", no_engine)
+    with pytest.raises(UsageError, match="needs pyarrow"):
+        write_output(str(tmp_path / "out.parquet"), ["p0", "p1"], [FLOATS])
