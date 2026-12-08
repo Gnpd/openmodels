@@ -30,6 +30,7 @@ from openmodels.integrity import (
     VOLATILE_METADATA_KEYS,
     canonical_json,
     compute_fingerprint,
+    fingerprint_problem,
 )
 
 FORMATS = [
@@ -193,6 +194,37 @@ def test_malformed_fingerprint_is_refused(block):
     doc["metadata"]["fingerprint"] = block
     with pytest.raises(DeserializationError, match="Malformed metadata.fingerprint"):
         _manager().deserialize(json.dumps(doc))
+
+
+def _with_metadata(doc, **changes):
+    doc["metadata"] = {**doc["metadata"], **changes}
+    return doc
+
+
+@pytest.mark.parametrize(
+    "make, problem",
+    [
+        (lambda: _doc(), None),
+        (lambda: {k: v for k, v in _doc().items() if k != "metadata"}, "no stored"),
+        (lambda: {**_doc(), "metadata": ["not", "a", "dict"]}, "no stored"),
+        (
+            lambda: _with_metadata(
+                _doc(), fingerprint={"algorithm": "blake3", "value": "abc"}
+            ),
+            "can't be checked",
+        ),
+        (lambda: _with_metadata(_doc(), fingerprint="abc"), "Malformed"),
+        (lambda: _with_metadata(_doc(), title="edited by hand"), "differs"),
+    ],
+)
+def test_fingerprint_problem_is_strict(make, problem):
+    """The strict check (``fingerprint --check``): unlike loading, a file it can't verify
+    (no fingerprint, an unknown algorithm) fails; it never raises."""
+    result = fingerprint_problem(make())
+    if problem is None:
+        assert result is None
+    else:
+        assert problem in result
 
 
 def test_check_runs_before_any_object_is_built(monkeypatch):

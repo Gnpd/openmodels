@@ -95,6 +95,60 @@ def fingerprint_block(doc: Dict[str, Any]) -> Dict[str, str]:
     return {"algorithm": FINGERPRINT_ALGORITHM, "value": compute_fingerprint(doc)}
 
 
+def _stored_fingerprint(doc: Dict[str, Any]) -> Optional[Dict[str, str]]:
+    """The document's ``metadata.fingerprint``, or None if it has none (or no metadata
+    object). Raises `DeserializationError` if it isn't ``{"algorithm": str, "value": str}``.
+    """
+    metadata = doc.get("metadata")
+    if not isinstance(metadata, dict) or "fingerprint" not in metadata:
+        return None
+    stored = metadata["fingerprint"]
+    if not (
+        isinstance(stored, dict)
+        and isinstance(stored.get("algorithm"), str)
+        and isinstance(stored.get("value"), str)
+    ):
+        raise DeserializationError(
+            "Malformed metadata.fingerprint: expected "
+            '{"algorithm": "sha256", "value": "<hex>"}, got '
+            f"{type(stored).__name__} {str(stored)[:80]}"
+        )
+    return stored
+
+
+def fingerprint_problem(doc: Dict[str, Any]) -> Optional[str]:
+    """Why a document fails a strict fingerprint check, or None if its stored fingerprint
+    matches its content. Stricter than loading (`check_fingerprint`): a file without a
+    fingerprint, or with one in an algorithm this openmodels can't compute, fails, since its
+    content can't be verified. Used by ``openmodels fingerprint --check``.
+
+    Parameters
+    ----------
+    doc : dict
+        A model document, as a converter reads it back.
+
+    Returns
+    -------
+    str or None
+        The reason the check fails, or None.
+    """
+    try:
+        stored = _stored_fingerprint(doc)
+    except DeserializationError as e:
+        return str(e)
+    if stored is None:
+        return "no stored fingerprint"
+    if stored["algorithm"] != FINGERPRINT_ALGORITHM:
+        return (
+            f"the stored fingerprint uses algorithm {stored['algorithm']!r}, which this "
+            f"openmodels can't compute ({FINGERPRINT_ALGORITHM!r} only), so the content "
+            "can't be checked"
+        )
+    if stored["value"] != compute_fingerprint(doc):
+        return f"stored fingerprint differs: {stored['value']}"
+    return None
+
+
 def check_fingerprint(doc: Dict[str, Any]) -> None:
     """Check a document against the fingerprint it stores, if any.
 
@@ -108,20 +162,9 @@ def check_fingerprint(doc: Dict[str, Any]) -> None:
     DeserializationError
         If ``metadata.fingerprint`` isn't ``{"algorithm": str, "value": str}``.
     """
-    metadata = doc.get("metadata")
-    if not isinstance(metadata, dict) or "fingerprint" not in metadata:
+    stored = _stored_fingerprint(doc)
+    if stored is None:
         return
-    stored = metadata["fingerprint"]
-    if not (
-        isinstance(stored, dict)
-        and isinstance(stored.get("algorithm"), str)
-        and isinstance(stored.get("value"), str)
-    ):
-        raise DeserializationError(
-            "Malformed metadata.fingerprint: expected "
-            '{"algorithm": "sha256", "value": "<hex>"}, got '
-            f"{type(stored).__name__} {str(stored)[:80]}"
-        )
     if stored["algorithm"] != FINGERPRINT_ALGORITHM:
         warnings.warn(
             f"This file's fingerprint uses algorithm {stored['algorithm']!r}, which this "
@@ -198,4 +241,5 @@ __all__ = [
     "content_bytes",
     "fingerprint",
     "fingerprint_block",
+    "fingerprint_problem",
 ]

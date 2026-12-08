@@ -185,6 +185,38 @@ def test_fingerprint_check_fails_on_an_edited_file(capsys, model_file):
     assert code == 1 and "differs" in err
 
 
+def _metadata_not_a_dict(doc):
+    doc["metadata"] = "not a dict"
+
+
+def _other_algorithm(doc):
+    # A SHA-256 value under another algorithm's name used to pass: only the value was compared.
+    doc["metadata"]["fingerprint"]["algorithm"] = "blake3"
+
+
+def _malformed(doc):
+    doc["metadata"]["fingerprint"]["value"] = 123
+
+
+@pytest.mark.parametrize(
+    "edit, message",
+    [
+        (_metadata_not_a_dict, "no stored fingerprint"),
+        (_other_algorithm, "algorithm 'blake3'"),
+        (_malformed, "Malformed metadata.fingerprint"),
+    ],
+)
+def test_fingerprint_check_fails_when_it_cant_verify(capsys, model_file, edit, message):
+    """--check fails, with the reason and no traceback, whenever it can't confirm the
+    content: it's a gate, so it never passes what it didn't compare."""
+    doc = json.loads(model_file.read_text())
+    edit(doc)
+    model_file.write_text(json.dumps(doc))
+    code, out, err = _run(capsys, "fingerprint", model_file, "--check")
+    assert code == 1 and message in err
+    assert len(out.strip()) == 64  # the content's fingerprint is still printed
+
+
 def test_pickle_is_refused_for_reading_commands(capsys, tmp_path):
     path = tmp_path / "model.pkl"
     _manager().save(MODEL, path, format_name="pickle")

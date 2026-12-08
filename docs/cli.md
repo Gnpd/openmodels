@@ -57,7 +57,8 @@ and nothing is built. `--json` prints the report as JSON. Pickle files are refus
 names, dtypes) and outputs (task, classes, methods).
 
 **`fingerprint`** prints the content fingerprint, which is the same in every format. `--check`
-exits 1 when the file's stored fingerprint is missing or different (the file was edited).
+exits 1 when the file's stored fingerprint is missing, malformed, in an algorithm this openmodels
+can't compute, or different (the file was edited): it passes only content it could verify.
 
 **`verify`** loads the model and reruns its [verification rows](verification.md). It exits 1
 when an output differs. A file without rows passes with a note, unless `--require` is given.

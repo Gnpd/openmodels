@@ -199,19 +199,14 @@ def _cmd_signature(args: argparse.Namespace) -> int:
 
 
 def _cmd_fingerprint(args: argparse.Namespace) -> int:
-    from .integrity import compute_fingerprint
+    from .integrity import compute_fingerprint, fingerprint_problem
 
     doc, _ = read_document(_existing(args.file), args.format_name, allow_pickle=False)
-    computed = compute_fingerprint(doc)
-    stored = (doc.get("metadata") or {}).get("fingerprint")
-    stored_value = stored.get("value") if isinstance(stored, dict) else None
-    print(computed)
+    print(compute_fingerprint(doc))
     if args.check:
-        if stored_value is None:
-            print("no stored fingerprint", file=sys.stderr)
-            return CHECK_FAILED
-        if stored_value != computed:
-            print(f"stored fingerprint differs: {stored_value}", file=sys.stderr)
+        problem = fingerprint_problem(doc)
+        if problem is not None:
+            print(problem, file=sys.stderr)
             return CHECK_FAILED
     return OK
 
@@ -406,7 +401,8 @@ def _build_parser() -> "tuple[argparse.ArgumentParser, Any]":
         "fingerprint",
         help="print the file's content fingerprint",
         description="Print the SHA-256 content fingerprint (the same in every format). With "
-        "--check, exit 1 if the file's stored fingerprint is missing or differs.",
+        "--check, exit 1 unless the file's stored fingerprint verifies its content "
+        "(missing, malformed, another algorithm, or different).",
     )
     _add_file_args(p, estimators=False)
     p.add_argument(
