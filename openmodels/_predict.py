@@ -12,7 +12,7 @@ import math
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Optional, Sequence, TextIO, Tuple
+from typing import Any, Dict, List, Optional, Sequence, TextIO, Tuple
 
 import numpy as np
 
@@ -147,7 +147,13 @@ def _read_text(
     pd = _pandas()
     if pd is None:
         return _read_text_plain(text, source, delimiter, header, id_column)
-    frame = pd.read_csv(text, sep=delimiter, header=0 if header else None)
+    # round_trip: pandas' default float parser can be off by one unit in the last place.
+    frame = pd.read_csv(
+        text,
+        sep=delimiter,
+        header=0 if header else None,
+        float_precision="round_trip",
+    )
     if not header:
         return Data(frame.to_numpy(), None, None)
     frame.columns = [str(c) for c in frame.columns]
@@ -233,6 +239,59 @@ def _check_shape(X: Any, source: str) -> None:
         raise UsageError(f"{source}: no rows to predict on")
     if shape[1] == 0:
         raise UsageError(f"{source}: no feature columns")
+
+
+# --- Matching the data to the model ---------------------------------------------------------
+
+
+def prepare(
+    model: Any, contract: Optional[Dict[str, Any]], data: Data
+) -> Tuple[Any, List[str], List[str]]:
+    """Get `data` ready for `model`. Returns ``(X, notes, problems)``.
+
+    With a `contract` (the model's `signature`), the data is checked with `check_input`, and
+    the header's names too when the data was read without pandas. Columns that are only in
+    another order than the model's are put in its order, with a note, as data files often
+    list columns differently. Without a contract (``--no-check``) nothing is checked.
+
+    A model fitted on an array (no ``feature_names_in_``, e.g. a spectral model whose axis
+    was declared with ``feature_names``) is given an array, so scikit-learn doesn't warn
+    about column names it never had.
+    """
+    from .contract import _name_problems, check_input
+
+    X, columns = data.X, data.columns
+    notes: List[str] = []
+    problems: List[str] = []
+    if contract is not None:
+        inputs = contract.get("inputs")
+        expected = inputs.get("feature_names") if isinstance(inputs, dict) else None
+        if (
+            isinstance(expected, list)
+            and columns is not None
+            and columns != expected
+            and len(set(columns)) == len(columns)
+            and sorted(columns) == sorted(expected)
+        ):
+            X = (
+                X[expected]
+                if hasattr(X, "columns")
+                else X[:, [columns.index(n) for n in expected]]
+            )
+            columns = list(expected)
+            notes.append(
+                "the columns were in another order than the model's; reordered to match"
+            )
+        problems = check_input(contract, X, raise_on_mismatch=False)
+        if (
+            not hasattr(X, "columns")
+            and columns is not None
+            and isinstance(expected, list)
+        ):
+            problems.extend(_name_problems(columns, expected))
+    if hasattr(X, "columns") and not hasattr(model, "feature_names_in_"):
+        X = X.to_numpy()
+    return X, notes, problems
 
 
 # --- Methods ------------------------------------------------------------------------------
@@ -502,6 +561,7 @@ __all__ = [
     "choose_methods",
     "data_format",
     "output_format",
+    "prepare",
     "read_data",
     "run",
     "write_output",

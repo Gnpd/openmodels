@@ -1,7 +1,8 @@
 """
 The ``openmodels`` command line.
 
-Commands: ``inspect``, ``signature``, ``fingerprint``, ``verify`` and ``convert``. Other packages
+Commands: ``inspect``, ``signature``, ``fingerprint``, ``verify``, ``predict``, ``convert`` and
+``plugins``. Other packages
 add commands through the ``openmodels.cli`` entry-point group: each entry point is a callable
 that receives the argparse subparsers object and adds its commands, setting ``func`` (a callable
 taking the parsed arguments and returning an exit code) with ``set_defaults``. This is how the
@@ -229,6 +230,55 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     return OK if report.ok else CHECK_FAILED
 
 
+def _cmd_predict(args: argparse.Namespace) -> int:
+    from . import _predict
+
+    # Usage errors first, before the model (possibly large) is read.
+    _predict.output_format(args.output)
+    _predict.data_format(args.data)
+    if args.data != "-":
+        _existing(args.data)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        try:
+            return _predict_with(args, _predict)
+        finally:
+            for message in dict.fromkeys(str(w.message) for w in caught):
+                print(f"warning: {message}", file=sys.stderr)
+
+
+def _predict_with(args: argparse.Namespace, _predict: Any) -> int:
+    from .contract import signature
+    from .core import SerializationManager
+
+    serializer = _serializer(args)
+    doc, _ = read_document(_existing(args.file), args.format_name, allow_pickle=False)
+    verify = False if args.no_verify else None
+    model = SerializationManager(serializer)._load_document(doc, verify=verify)
+    methods = _predict.choose_methods(model, args.method)
+    data = _predict.read_data(
+        args.data, header=not args.no_header, id_column=args.id_column
+    )
+    contract = None if args.no_check else signature(doc, serializer=serializer)
+    X, notes, problems = _predict.prepare(model, contract, data)
+    for note in notes:
+        print(f"note: {note}", file=sys.stderr)
+    if problems:
+        print("the data doesn't fit the model:", file=sys.stderr)
+        for problem in problems:
+            print(f"  - {problem}", file=sys.stderr)
+        print("(--no-check skips this check)", file=sys.stderr)
+        return CHECK_FAILED
+    columns, blocks = _predict.run(model, X, methods)
+    n = _predict.write_output(args.output, columns, blocks, data.ids, args.id_column)
+    if args.output not in (None, "-"):
+        print(
+            f"predicted {n} rows with {', '.join(methods)}: {args.output}",
+            file=sys.stderr,
+        )
+    return OK
+
+
 def _cmd_plugins(args: argparse.Namespace) -> int:
     from sklearn.base import BaseEstimator
 
@@ -415,6 +465,51 @@ def _build_parser() -> "tuple[argparse.ArgumentParser, Any]":
         help="exit 1 when the file has no verification rows",
     )
     p.set_defaults(func=_cmd_verify)
+
+    p = sub.add_parser(
+        "predict",
+        help="run the model on a data file",
+        description="Load the model (checking its fingerprint and rerunning its verification "
+        "rows), check the data against its signature, run it and write the results. DATA is "
+        ".csv, .tsv, .npy or .parquet, or - for CSV on stdin; the output is CSV on stdout "
+        "unless -o is given. Exit 1 if the model or the data fails a check.",
+    )
+    _add_file_args(p)
+    p.add_argument(
+        "data", help="data file (.csv, .tsv, .npy, .parquet), or - for stdin"
+    )
+    p.add_argument(
+        "-o",
+        "--output",
+        metavar="OUT",
+        help="output file: .csv, .tsv, .json, .npy or .parquet (default: CSV on stdout)",
+    )
+    p.add_argument(
+        "--method",
+        action="append",
+        metavar="METHOD",
+        help="method to run, e.g. predict_proba or transform (repeatable; default: "
+        "predict, else transform); one the model doesn't have lists those it has",
+    )
+    p.add_argument(
+        "--id-column",
+        metavar="COL",
+        help="column to keep out of the features and copy to the output",
+    )
+    p.add_argument(
+        "--no-header", action="store_true", help="the CSV/TSV has no header row"
+    )
+    p.add_argument(
+        "--no-check",
+        action="store_true",
+        help="don't check the data against the model's signature",
+    )
+    p.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="don't rerun the file's verification rows (the fingerprint is still checked)",
+    )
+    p.set_defaults(func=_cmd_predict)
 
     p = sub.add_parser(
         "convert",

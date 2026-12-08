@@ -2,6 +2,8 @@
 The ``openmodels`` command line: commands, exit codes and the ``openmodels.cli`` plugin group.
 """
 
+import csv
+import io
 import json
 import pickle
 import subprocess
@@ -9,13 +11,15 @@ import sys
 
 import joblib
 import numpy as np
+import pandas as pd
 import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
-from openmodels import SerializationManager, SklearnSerializer, cli
+from openmodels import SerializationManager, SklearnSerializer, _predict, cli
 from openmodels.integrity import fingerprint_block
 
 rng = np.random.RandomState(0)
@@ -250,6 +254,208 @@ def test_verify_without_rows(capsys, tmp_path):
     assert code == 0 and "Nothing to verify" in out and "warning" not in err
     code, _, _ = _run(capsys, "verify", path, "--require")
     assert code == 1
+
+
+# --- predict ------------------------------------------------------------------------------
+
+FRAME = pd.DataFrame(rng.rand(40, 3), columns=["a", "b", "c"])
+LABELS = np.array(["no", "yes"] * 20)
+CLASSIFIER = make_pipeline(StandardScaler(), LogisticRegression()).fit(FRAME, LABELS)
+AXIS = [float(4000 - i) for i in range(SPECTRA.shape[1])]
+
+
+def _csv(path, X, columns=None, ids=None):
+    frame = pd.DataFrame(X, columns=columns)
+    if ids is not None:
+        frame.insert(0, "id", ids)
+    frame.to_csv(path, index=False, header=columns is not None)
+    return path
+
+
+def _rows(out):
+    return list(csv.reader(io.StringIO(out)))
+
+
+def test_predict_csv_to_stdout(capsys, model_file, tmp_path):
+    data = _csv(tmp_path / "x.csv", SPECTRA[:5], [f"f{i}" for i in range(20)])
+    code, out, err = _run(capsys, "predict", model_file, data)
+    assert code == 0, err
+    rows = _rows(out)
+    assert rows[0] == ["prediction"]
+    np.testing.assert_array_equal(
+        [float(r[0]) for r in rows[1:]], MODEL.predict(SPECTRA[:5]).ravel()
+    )
+    assert err == ""
+
+
+def test_predict_classifier_with_ids_and_reordered_columns(capsys, tmp_path):
+    model = tmp_path / "clf.json"
+    _manager().save(CLASSIFIER, model)
+    data = _csv(
+        tmp_path / "x.csv",
+        FRAME[["c", "a", "b"]].values[:3],
+        ["c", "a", "b"],
+        ["s1", "s2", "s3"],
+    )
+    code, out, err = _run(
+        capsys,
+        "predict",
+        model,
+        data,
+        "--id-column",
+        "id",
+        "--method",
+        "predict",
+        "--method",
+        "predict_proba",
+    )
+    assert code == 0, err
+    rows = _rows(out)
+    assert rows[0] == ["id", "prediction", "proba_no", "proba_yes"]
+    assert [r[0] for r in rows[1:]] == ["s1", "s2", "s3"]
+    expected = CLASSIFIER.predict_proba(FRAME[:3])
+    np.testing.assert_array_equal(
+        [[float(v) for v in r[2:]] for r in rows[1:]], expected
+    )
+    assert "reordered to match" in err
+
+
+def test_predict_missing_column_exits_1(capsys, tmp_path):
+    model = tmp_path / "clf.json"
+    _manager().save(CLASSIFIER, model)
+    data = _csv(tmp_path / "x.csv", FRAME.values[:3, :2], ["a", "b"])
+    code, out, err = _run(capsys, "predict", model, data)
+    assert code == 1 and out == ""
+    assert "missing columns: 'c'" in err and "--no-check" in err
+
+
+def test_predict_shifted_axis_exits_1(capsys, tmp_path):
+    model = tmp_path / "pls.json"
+    _manager().save(MODEL, model, feature_names=AXIS)
+    good = _csv(tmp_path / "good.csv", SPECTRA[:3], [str(a) for a in AXIS])
+    shifted = _csv(tmp_path / "shifted.csv", SPECTRA[:3], [str(a - 100) for a in AXIS])
+    assert _run(capsys, "predict", model, good)[0] == 0
+    code, _, err = _run(capsys, "predict", model, shifted)
+    assert code == 1 and "the axis is shifted by -100" in err
+
+
+def test_predict_checks_names_without_pandas(capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(_predict, "_pandas", lambda: None)
+    model = tmp_path / "pls.json"
+    _manager().save(MODEL, model, feature_names=AXIS)
+    shifted = _csv(tmp_path / "shifted.csv", SPECTRA[:3], [str(a - 100) for a in AXIS])
+    code, _, err = _run(capsys, "predict", model, shifted)
+    assert code == 1 and "the axis is shifted by -100" in err
+
+
+def test_predict_wrong_feature_count_exits_1(capsys, model_file, tmp_path):
+    data = _csv(tmp_path / "x.csv", SPECTRA[:3, :5])
+    code, _, err = _run(capsys, "predict", model_file, data, "--no-header")
+    assert code == 1 and "X has 5 features, the model expects 20" in err
+    code, _, err = _run(
+        capsys, "predict", model_file, data, "--no-header", "--no-check"
+    )
+    assert code == 1 and "predict failed on the data" in err  # scikit-learn's own error
+
+
+def test_predict_npy_in_and_out(capsys, model_file, tmp_path):
+    np.save(tmp_path / "x.npy", SPECTRA[:4])
+    out_path = tmp_path / "out.npy"
+    code, _, err = _run(
+        capsys, "predict", model_file, tmp_path / "x.npy", "-o", out_path
+    )
+    assert code == 0 and "predicted 4 rows with predict" in err
+    np.testing.assert_array_equal(
+        np.load(out_path).ravel(), MODEL.predict(SPECTRA[:4]).ravel()
+    )
+
+
+def test_predict_from_stdin(capsys, model_file, monkeypatch):
+    text = (
+        "\n".join(",".join(repr(float(v)) for v in row) for row in SPECTRA[:2]) + "\n"
+    )
+    monkeypatch.setattr(sys, "stdin", io.StringIO(text))
+    code, out, err = _run(capsys, "predict", model_file, "-", "--no-header")
+    assert code == 0, err
+    np.testing.assert_array_equal(
+        [float(r[0]) for r in _rows(out)[1:]], MODEL.predict(SPECTRA[:2]).ravel()
+    )
+
+
+def test_predict_refuses_a_model_that_fails_verification(capsys, model_file, tmp_path):
+    _restamped(model_file, _shift_coef)
+    data = _csv(tmp_path / "x.csv", SPECTRA[:2])
+    out_path = tmp_path / "out.csv"
+    code, _, err = _run(
+        capsys, "predict", model_file, data, "--no-header", "-o", out_path
+    )
+    assert code == 1 and "VerificationError" in err
+    assert not out_path.exists()
+    code, _, err = _run(
+        capsys,
+        "predict",
+        model_file,
+        data,
+        "--no-header",
+        "-o",
+        out_path,
+        "--no-verify",
+    )
+    assert code == 0 and out_path.exists()
+
+
+def test_predict_refuses_an_edited_file(capsys, model_file, tmp_path):
+    doc = json.loads(model_file.read_text())
+    _shift_coef(doc)
+    model_file.write_text(json.dumps(doc))
+    data = _csv(tmp_path / "x.csv", SPECTRA[:2])
+    code, _, err = _run(
+        capsys, "predict", model_file, data, "--no-header", "--no-verify"
+    )
+    assert code == 1 and "FingerprintError" in err
+
+
+def test_predict_refuses_pickle(capsys, tmp_path):
+    path = tmp_path / "model.pkl"
+    _manager().save(MODEL, path, format_name="pickle")
+    data = _csv(tmp_path / "x.csv", SPECTRA[:2])
+    code, _, err = _run(capsys, "predict", path, data, "--no-header")
+    assert code == 1 and "pickle" in err.lower()  # as the other reading commands
+
+
+def test_predict_forwards_warnings(capsys, model_file, tmp_path):
+    _restamped(model_file, lambda doc: doc["metadata"].update(domain_version="0.0.1"))
+    data = _csv(tmp_path / "x.csv", SPECTRA[:2])
+    code, _, err = _run(capsys, "predict", model_file, data, "--no-header")
+    assert code == 0 and "warning:" in err and "0.0.1" in err
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        (["--method", "predict_proba"], "no usable method 'predict_proba'"),
+        (["--method", "fit"], "no usable method 'fit' (available: predict, transform"),
+        (["-o", "out.xlsx"], "can't tell the output format"),
+    ],
+)
+def test_predict_usage_errors(capsys, model_file, tmp_path, extra, message):
+    data = _csv(tmp_path / "x.csv", SPECTRA[:2])
+    code, _, err = _run(capsys, "predict", model_file, data, "--no-header", *extra)
+    assert code == 2 and message in err
+
+
+def test_predict_checks_the_data_file_before_loading(capsys, tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        cli, "read_document", lambda *a, **k: pytest.fail("model was read")
+    )
+    code, _, err = _run(
+        capsys, "predict", tmp_path / "model.json", tmp_path / "missing.csv"
+    )
+    assert code == 2 and "missing.csv: no such file" in err
+    code, _, err = _run(
+        capsys, "predict", tmp_path / "model.json", tmp_path / "data.xlsx"
+    )
+    assert code == 2 and "can't tell the data format" in err
 
 
 # --- convert ------------------------------------------------------------------------------

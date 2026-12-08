@@ -69,7 +69,19 @@ def test_csv_with_header_and_id_column(tmp_path, reader):
         assert isinstance(data.X, np.ndarray)
 
 
-def test_id_column_can_be_anywhere(tmp_path, reader):
+@pytest.mark.usefixtures("reader")
+def test_floats_are_read_exactly(tmp_path):
+    values = np.random.RandomState(1).rand(200, 5) * 10.0 ** np.arange(-3, 2)
+    lines = [",".join(repr(float(v)) for v in row) for row in values]
+    text = "\n".join(["a,b,c,d,e", *lines]) + "\n"
+    data = read_data(_write(tmp_path, "x.csv", text))
+    np.testing.assert_array_equal(
+        _values(data.X), values
+    )  # bit-exact, not approximately
+
+
+@pytest.mark.usefixtures("reader")
+def test_id_column_can_be_anywhere(tmp_path):
     text = "a,id,b\n1,x,2\n3,y,4\n"
     data = read_data(_write(tmp_path, "x.csv", text), id_column="id")
     np.testing.assert_array_equal(_values(data.X), [[1, 2], [3, 4]])
@@ -77,20 +89,23 @@ def test_id_column_can_be_anywhere(tmp_path, reader):
     assert data.ids == ["x", "y"]
 
 
-def test_csv_without_header(tmp_path, reader):
+@pytest.mark.usefixtures("reader")
+def test_csv_without_header(tmp_path):
     data = read_data(_write(tmp_path, "x.csv", "1,2\n3,4\n"), header=False)
     np.testing.assert_array_equal(_values(data.X), [[1, 2], [3, 4]])
     assert data.columns is None and data.ids is None
     assert isinstance(data.X, np.ndarray)  # no names to keep
 
 
-def test_tsv_input(tmp_path, reader):
+@pytest.mark.usefixtures("reader")
+def test_tsv_input(tmp_path):
     data = read_data(_write(tmp_path, "x.tsv", "a\tb\n1\t2\n"))
     np.testing.assert_array_equal(_values(data.X), [[1, 2]])
     assert data.columns == ["a", "b"]
 
 
-def test_stdin_is_csv(reader):
+@pytest.mark.usefixtures("reader")
+def test_stdin_is_csv():
     data = read_data("-", stdin=io.StringIO("a,b\n1,2\n3,4\n"))
     np.testing.assert_array_equal(_values(data.X), [[1, 2], [3, 4]])
     assert data.columns == ["a", "b"]
@@ -132,7 +147,7 @@ def test_parquet_without_pandas_is_a_usage_error(tmp_path, monkeypatch):
 
 
 def test_parquet_without_an_engine_is_a_usage_error(tmp_path, monkeypatch):
-    def no_engine(*args, **kwargs):
+    def no_engine(*_args, **_kwargs):
         raise ImportError("Unable to find a usable engine")
 
     monkeypatch.setattr(pd, "read_parquet", no_engine)
@@ -158,6 +173,7 @@ def test_pandas_is_imported_only_to_read_text(tmp_path, monkeypatch):
 # --- Problems -----------------------------------------------------------------------------
 
 
+@pytest.mark.usefixtures("reader")
 @pytest.mark.parametrize(
     "name, kwargs, message",
     [
@@ -168,7 +184,7 @@ def test_pandas_is_imported_only_to_read_text(tmp_path, monkeypatch):
         ("x.npy", {"id_column": "a"}, "needs a file with column names"),
     ],
 )
-def test_usage_errors(tmp_path, reader, name, kwargs, message):
+def test_usage_errors(tmp_path, name, kwargs, message):
     if name != "missing.csv":
         if name.endswith(".npy"):
             np.save(tmp_path / name, VALUES)
@@ -178,6 +194,7 @@ def test_usage_errors(tmp_path, reader, name, kwargs, message):
         read_data(str(tmp_path / name), **kwargs)
 
 
+@pytest.mark.usefixtures("reader")
 @pytest.mark.parametrize(
     "text, message",
     [
@@ -185,7 +202,7 @@ def test_usage_errors(tmp_path, reader, name, kwargs, message):
         ("", "no rows to predict on|No columns to parse"),
     ],
 )
-def test_empty_data(tmp_path, reader, text, message):
+def test_empty_data(tmp_path, text, message):
     with pytest.raises((UsageError, ValueError), match=message):
         read_data(_write(tmp_path, "x.csv", text))
 
@@ -479,7 +496,7 @@ def test_parquet_without_pandas(tmp_path, monkeypatch):
 
 
 def test_parquet_without_an_engine(tmp_path, monkeypatch):
-    def no_engine(*args, **kwargs):
+    def no_engine(*_args, **_kwargs):
         raise ImportError("Unable to find a usable engine")
 
     monkeypatch.setattr(pd.DataFrame, "to_parquet", no_engine)
