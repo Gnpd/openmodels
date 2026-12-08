@@ -17,7 +17,7 @@ import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
 from sklearn.linear_model import LinearRegression
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import FunctionTransformer
+from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import openmodels
 from openmodels import SerializationManager, SklearnSerializer, cli, plugins
@@ -100,6 +100,10 @@ def _saved(model, tmp_path, name="model.json"):
     serializer = SklearnSerializer(custom_estimators=[("Doubler", Doubler)])
     SerializationManager(serializer).save(model, path)
     return path
+
+
+def _manager_json(model):
+    return SerializationManager(SklearnSerializer()).serialize(model)
 
 
 def _pipeline():
@@ -235,9 +239,9 @@ def test_a_plugins_functions_are_trusted_before_its_classes_are_built(
     np.testing.assert_allclose(_load(path).predict(X), model.predict(X))
 
 
-def test_files_without_packages_dont_use_plugins(monkeypatch, tmp_path):
-    path = _saved(_pipeline(), tmp_path)
-    doc = json.loads(path.read_text())
+def _as_format_3(text):
+    """A saved document as format 3 wrote it: no estimator_package (nor fingerprint)."""
+    doc = json.loads(text)
 
     def strip(node):
         if isinstance(node, dict):
@@ -251,11 +255,40 @@ def test_files_without_packages_dont_use_plugins(monkeypatch, tmp_path):
 
     strip(doc)
     doc["metadata"]["openmodels_format_version"] = 3
+    return json.dumps(doc)
+
+
+def test_files_without_packages_dont_use_plugins(monkeypatch, tmp_path):
+    old = _as_format_3(_saved(_pipeline(), tmp_path).read_text())
     ep = _EntryPoint(PKG, [("Doubler", Doubler)])
     install(monkeypatch, ep)
     with pytest.raises(UnsupportedEstimatorError, match="Unknown estimator class"):
-        SerializationManager(SklearnSerializer()).deserialize(json.dumps(doc))
+        SerializationManager(SklearnSerializer()).deserialize(old)
     assert ep.loads == 0
+
+
+def test_a_loaded_plugin_doesnt_make_old_files_names_ambiguous(monkeypatch, tmp_path):
+    """A plugin class named like a scikit-learn one (chemotools' PLSRegression) can't be
+    picked for a file without packages, so once the plugin is loaded, an old file using the
+    scikit-learn class loads it without an "ambiguous" warning, and inspect agrees."""
+    shadow = type("StandardScaler", (StandardScaler,), {"__module__": PKG})
+    monkeypatch.setattr(sys.modules[PKG], "StandardScaler", shadow, raising=False)
+    install(monkeypatch, _EntryPoint(PKG, [("StandardScaler", shadow)]))
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # registering a name scikit-learn has warns
+        writer = SklearnSerializer(custom_estimators=[("StandardScaler", shadow)])
+    plugin_file = SerializationManager(writer).serialize(shadow().fit(X))
+    old = _as_format_3(_manager_json(StandardScaler().fit(X)))
+
+    serializer = SklearnSerializer()
+    manager = SerializationManager(serializer)
+    assert type(manager.deserialize(plugin_file)) is shadow  # the plugin is now loaded
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        warnings.filterwarnings("ignore", message=".*newer format|.*format version")
+        assert type(manager.deserialize(old)) is StandardScaler
+    (row,) = openmodels.inspect(old, serializer=serializer).to_dict()["classes"]
+    assert row["ambiguous"] is False
 
 
 # --- inspect and signature ----------------------------------------------------------------

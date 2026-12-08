@@ -326,8 +326,7 @@ class SklearnSerializer(
         if error:
             self._plugin_errors[package] = error
         for _, cls in pairs:
-            # custom_estimators (already registered) win over a plugin's classes.
-            self._by_id.setdefault((package, cls.__name__), cls)
+            self._registry.add_plugin_class(cls)
         if pairs:
             self._custom_packages.add(package)
 
