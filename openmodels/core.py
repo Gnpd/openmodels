@@ -18,10 +18,24 @@ from .exceptions import (
     SerializationError,
     VerificationError,
 )
-from .integrity import check_fingerprint, fingerprint_block
+from .integrity import canonical_json, check_fingerprint, fingerprint_block
 from .verification import build_block, run_block
 from .contract import _from_document as _contract_of
 from .contract import check_input, declared_inputs
+
+
+def _check_json_compatible(metadata: Dict[str, Any]) -> None:
+    """User metadata must be JSON-compatible in every format: the fingerprint is computed
+    over the document's canonical JSON, so YAML or msgpack can't hold more than JSON."""
+    for key, value in metadata.items():
+        try:
+            canonical_json({key: value})
+        except (TypeError, ValueError) as e:
+            raise SerializationError(
+                f"metadata[{key!r}] can't be stored: {e}. Metadata must be "
+                "JSON-compatible (strings, numbers, booleans, None, lists and dicts) in "
+                "every format; store a date as an ISO string, for example"
+            ) from e
 
 
 class SerializationManager:
@@ -74,7 +88,9 @@ class SerializationManager:
             Optional user-supplied metadata (e.g. ``title``, ``description``, ``author``)
             merged into the serialized dict's root-level ``metadata`` object. Autofilled
             fields from the model serializer (e.g. ``producer_version``) always take
-            precedence over a colliding key here.
+            precedence over a colliding key here. Values must be JSON-compatible (strings,
+            numbers, booleans, None, lists and dicts) in every format, as the fingerprint
+            covers them: store a date as an ISO string, for example.
         canonical : bool, optional
             Write canonical output: the same model always gives the same text or bytes, in any
             process and at any time, so files can be compared, cached and diffed in git.
@@ -157,6 +173,7 @@ class SerializationManager:
                 f"Model serializer must return a dict, got {type(serialized_dict)}"
             )
         if metadata:
+            _check_json_compatible(metadata)
             serialized_dict["metadata"] = {
                 **metadata,
                 **serialized_dict.get("metadata", {}),
@@ -203,7 +220,8 @@ class SerializationManager:
             Whether to rerun the file's verification rows (``metadata.verification``, see
             `serialize`) on the loaded model. None (default): when the file has them, raising
             `VerificationError` if an output differs. True: the same, and warns when the file
-            has none. ``"warn"``: warn instead of raising. False: skip.
+            has none. ``"warn"``: warn instead of raising, also when the rows can't be
+            rerun. False: skip.
 
         Returns
         -------
@@ -274,7 +292,15 @@ class SerializationManager:
                     stacklevel=3,
                 )
             return model
-        report = run_block(model, block)
+        try:
+            report = run_block(model, block)
+        except VerificationError as e:
+            if verify != "warn":
+                raise
+            warnings.warn(
+                f"Can't verify the loaded model: {e}", UserWarning, stacklevel=3
+            )
+            return model
         if not report.ok:
             message = (
                 "The loaded model doesn't reproduce the outputs stored in the file: "

@@ -101,6 +101,34 @@ def test_save_accepts_optional_metadata(tmp_path):
     assert np.array_equal(model.predict(X), loaded_model.predict(X))
 
 
+@pytest.mark.parametrize("format_name", ["json", "yaml", "msgpack", "pickle"])
+def test_metadata_must_be_json_compatible_in_every_format(format_name):
+    """The fingerprint hashes canonical JSON, so a date (fine in YAML) gets a clear error
+    naming the key instead of an encoder traceback, whatever the format."""
+    from datetime import date
+
+    from openmodels.exceptions import SerializationError
+
+    model, _ = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    with pytest.raises(SerializationError, match=r"metadata\['trained'\].*ISO string"):
+        manager.serialize(
+            model,
+            format_name=format_name,
+            metadata={"title": "ok", "trained": date(2024, 1, 1)},
+        )
+
+
+@pytest.mark.parametrize("format_name", ["yaml", "msgpack"])
+def test_json_compatible_metadata_round_trips_in_other_formats(format_name):
+    model, X = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    metadata = {"trained": "2024-01-01", "tags": ["a", "b"], "score": 0.9, "x": None}
+    data = manager.serialize(model, format_name=format_name, metadata=metadata)
+    loaded = manager.deserialize(data, format_name=format_name)
+    assert np.array_equal(model.predict(X), loaded.predict(X))
+
+
 def test_deserialize_old_flat_format_still_works():
     model, X = get_fitted_model()
     serialized = SklearnSerializer().serialize(model)
