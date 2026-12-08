@@ -13,7 +13,6 @@ from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from ._documents import is_data_array as _is_data_array
 from ._documents import is_node as _is_node
-from ._documents import iter_nodes
 from ._documents import read_document
 from .contract import _from_document as _signature_from_document
 from .integrity import FINGERPRINT_ALGORITHM, canonical_json, content_bytes
@@ -399,6 +398,8 @@ class _Walker:
             dtypes = dtypes if isinstance(dtypes, dict) else {}
             for key, value in values.items():
                 child_path = f"{path}.{kind}.{key}"
+                slot, children = len(self.sizes), len(node["children"])
+                self.walk(value, child_path, node, key)
                 self.size(
                     data["estimator_class"],
                     kind,
@@ -407,8 +408,10 @@ class _Walker:
                     types.get(key),
                     dtypes.get(key),
                     child_path,
+                    # The walk found every estimator in the value: no second search.
+                    holds_nodes=len(node["children"]) > children,
+                    slot=slot,
                 )
-                self.walk(value, child_path, node, key)
         return node
 
     def size(
@@ -420,15 +423,19 @@ class _Walker:
         type_tag: Any,
         dtype: Any,
         path: str,
+        holds_nodes: bool,
+        slot: int,
     ) -> None:
+        """Record the size of one param or attribute at `slot` (its place before its
+        estimators' own entries, which the walk added)."""
         if not isinstance(value, (list, dict)):
             return  # scalars: shown as params, too small to matter
         if isinstance(value, dict) and (
             _is_function_reference(value) or _is_numpy_function(value)
         ):
             return  # a name, listed under functions
-        holds_nodes = next(iter_nodes(value, nested=False), None) is not None
-        self.sizes.append(
+        self.sizes.insert(
+            slot,
             {
                 "path": path,
                 "owner": owner,
@@ -439,7 +446,7 @@ class _Walker:
                 # Data holding estimators is measured through their own entries.
                 "elements": None if holds_nodes else _scalar_count(value),
                 "bytes": None if holds_nodes else _encoded_bytes(value),
-            }
+            },
         )
 
     def walk(self, value: Any, path: str, parent: Dict[str, Any], role: str) -> None:

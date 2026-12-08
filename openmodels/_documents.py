@@ -6,6 +6,7 @@ call time (`inspect` guarantees that), so every import is at module level.
 """
 
 import os
+from itertools import chain
 from pathlib import Path
 from typing import Any, Dict, Iterator, Optional, Tuple
 
@@ -61,14 +62,31 @@ def iter_nodes(value: Any, nested: bool = True) -> Iterator[Dict[str, Any]]:
             yield from iter_nodes(item, nested)
 
 
+_NUMBERS = frozenset({bool, int, float})
+_SEQUENCES = frozenset({list, tuple})
+
+
 def is_data_array(value: Any) -> bool:
-    """A (nested) list or tuple whose first element, followed down, is a number or a boolean:
-    an array's values, which hold no estimators or functions, so it isn't walked. Lists
-    starting with a string or null are walked: a pipeline step is ``[name, estimator]``.
+    """A non-empty (nested) list or tuple of numbers and booleans only: an array's values,
+    which hold no estimators or functions, so it isn't walked. Every element is checked,
+    not just the first: ``[0, {function}]`` (a `FunctionTransformer`'s ``kw_args``, or a
+    crafted file) must be walked, or `openmodels.inspect` would miss the function. Each
+    nesting level is flattened and type-checked in C, so a large array costs a few C passes,
+    not a Python step per number. Anything holding a string, null, dict or empty row is
+    walked: a pipeline step is ``[name, estimator]``.
     """
-    while isinstance(value, (list, tuple)) and value:
-        value = value[0]
-    return isinstance(value, (bool, int, float))
+    if not isinstance(value, (list, tuple)) or not value:
+        return False
+    level = value
+    while True:
+        types = set(map(type, level))
+        if types <= _NUMBERS:
+            return True
+        if not types <= _SEQUENCES:
+            return False
+        level = list(chain.from_iterable(level))
+        if not level:
+            return False
 
 
 def is_path(obj: Any) -> bool:

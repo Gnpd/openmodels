@@ -23,7 +23,7 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 
 import openmodels
 from openmodels import SerializationManager, SklearnSerializer
-from openmodels.exceptions import UnsupportedFormatError
+from openmodels.exceptions import DeserializationError, UnsupportedFormatError
 from openmodels.serializers._metadata import OPENMODELS_FORMAT_VERSION
 
 X = np.random.RandomState(0).rand(30, 3)
@@ -135,6 +135,48 @@ def test_untrusted_function_module_is_refused():
     statuses = {f["module"]: f["status"] for f in report.functions}
     assert statuses[f"{EVIL}.payload"] == "refused"
     assert statuses[EVIL] == "refused"  # the numpy_function reference
+
+
+@pytest.mark.parametrize("first", ["x", 0, 1.5, True, None])
+def test_a_function_after_any_first_element_is_checked(first):
+    """A list starting with a number isn't taken for an array's values unless all of it
+    is: `[0, os.system]` used to report ok=True with no functions while load refused it.
+    """
+    model = FunctionTransformer(np.log1p, kw_args={"a": [first, np.expm1]}).fit(X)
+    doc = _doc(model)
+    del doc["metadata"]["fingerprint"]
+    doc["params"]["kw_args"]["a"][1] = {"module": "os", "name": "system"}
+    report = openmodels.inspect(doc)
+    assert not report.ok
+    assert [f["name"] for f in report.functions if f["status"] == "refused"] == [
+        "system"
+    ]
+    with pytest.raises(DeserializationError, match="os.system"):
+        SerializationManager(SklearnSerializer()).deserialize(json.dumps(doc))
+
+
+@pytest.mark.parametrize(
+    "value, is_array",
+    [
+        ([1.0, 2, True], True),
+        ([[1, 2], [3]], True),
+        ([[[1, 2]], [[3, 4]]], True),
+        ((1, 2), True),
+        ([0, {"module": "os", "name": "system"}], False),
+        ([[1, 2], [{"estimator_class": "C"}]], False),
+        ([[2], None], False),
+        ([1, None], False),
+        ([1, "a"], False),
+        (["a", {}], False),
+        ([], False),
+        ([[], []], False),
+        (1.5, False),
+    ],
+)
+def test_is_data_array_checks_every_element(value, is_array):
+    from openmodels._documents import is_data_array
+
+    assert is_data_array(value) is is_array
 
 
 def test_nothing_is_built(monkeypatch):

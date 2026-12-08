@@ -271,8 +271,8 @@ def _node(package, **params):
     return {"estimator_class": "C", "estimator_package": package, "params": params}
 
 
-# Nodes behind a name or a null are found; a list starting with a number is an array's
-# values and is never walked, so a node at its end isn't reached (`is_data_array`).
+# Nodes behind a name, a null or a number are found: only lists of numbers and booleans
+# alone are arrays' values and aren't walked (`is_data_array` checks every element).
 WALKED_DOC = _node(
     "root",
     steps=[
@@ -293,7 +293,14 @@ WALKED_DOC = _node(
 def test_package_walkers_skip_array_values(packages):
     """Load (plugins to import) and save (metadata.packages) don't walk arrays' values: a
     forest's millions of numbers made each walk cost seconds."""
-    assert packages(WALKED_DOC) == {"root", "named", "nested", "after_null"}
+    assert packages(WALKED_DOC) == {
+        "root",
+        "named",
+        "nested",
+        "after_null",
+        "in_array",
+        "in_flat_array",
+    }
 
 
 def test_iter_nodes_is_the_one_walk():
@@ -302,10 +309,22 @@ def test_iter_nodes_is_the_one_walk():
     def packages(**kwargs):
         return [n["estimator_package"] for n in iter_nodes(WALKED_DOC, **kwargs)]
 
-    assert packages() == ["root", "named", "nested", "after_null"]  # document order
+    assert packages() == [  # document order
+        "root",
+        "named",
+        "nested",
+        "after_null",
+        "in_array",
+        "in_flat_array",
+    ]
     assert packages(nested=False) == ["root"]
     children = iter_nodes(WALKED_DOC["params"], nested=False)
-    assert [n["estimator_package"] for n in children] == ["named", "after_null"]
+    assert [n["estimator_package"] for n in children] == [
+        "named",
+        "after_null",
+        "in_array",
+        "in_flat_array",
+    ]
     assert list(iter_nodes({"estimator_class": "C"})) == []  # no params or attributes
 
 
