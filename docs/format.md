@@ -60,7 +60,7 @@ Every model, and every estimator nested inside one, is a node with these fields.
 | Field | Type | Meaning |
 |---|---|---|
 | `estimator_class` | `str` | Class name, e.g. `"LogisticRegression"`. |
-| `estimator_package` | `str` | Top-level package of the class: `"sklearn"`, `"chemotools"`, `"__main__"`, ... The class is looked up by package and name among scikit-learn's and the registered custom estimators; nothing is imported. |
+| `estimator_package` | `str` | Top-level package of the class: `"sklearn"`, `"chemotools"`, `"__main__"`, ... The class is looked up by package and name among scikit-learn's, the registered custom estimators and installed [estimator plugins](plugins.md); nothing the file names is imported, except the plugin declared for that package. |
 | `params` | `dict` | Constructor parameters (`get_params(deep=False)`). |
 | `param_types` | `dict` | Type tag of each param. |
 | `param_dtypes` | `dict` | dtype of each param that holds arrays. |
@@ -138,7 +138,7 @@ Typed dict, and a dict with non-string keys:
 | Rule | |
 |---|---|
 | Saved | module and name; a bound method only if its module exposes it by name (`np.random.rand`) |
-| Loaded from | already-imported modules of `numpy`, `scipy`, `sklearn`, registered estimators' packages, or `trusted_function_modules` |
+| Loaded from | already-imported modules of `numpy`, `scipy`, `sklearn`, registered estimators' packages (custom, or from a plugin the file uses), or `trusted_function_modules` |
 | Refused | private names, `__main__`, anything that isn't a function, builtin, ufunc or bound method, and functions that read or write files, download or run code (NumPy's `save`, `load`, ..., `scipy.io`, `sklearn.datasets`; see `SECURITY.md`), even from a trusted module (`DeserializationError`; `SerializationError` at save) |
 
 ## Metadata
@@ -321,7 +321,8 @@ only resuming is affected, with no warning at load:
 | `MLPClassifier`, `MLPRegressor` (`partial_fit`) | Works, but starts a fresh optimizer, so it continues differently from the original. The same happens for version 4.1 files saved without `include_training_state=True`. |
 
 openmodels 0.3.0 and earlier read version 4.2 files with a warning about the newer version, and
-ignore `metadata.fingerprint`: nothing else changed, so they load them as they load 4.1 files.
+ignore `metadata.fingerprint`, `metadata.inputs` and `metadata.verification`: nothing else
+changed, so they load them as they load 4.1 files, without checking or verifying them.
 
 openmodels 0.2.3 and 0.2.4 read version 4.1 files with a warning, but load the new tags' values as
 their saved JSON (a set as a list, a splitter as a dict) and every sparse value as a

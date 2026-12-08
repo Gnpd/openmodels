@@ -13,8 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fingerprint [--check]`, `verify [--require]` and `convert`. `convert` re-encodes between
   openmodels formats without loading the model (the fingerprint is kept), and imports pickle and
   joblib files with `--trust-input`, and skops files (`pip install skops`). `--estimators
-  MODULE:ATTR` registers third-party estimators. Exit codes: 0 success, 1 a check failed, 2 usage
-  error. See `docs/cli.md`
+  MODULE:ATTR` registers third-party estimators (a list of pairs, a dict, or a function returning
+  one). `fingerprint --check` passes only a fingerprint it could verify. Exit codes: 0 success, 1
+  a check failed, 2 usage error. See `docs/cli.md`
 - **Estimator plugins** (`openmodels.estimators` entry points): a package registers its
   estimators once, and files using them load without `custom_estimators` (or `--estimators`)
   when it's installed. Loaded lazily, only when a file names a class of the plugin's package
@@ -41,7 +42,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   same bytes (no `created_at`, sorted keys; JSON without whitespace), for `json`, `yaml` and
   `msgpack`. Format converters opt in with a `serialize_to_canonical_format` static method
 - `openmodels.integrity`: `canonical_json`, `compute_fingerprint`, `check_fingerprint`,
-  `content_bytes`
+  `fingerprint_problem`, `content_bytes`
 - **`openmodels.inspect(path_or_data)`**: what a model file holds and whether it will load,
   without loading it. Nothing the file names is imported and no object is built. The report has
   the estimator tree (pipeline steps by name, a forest's trees collapsed when printed), every
@@ -70,8 +71,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   model's outputs on them (`predict`, `predict_proba`, `decision_function`, `transform`,
   `score_samples`, `inverse_transform`; or `verify_methods=`) in `metadata.verification`, and
   loading reruns them: `VerificationError` (a `DeserializationError`) if an output differs
-  beyond `verify_rtol` (default 1e-7; labels exactly). `verify="warn"` warns, `verify=False`
-  skips. `openmodels.verify(path)` returns a `VerificationReport` without raising; `inspect`
+  beyond `verify_rtol` (default 1e-7; labels exactly), or if the rows can't be rerun.
+  `verify="warn"` warns instead, `verify=False` skips; any other value is a `ValueError`. `openmodels.verify(path)` returns a `VerificationReport` without raising; `inspect`
   shows whether a file has rows. Opt-in only: the rows are stored in the file. See
   "Self-verifying files" (`docs/verification.md`)
 

@@ -42,12 +42,18 @@ chemotools = "chemotools.utils.discovery:all_estimators"
   plugin a file doesn't use is never imported.
 - **`custom_estimators` win.** A class you register explicitly is used over a plugin's class
   with the same package and name.
+- **Its functions too.** Once a plugin is loaded, functions from its package (a
+  `FunctionTransformer` step using one, for example) load as a registered package's do; since
+  the plugin is imported before anything is built, that holds wherever they appear in the file.
 - **A broken plugin** (an import error, or a function that raises) produces a warning naming it;
   files that don't need it load normally, and files that do fail with that message.
 - **Files from format 1-3** don't record packages and don't use plugins: keep passing
-  `custom_estimators` for them.
+  `custom_estimators` for them. A loaded plugin's classes never take part in their name-only
+  lookup, so they don't make a name in such a file ambiguous either.
 - **`inspect` imports nothing**, plugins included: it reports a class an installed plugin will
-  provide as loadable, with a `Plugins:` line naming the plugin.
+  provide as loadable, with a `Plugins:` line naming the plugin, and checks the plugin's
+  functions as load would (`"unchecked"` if their module isn't imported yet). It can't tell that
+  a plugin will fail to import.
 - **Turning it off:** `SklearnSerializer(discover_plugins=False)`, or `--no-plugins` on the
   command line, loads only scikit-learn's and `custom_estimators` classes.
 

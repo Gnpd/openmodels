@@ -74,7 +74,8 @@ The rows are stored with full precision, so the cost grows with the number of co
 | `False` | load without rerunning | load |
 
 Rows that can't be rerun (a malformed `metadata.verification`, or DataFrame rows without pandas
-installed) are a `VerificationError` too, or a warning with `"warn"`.
+installed) are a `VerificationError` too, or a warning with `"warn"`. Any other `verify` value,
+`0` and `1` included, raises `ValueError`.
 
 ```text
 VerificationError: The loaded model doesn't reproduce the outputs stored in the file: predict
@@ -114,8 +115,8 @@ Verified 5 rows (rtol 1e-07):
 
 `openmodels.verify` loads the model, reruns the rows and returns a `VerificationReport`
 (`ok`, `methods` with each one's largest difference and failed rows, `to_dict()`), without
-raising on a mismatch. It reads JSON, YAML and msgpack; pickle is refused. A file without rows
-gives `verified=False` and a warning.
+raising on a mismatch; rows it can't rerun still raise `VerificationError`. It reads JSON, YAML
+and msgpack; pickle is refused. A file without rows gives `verified=False` and a warning.
 
 `openmodels.inspect` shows whether a file has rows ("Verification: 5 rows; predict, transform"),
 but doesn't run them: running them builds the model.

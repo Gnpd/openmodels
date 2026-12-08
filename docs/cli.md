@@ -5,11 +5,12 @@ model files without writing Python: look inside a file before trusting it, check
 fingerprint, rerun its verification rows, and convert between formats.
 
 ```text
-openmodels inspect FILE [--json] [--estimators MODULE:ATTR]
-openmodels signature FILE [--estimators MODULE:ATTR]
+openmodels inspect FILE [--json] [--estimators MODULE:ATTR] [--no-plugins]
+openmodels signature FILE [--estimators MODULE:ATTR] [--no-plugins]
 openmodels fingerprint FILE [--check]
-openmodels verify FILE [--json] [--require] [--estimators MODULE:ATTR]
+openmodels verify FILE [--json] [--require] [--estimators MODULE:ATTR] [--no-plugins]
 openmodels convert INPUT OUTPUT [--from FMT] [--to FMT] [--canonical] [--trust-input]
+                   [--estimators MODULE:ATTR] [--no-plugins]
 openmodels plugins [--load] [--json]
 ```
 
@@ -73,7 +74,8 @@ when an output differs. A file without rows passes with a note, unless `--requir
   fingerprint doesn't match) is refused. `--canonical` writes stable bytes for git diffs.
 - From **pickle** or **joblib**: reading these runs code from the file, so `--trust-input` is
   required. Use it only for files you trust, such as ones you saved yourself. The model is then
-  serialized with openmodels.
+  serialized with openmodels; an openmodels document saved as pickle is re-encoded like the
+  formats above, its fingerprint checked first. `--canonical` isn't available for pickle output.
 - From **skops** (`.skops`, needs `pip install skops`): types skops doesn't trust need
   `--trust-input`.
 
@@ -100,5 +102,5 @@ def register(subparsers):
 
 A plugin that fails to load or register is skipped with a warning; the other commands keep
 working. The optional `openmodels-hub` package adds model-store and Hub commands (`store`,
-`search`, `pull`, `push`, `login`, `deploy`) this way, so openmodels itself does no network
+`search`, `pull`, `push`, `login`, `logout`, `deploy`, `models`) this way, so openmodels itself does no network
 access. Without it, those commands say to install `openmodels[hub]`.
