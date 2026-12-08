@@ -103,14 +103,8 @@ jobs:
         run: poetry run black --check openmodels
 
       - name: Run linting
+        # Also fails on leftover print() calls (flake8-print, T201).
         run: poetry run flake8 openmodels
-
-      - name: Check for leftover debug print statements
-        run: |
-          if grep -r "print(" openmodels; then
-            echo "Warning: Found print statements in the code. Please remove them before merging."
-            exit 1
-          fi
 
   build:
     needs: test
