@@ -7,7 +7,7 @@ for serializing and deserializing machine learning models using various formats.
 
 import copy
 import warnings
-from typing import Any, Dict, Optional, Sequence, Union
+from typing import Any, Dict, Optional, Sequence, Tuple, Union
 from pathlib import Path
 from .protocols import ModelSerializer
 from .format_registry import FormatRegistry
@@ -31,11 +31,31 @@ RESERVED_METADATA_KEYS = {
 }
 
 
+def _non_string_key(value: Any, path: str) -> Optional[Tuple[str, Any]]:
+    """The first dict key in `value` that isn't a string, with the path of its dict.
+    JSON turns such a key into a string, YAML keeps it, msgpack keeps it but refuses it on
+    load: the stored document would differ by format."""
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if not isinstance(key, str):
+                return path, key
+            found = _non_string_key(item, f"{path}[{key!r}]")
+            if found is not None:
+                return found
+    elif isinstance(value, (list, tuple)):
+        for i, item in enumerate(value):
+            found = _non_string_key(item, f"{path}[{i}]")
+            if found is not None:
+                return found
+    return None
+
+
 def _check_user_metadata(metadata: Any) -> None:
     """User metadata must be a dict without the reserved keys (load, `signature` and
-    `inspect` act on them, unchecked if set by hand), and JSON-compatible in every format:
-    the fingerprint is computed over the document's canonical JSON, so YAML or msgpack
-    can't hold more than JSON. None (no user metadata) passes."""
+    `inspect` act on them, unchecked if set by hand), and JSON-compatible in every format
+    (string keys at every level, JSON values): the fingerprint is computed over the
+    document's canonical JSON, so YAML or msgpack can't hold more than JSON. None (no user
+    metadata) passes."""
     if metadata is None:
         return
     if not isinstance(metadata, dict):
@@ -47,6 +67,13 @@ def _check_user_metadata(metadata: Any) -> None:
             raise SerializationError(
                 f"metadata[{key!r}] is reserved: openmodels writes it ({hint})"
             )
+    bad_key = _non_string_key(metadata, "metadata")
+    if bad_key is not None:
+        path, key = bad_key
+        raise SerializationError(
+            f"{path}: key {key!r} ({type(key).__name__}) isn't a string; metadata keys "
+            "must be strings at every level, as JSON object keys are"
+        )
     for key, value in metadata.items():
         try:
             canonical_json({key: value})

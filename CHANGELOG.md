@@ -88,7 +88,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fingerprint costs about one more JSON encoding of the document on save and on load
 - User `metadata` must be JSON-compatible in every format, as the fingerprint covers it: a value
   JSON can't hold (a `date`, for example), which YAML and msgpack used to store, now raises
-  `SerializationError` naming the key. Store dates as ISO strings
+  `SerializationError` naming the key. Store dates as ISO strings. Dict keys must be strings at
+  every level: an integer key used to save to msgpack as a file that couldn't be loaded
 - User `metadata` can't set `inputs`, `verification` or `fingerprint`, which openmodels writes
   and reads itself: they raise `SerializationError` naming the argument to use (`input_example`
   / `feature_names`, `verify`). A non-dict `metadata` raises it too

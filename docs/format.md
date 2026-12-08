@@ -156,7 +156,7 @@ Typed dict, and a dict with non-string keys:
 | `fingerprint` | `dict` | Since 4.2: `{"algorithm": "sha256", "value": hex}`, the content's fingerprint (see below). Checked on load. |
 | `inputs` | `dict` | Since 4.2, optional: input feature names and dtypes declared at save (see below). Not checked on load. |
 | `verification` | `dict` | Since 4.2, optional: rows and the outputs the model gave for them, `{"inputs", "outputs", "rtol", "atol"?}`, rerun on load. See [Self-verifying files](verification.md). |
-| `title`, `description`, `license` | `str` | Optional, user-supplied. User metadata can't set `inputs`, `verification` or `fingerprint`: writers refuse it. |
+| `title`, `description`, `license` | `str` | Optional, user-supplied. See "What user metadata may hold" below. |
 | `author` | `dict` | Optional: `{"name", "email"}`. |
 | `metrics` | `dict` | Optional: e.g. `{"accuracy": 0.94}`. |
 
@@ -240,9 +240,15 @@ changing any coefficient, param or covered metadata changes it.
 
 **What's covered.** The whole document except four root `metadata` fields: `created_at`,
 `dependency_versions`, `producer_version` and `fingerprint` itself. User metadata (`title`,
-`description`, ...) is covered, so editing it by hand changes the fingerprint too. That's why
-user metadata must be JSON-compatible in every format: writers refuse a value JSON can't hold
-(a date, for example), even in YAML or msgpack.
+`description`, ...) is covered, so editing it by hand changes the fingerprint too.
+
+**What user metadata may hold.** Since the fingerprint is computed over canonical JSON, user
+metadata holds only what JSON holds, in every format: strings, numbers, booleans, null, lists,
+and objects whose keys are strings, at every level. Writers refuse anything else, even in YAML
+or msgpack, which could store more: a date (store it as an ISO string), or an integer, boolean
+or null key (JSON would turn it into a string, so the formats would store different
+documents). The keys `inputs`, `verification` and `fingerprint` are written by openmodels
+only; user metadata can't set them.
 
 **How it's computed.**
 

@@ -143,6 +143,28 @@ def test_reserved_metadata_keys_are_refused(key, hint):
         )
 
 
+@pytest.mark.parametrize("format_name", ["json", "yaml", "msgpack"])
+@pytest.mark.parametrize(
+    "metadata, where",
+    [
+        ({"scores": {1: 0.9}}, r"metadata\['scores'\]: key 1 \(int\)"),
+        ({"flags": {True: "x"}}, r"metadata\['flags'\]: key True \(bool\)"),
+        ({"runs": [{"ok": 1}, {None: 2}]}, r"metadata\['runs'\]\[1\]: key None"),
+        ({"m": {1: "a", "1": "b"}}, r"metadata\['m'\]: key 1"),
+        ({5: "top"}, r"metadata: key 5"),
+    ],
+)
+def test_metadata_keys_must_be_strings(format_name, metadata, where):
+    """JSON turns a non-string key into a string, YAML keeps it, and msgpack kept it but
+    refused it on load: an int key made a msgpack file that couldn't be loaded."""
+    from openmodels.exceptions import SerializationError
+
+    model, _ = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    with pytest.raises(SerializationError, match=where + r".*must be strings"):
+        manager.serialize(model, format_name=format_name, metadata=metadata)
+
+
 def test_metadata_must_be_a_dict():
     from openmodels.exceptions import SerializationError
 
