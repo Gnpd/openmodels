@@ -10,11 +10,25 @@ import csv
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, List, Optional, TextIO
+from typing import Any, List, Optional, Sequence, TextIO, Tuple
 
 import numpy as np
 
 from .cli import UsageError
+
+#: The methods ``predict`` can run, in the order they're listed.
+METHODS = (
+    "predict",
+    "predict_proba",
+    "predict_log_proba",
+    "decision_function",
+    "transform",
+    "inverse_transform",
+    "score_samples",
+)
+
+#: The most values a method's output may have: a sparse output is made dense to be written.
+MAX_OUTPUT_VALUES = 10_000_000
 
 #: Data formats by file suffix; ``-`` (stdin) is CSV.
 DATA_SUFFIXES = {".csv": "csv", ".tsv": "tsv", ".npy": "npy", ".parquet": "parquet"}
@@ -169,7 +183,7 @@ def _read_text_plain(
         if id_index is not None and ids is not None:
             ids.append(row[id_index])
             row = row[:id_index] + row[id_index + 1 :]
-        values.append([_number(cell, source, line, columns) for cell in row])
+        values.append([_number(cell, source, line) for cell in row])
     if columns is not None and id_index is not None:
         columns = columns[:id_index] + columns[id_index + 1 :]
     X = np.array(values, dtype=float).reshape(
@@ -178,7 +192,7 @@ def _read_text_plain(
     return Data(X, columns, ids)
 
 
-def _number(cell: str, source: str, line: int, columns: Optional[List[str]]) -> float:
+def _number(cell: str, source: str, line: int) -> float:
     cell = cell.strip()
     if cell.lower() in _MISSING:
         return float("nan")
@@ -210,4 +224,154 @@ def _check_shape(X: Any, source: str) -> None:
         raise UsageError(f"{source}: no feature columns")
 
 
-__all__ = ["DATA_SUFFIXES", "Data", "data_format", "read_data"]
+# --- Methods ------------------------------------------------------------------------------
+
+
+def available_methods(model: Any) -> List[str]:
+    """The `METHODS` this model has. `hasattr` follows scikit-learn's `available_if`, so a
+    method that depends on params or steps (``SVC.predict_proba``) counts only when usable.
+    """
+    return [m for m in METHODS if hasattr(model, m)]
+
+
+def choose_methods(model: Any, requested: Optional[Sequence[str]] = None) -> List[str]:
+    """The methods to run: `requested` (in order, once each), else ``predict``, else
+    ``transform``. Raises `UsageError` naming the available methods otherwise."""
+    available = available_methods(model)
+    listed = ", ".join(available) or "none"
+    if not requested:
+        for default in ("predict", "transform"):
+            if default in available:
+                return [default]
+        raise UsageError(
+            f"{type(model).__name__} has neither predict nor transform; "
+            f"choose one with --method (available: {listed})"
+        )
+    chosen: List[str] = []
+    for method in requested:
+        if method not in available:
+            raise UsageError(
+                f"{type(model).__name__} has no usable method {method!r} "
+                f"(available: {listed})"
+            )
+        if method not in chosen:
+            chosen.append(method)
+    return chosen
+
+
+def run(
+    model: Any, X: Any, methods: Sequence[str]
+) -> Tuple[List[str], List[np.ndarray]]:
+    """Run each method on `X`. Returns the output's column names and one 2-D block of
+    values per method, in order (blocks are kept apart because their dtypes can differ:
+    labels next to probabilities). A method that fails on the data raises `ValueError`.
+    """
+    columns: List[str] = []
+    blocks: List[np.ndarray] = []
+    for method in methods:
+        try:
+            output = getattr(model, method)(X)
+        except Exception as e:
+            raise ValueError(
+                f"{method} failed on the data: {type(e).__name__}: {e}"
+            ) from e
+        names, block = _named_block(model, method, output)
+        columns.extend(names)
+        blocks.append(block)
+    return columns, blocks
+
+
+def _named_block(model: Any, method: str, output: Any) -> Tuple[List[str], np.ndarray]:
+    if isinstance(output, list):  # one array per output of a multi-output classifier
+        all_classes = getattr(model, "classes_", None)
+        names: List[str] = []
+        parts = []
+        for i, part in enumerate(output):
+            classes = all_classes[i] if isinstance(all_classes, list) else None
+            part = _as_2d(part, method)
+            names.extend(_names(model, method, part.shape[1], classes, prefix_index=i))
+            parts.append(part)
+        return names, np.hstack(parts)
+    block = _as_2d(output, method)
+    return (
+        _names(model, method, block.shape[1], getattr(model, "classes_", None)),
+        block,
+    )
+
+
+def _as_2d(output: Any, method: str) -> np.ndarray:
+    if hasattr(output, "toarray"):  # a SciPy sparse matrix or array
+        size = output.shape[0] * output.shape[1]
+        if size > MAX_OUTPUT_VALUES:
+            raise UsageError(
+                f"{method} returned a sparse output of {size:,} values, too many to write "
+                f"densely (limit {MAX_OUTPUT_VALUES:,}); predict on fewer rows at a time"
+            )
+        output = output.toarray()
+    array = np.asarray(output)
+    if array.ndim == 1:
+        return array.reshape(-1, 1)
+    if array.ndim != 2:
+        raise ValueError(
+            f"{method} returned shape {array.shape}, which can't be a table"
+        )
+    return array
+
+
+def _names(
+    model: Any,
+    method: str,
+    width: int,
+    classes: Any,
+    prefix_index: Optional[int] = None,
+) -> List[str]:
+    """Output column names: see the table in ``docs/cli.md``."""
+    tag = "" if prefix_index is None else f"{prefix_index}_"
+    labels = [str(c) for c in classes] if classes is not None else None
+    per_class = labels is not None and len(labels) == width
+    if method == "predict":
+        return (
+            ["prediction"] if width == 1 else [f"prediction_{i}" for i in range(width)]
+        )
+    if method in ("predict_proba", "predict_log_proba"):
+        stem = "proba" if method == "predict_proba" else "log_proba"
+        if per_class:
+            return [f"{stem}_{tag}{c}" for c in labels or ()]
+        return [f"{stem}_{tag}{i}" for i in range(width)]
+    if method == "decision_function":
+        if width == 1:
+            return ["decision"]
+        if per_class:
+            return [f"decision_{c}" for c in labels or ()]
+        return [f"decision_{i}" for i in range(width)]
+    if method == "score_samples":
+        return ["score"]
+    if method == "transform":
+        names = _feature_names_out(model)
+        if names is not None and len(names) == width:
+            return names
+    if method == "inverse_transform":
+        names_in = getattr(model, "feature_names_in_", None)
+        if names_in is not None and len(names_in) == width:
+            return [str(n) for n in names_in]
+    return [f"{method}_{i}" for i in range(width)]
+
+
+def _feature_names_out(model: Any) -> Optional[List[str]]:
+    try:
+        return [str(n) for n in model.get_feature_names_out()]
+    except Exception:  # not every transformer has it, and some refuse when unfit for it
+        return None
+
+
+__all__ = [
+    "DATA_SUFFIXES",
+    "MAX_OUTPUT_VALUES",
+    "METHODS",
+    "Data",
+    "available_methods",
+    "choose_methods",
+    "data_format",
+    "read_data",
+    "run",
+]

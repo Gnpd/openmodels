@@ -9,8 +9,19 @@ import numpy as np
 import pandas as pd
 import pytest
 
+from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.cluster import KMeans
+from sklearn.cross_decomposition import PLSRegression
+from sklearn.decomposition import PCA
+from sklearn.ensemble import RandomForestClassifier
+from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.neighbors import KernelDensity
+from sklearn.pipeline import make_pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
+from sklearn.svm import LinearSVC
+
 from openmodels import _predict
-from openmodels._predict import read_data
+from openmodels._predict import available_methods, choose_methods, read_data, run
 from openmodels.cli import UsageError
 
 CSV = "sample_id,4000.0,3999.0,3998.0\ns1,0.5,0.25,1e-07\ns2,1.5,,2.0\n"
@@ -187,3 +198,168 @@ def test_missing_cells_read_as_nan_without_pandas(tmp_path, monkeypatch):
     monkeypatch.setattr(_predict, "_pandas", lambda: None)
     data = read_data(_write(tmp_path, "x.csv", "a,b,c\nNA,,null\n"))
     assert np.isnan(data.X).all()
+
+
+# --- Choosing methods ---------------------------------------------------------------------
+
+rng = np.random.RandomState(0)
+X3 = rng.rand(40, 3)
+LABELS = np.array(["no", "yes"] * 20)
+LABELS3 = np.array(["a", "b", "c", "d"] * 10)[:40]
+
+
+def test_default_is_predict_else_transform():
+    assert choose_methods(LinearRegression().fit(X3, X3[:, 0])) == ["predict"]
+    assert choose_methods(PCA(2).fit(X3)) == ["transform"]
+    assert choose_methods(KMeans(2, n_init=2, random_state=0).fit(X3)) == ["predict"]
+
+
+def test_no_default_method_lists_the_available_ones():
+    with pytest.raises(
+        UsageError, match=r"neither predict nor transform.*available: score_samples"
+    ):
+        choose_methods(KernelDensity().fit(X3))
+
+
+def test_requested_methods_keep_order_once_each():
+    model = LogisticRegression().fit(X3, LABELS)
+    assert choose_methods(model, ["predict_proba", "predict", "predict_proba"]) == [
+        "predict_proba",
+        "predict",
+    ]
+
+
+def test_unavailable_method_is_a_usage_error():
+    model = LinearRegression().fit(X3, X3[:, 0])
+    with pytest.raises(
+        UsageError, match=r"no usable method 'predict_proba' \(available: predict\)"
+    ):
+        choose_methods(model, ["predict_proba"])
+
+
+def test_methods_that_depend_on_steps_follow_available_if():
+    without = make_pipeline(StandardScaler(), LinearSVC()).fit(X3, LABELS)
+    with_proba = make_pipeline(StandardScaler(), LogisticRegression()).fit(X3, LABELS)
+    assert "predict_proba" not in available_methods(without)
+    assert "predict_proba" in available_methods(with_proba)
+
+
+# --- Running them and naming the columns ----------------------------------------------------
+
+
+def test_regressor_prediction_column():
+    model = LinearRegression().fit(X3, X3[:, 0])
+    columns, blocks = run(model, X3, ["predict"])
+    assert columns == ["prediction"]
+    np.testing.assert_array_equal(blocks[0][:, 0], model.predict(X3))
+
+
+def test_several_targets():
+    model = PLSRegression(2).fit(X3, X3[:, :2])
+    columns, blocks = run(model, X3, ["predict"])
+    assert columns == ["prediction_0", "prediction_1"]
+    np.testing.assert_array_equal(blocks[0], model.predict(X3))
+
+
+def test_classifier_columns_are_named_by_class():
+    model = LogisticRegression().fit(X3, LABELS)
+    columns, blocks = run(
+        model,
+        X3,
+        ["predict", "predict_proba", "predict_log_proba", "decision_function"],
+    )
+    assert columns == [
+        "prediction",
+        "proba_no",
+        "proba_yes",
+        "log_proba_no",
+        "log_proba_yes",
+        "decision",
+    ]
+    assert blocks[0][:, 0].tolist() == model.predict(X3).tolist()
+    np.testing.assert_array_equal(blocks[1], model.predict_proba(X3))
+
+
+def test_multiclass_decision_function_per_class():
+    model = LogisticRegression().fit(X3, LABELS3)
+    columns, _ = run(model, X3, ["decision_function"])
+    assert columns == ["decision_a", "decision_b", "decision_c", "decision_d"]
+
+
+def test_multi_output_classifier_probabilities():
+    y = np.column_stack([LABELS, LABELS3])
+    model = RandomForestClassifier(5, random_state=0).fit(X3, y)
+    columns, blocks = run(model, X3, ["predict", "predict_proba"])
+    assert columns == [
+        "prediction_0",
+        "prediction_1",
+        "proba_0_no",
+        "proba_0_yes",
+        "proba_1_a",
+        "proba_1_b",
+        "proba_1_c",
+        "proba_1_d",
+    ]
+    assert blocks[1].shape == (40, 6)
+
+
+def test_transform_uses_feature_names_out():
+    model = PCA(2).fit(X3)
+    columns, blocks = run(model, X3, ["transform", "score_samples"])
+    assert columns == ["pca0", "pca1", "score"]
+    np.testing.assert_array_equal(blocks[0], model.transform(X3))
+
+
+def test_inverse_transform_names_the_input_features():
+    frame = pd.DataFrame(X3, columns=["a", "b", "c"])
+    on_frame = PCA(3).fit(frame)
+    assert run(on_frame, on_frame.transform(frame), ["inverse_transform"])[0] == [
+        "a",
+        "b",
+        "c",
+    ]
+    on_array = PCA(3).fit(X3)
+    assert run(on_array, X3, ["inverse_transform"])[0] == [
+        "inverse_transform_0",
+        "inverse_transform_1",
+        "inverse_transform_2",
+    ]
+
+
+class _Unnamed(TransformerMixin, BaseEstimator):
+    def fit(self, X, y=None):
+        return self
+
+    def transform(self, X):
+        return np.asarray(X)[:, :2]
+
+
+def test_transform_without_names_is_numbered():
+    assert run(_Unnamed().fit(X3), X3, ["transform"])[0] == [
+        "transform_0",
+        "transform_1",
+    ]
+
+
+def test_sparse_output_is_made_dense():
+    cats = np.array([["x"], ["y"], ["z"], ["x"]])
+    model = OneHotEncoder().fit(cats)
+    columns, blocks = run(model, cats, ["transform"])
+    assert columns == ["x0_x", "x0_y", "x0_z"]
+    assert isinstance(blocks[0], np.ndarray)
+    np.testing.assert_array_equal(blocks[0], model.transform(cats).toarray())
+
+
+def test_too_large_sparse_output_is_refused(monkeypatch):
+    monkeypatch.setattr(_predict, "MAX_OUTPUT_VALUES", 5)
+    cats = np.array([["x"], ["y"], ["z"]])
+    with pytest.raises(UsageError, match="9 values, too many"):
+        run(OneHotEncoder().fit(cats), cats, ["transform"])
+
+
+def test_method_failing_on_the_data_is_a_value_error():
+    model = LinearRegression().fit(X3, X3[:, 0])
+    with pytest.raises(
+        ValueError, match="predict failed on the data: ValueError: .*features"
+    ):
+        run(model, rng.rand(2, 5), ["predict"])
