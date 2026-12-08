@@ -230,6 +230,20 @@ def test_fingerprint_problem_is_strict(make, problem):
         assert problem in result
 
 
+@pytest.mark.parametrize("format_name", CANONICAL_FORMATS)
+def test_one_encoder_for_serialize_and_convert(format_name):
+    """`_encode_document` is what serialize(canonical=True) ends with and what convert
+    re-encodes with: a read-back document encodes to the same bytes, and isn't changed.
+    """
+    from openmodels.core import _encode_document
+
+    data = _manager().serialize(MODEL, format_name, canonical=True)
+    doc = _doc(format_name)  # not canonical: has created_at
+    assert "created_at" in doc["metadata"]
+    assert _encode_document(doc, format_name, canonical=True) == data
+    assert "created_at" in doc["metadata"]
+
+
 def test_check_runs_before_any_object_is_built(monkeypatch):
     doc = _doc()
     doc["attributes"]["coef_"][0][0] *= -1

@@ -7,7 +7,7 @@ for serializing and deserializing machine learning models using various formats.
 
 import copy
 import warnings
-from typing import Any, Dict, Optional, Sequence, Tuple, Union
+from typing import Any, Callable, Dict, Optional, Sequence, Tuple, Union
 from pathlib import Path
 from .protocols import ModelSerializer
 from .format_registry import FormatRegistry
@@ -83,6 +83,36 @@ def _check_user_metadata(metadata: Any) -> None:
                 "JSON-compatible (strings, numbers, booleans, None, lists and dicts) in "
                 "every format; store a date as an ISO string, for example"
             ) from e
+
+
+def _canonical_encoder(converter: Any, format_name: str) -> Callable[[Any], Any]:
+    to_canonical = getattr(converter, "serialize_to_canonical_format", None)
+    if to_canonical is None:
+        raise SerializationError(
+            f"Canonical output isn't available for format {format_name!r}; use "
+            '"json", "yaml" or "msgpack".'
+        )
+    return to_canonical
+
+
+def _encode_document(
+    doc: Dict[str, Any], format_name: str = "json", canonical: bool = False
+) -> Any:
+    """Encode a model document (as `SerializationManager.serialize` builds it, or as a file
+    reads back) in `format_name`: the one place the canonical rules live, shared by
+    ``serialize(canonical=True)`` and ``openmodels convert --canonical``. Canonical output
+    leaves out ``metadata.created_at`` (`doc` isn't changed) and uses the converter's
+    canonical form. Raises `SerializationError` for canonical output in a format without one.
+    """
+    converter = FormatRegistry.get_converter(format_name)
+    if not canonical:
+        return converter.serialize_to_format(doc)
+    to_canonical = _canonical_encoder(converter, format_name)
+    metadata = doc.get("metadata")
+    if isinstance(metadata, dict) and "created_at" in metadata:
+        metadata = {k: v for k, v in metadata.items() if k != "created_at"}
+        doc = {**doc, "metadata": metadata}
+    return to_canonical(doc)
 
 
 class SerializationManager:
@@ -201,12 +231,8 @@ class SerializationManager:
         ... )
         """
         converter = FormatRegistry.get_converter(format_name)
-        to_canonical = getattr(converter, "serialize_to_canonical_format", None)
-        if canonical and to_canonical is None:
-            raise SerializationError(
-                f"Canonical output isn't available for format {format_name!r}; use "
-                '"json", "yaml" or "msgpack".'
-            )
+        if canonical:
+            _canonical_encoder(converter, format_name)
         # First: bad metadata, or a mismatched input_example or feature_names, fails before
         # the model is walked.
         _check_user_metadata(metadata)
@@ -241,14 +267,10 @@ class SerializationManager:
                     verify_rtol,
                     verify_atol,
                 )
-            if canonical:
-                metadata_block.pop("created_at", None)
             # Computed over everything above, user metadata included; the fingerprint itself
             # and the other volatile fields are left out of it.
             metadata_block["fingerprint"] = fingerprint_block(serialized_dict)
-            if canonical and to_canonical is not None:
-                return to_canonical(serialized_dict)
-            return converter.serialize_to_format(serialized_dict)
+            return _encode_document(serialized_dict, format_name, canonical)
         except OpenModelsError:
             raise
         except Exception as e:

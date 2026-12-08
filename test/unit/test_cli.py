@@ -283,6 +283,27 @@ def test_convert_refuses_an_edited_file(capsys, model_file, tmp_path):
     assert code == 1 and "FingerprintError" in err
 
 
+def test_convert_refuses_an_edited_document_saved_as_pickle(
+    capsys, model_file, tmp_path
+):
+    """An openmodels document pickled is re-encoded like any other: checked first. It used
+    to be converted unchecked, its stale fingerprint copied to the new file."""
+    doc = json.loads(model_file.read_text())
+    _shift_coef(doc)
+    path = tmp_path / "doc.pkl"
+    path.write_bytes(pickle.dumps(doc))
+    out_path = tmp_path / "out.yaml"
+    code, _, err = _run(capsys, "convert", path, out_path, "--trust-input")
+    assert code == 1 and "FingerprintError" in err and not out_path.exists()
+
+
+def test_convert_canonical_pickle_is_a_usage_error(capsys, model_file, tmp_path):
+    code, _, err = _run(
+        capsys, "convert", model_file, tmp_path / "out.pkl", "--canonical"
+    )
+    assert code == 2 and "Canonical output isn't available" in err
+
+
 def test_convert_unknown_output_suffix(capsys, model_file, tmp_path):
     code, _, err = _run(capsys, "convert", model_file, tmp_path / "out.bin")
     assert code == 2 and "--to" in err

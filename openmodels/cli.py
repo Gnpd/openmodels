@@ -20,7 +20,7 @@ import sys
 import warnings
 from importlib import metadata
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, List, Optional, Sequence
 
 from ._documents import SUFFIX_FORMATS, read_document
 from .exceptions import OpenModelsError
@@ -316,7 +316,7 @@ def _output_format(path: Path, given: Optional[str]) -> str:
 
 
 def _cmd_convert(args: argparse.Namespace) -> int:
-    from .core import SerializationManager
+    from .core import SerializationManager, _canonical_encoder, _encode_document
     from .format_registry import FormatRegistry
     from .integrity import check_fingerprint
 
@@ -324,43 +324,33 @@ def _cmd_convert(args: argparse.Namespace) -> int:
     to = _output_format(target, args.to)
     try:
         converter = FormatRegistry.get_converter(to)
+        if args.canonical:
+            _canonical_encoder(converter, to)
     except OpenModelsError as e:
         raise UsageError(str(e)) from e
     foreign = _foreign_format(source, args.from_format)
     if foreign is not None:
         model = _load_foreign(source, foreign, args.trust_input)
-        if isinstance(model, dict):  # an openmodels document saved with pickle
-            data = _encode(model, converter, args.canonical, to)
-        else:
+        if not isinstance(model, dict):
             manager = SerializationManager(_serializer(args))
             data = manager.serialize(model, to, canonical=args.canonical)
+            return _write(target, data, to)
+        doc = model  # an openmodels document saved with pickle
     else:
-        # openmodels to openmodels: re-encode the document. Nothing is loaded or built, and
-        # the fingerprint (format-independent) stays the same.
         doc, _ = read_document(source, args.from_format, allow_pickle=False)
-        check_fingerprint(doc)
-        data = _encode(doc, converter, args.canonical, to)
+    # openmodels to openmodels: re-encode the checked document. Nothing is loaded or built,
+    # and the fingerprint (format-independent) stays the same.
+    check_fingerprint(doc)
+    return _write(target, _encode_document(doc, to, args.canonical), to)
+
+
+def _write(target: Path, data: Any, to: str) -> int:
     if isinstance(data, bytes):
         target.write_bytes(data)
     else:
         target.write_text(data, encoding="utf-8")
     print(f"wrote {target} ({to})")
     return OK
-
-
-def _encode(doc: Dict[str, Any], converter: Any, canonical: bool, to: str) -> Any:
-    if canonical:
-        to_canonical = getattr(converter, "serialize_to_canonical_format", None)
-        if to_canonical is None:
-            raise UsageError(f"canonical output isn't available for {to}")
-        doc = dict(doc)
-        metadata_block = doc.get("metadata")
-        if isinstance(metadata_block, dict):
-            doc["metadata"] = {
-                k: v for k, v in metadata_block.items() if k != "created_at"
-            }
-        return to_canonical(doc)
-    return converter.serialize_to_format(doc)
 
 
 # --- Parser and plugins -------------------------------------------------------------------
