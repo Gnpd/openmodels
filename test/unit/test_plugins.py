@@ -276,6 +276,57 @@ def test_inspect_reports_the_plugin_without_importing_it(monkeypatch, tmp_path):
     )
 
 
+def _halve_status(report):
+    (row,) = [f for f in report.functions if f["name"] == "halve"]
+    return row["status"]
+
+
+def test_inspect_trusts_a_plugins_functions_as_load_does(monkeypatch, tmp_path):
+    """Load imports the plugin before building anything, so its package's functions are
+    allowed; inspect agrees, without importing it."""
+    model = make_pipeline(
+        FunctionTransformer(halve), Doubler(), LinearRegression()
+    ).fit(X, Y)
+    path = _saved(model, tmp_path)
+    ep = _EntryPoint(PKG, [("Doubler", Doubler)])
+    install(monkeypatch, ep)
+    report = openmodels.inspect(path)
+    assert report.ok, report.problems
+    assert _halve_status(report) == "allowed" and ep.loads == 0
+    assert cli.main(["inspect", str(path)]) == 0
+    _load(path)  # and load agrees
+
+
+def test_inspect_a_plugin_function_not_imported_yet_is_unchecked(monkeypatch, tmp_path):
+    model = make_pipeline(
+        FunctionTransformer(halve), Doubler(), LinearRegression()
+    ).fit(X, Y)
+    path = _saved(model, tmp_path)
+    install(monkeypatch, _EntryPoint(PKG, [("Doubler", Doubler)]))
+    monkeypatch.delitem(sys.modules, PKG)
+    report = openmodels.inspect(path)
+    assert report.ok and _halve_status(report) == "unchecked"
+    assert PKG not in sys.modules
+
+
+def test_inspect_refuses_a_plugin_function_without_the_plugin(monkeypatch, tmp_path):
+    """Only a plugin load would import counts: not with discovery off, nor for a package
+    no estimator in the file names."""
+    path = _saved(
+        make_pipeline(FunctionTransformer(halve), Doubler(), LinearRegression()).fit(
+            X, Y
+        ),
+        tmp_path,
+    )
+    install(monkeypatch, _EntryPoint(PKG, [("Doubler", Doubler)]))
+    report = openmodels.inspect(
+        path, serializer=SklearnSerializer(discover_plugins=False)
+    )
+    assert _halve_status(report) == "refused"
+    only_function = _saved(FunctionTransformer(halve).fit(X), tmp_path, "f.json")
+    assert _halve_status(openmodels.inspect(only_function)) == "refused"
+
+
 def test_inspect_without_a_plugin_reports_the_problem(tmp_path):
     report = openmodels.inspect(_saved(_pipeline(), tmp_path))
     assert not report.ok and "declares no openmodels plugin" in str(report)

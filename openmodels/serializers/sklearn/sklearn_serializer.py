@@ -319,16 +319,9 @@ class SklearnSerializer(
 
     # --- Plugins ---
     def _use_plugin(self, package: str) -> None:
-        """Register the classes of the installed plugin for `package`, if any (imports it)."""
-        if (
-            not self._discover_plugins
-            or package in self._plugins_used
-            or package == "sklearn"
-        ):
-            return
+        """Register the classes of `package`'s installed plugin (imports it). Only called
+        for a package `_plugin_on_load` accepts."""
         self._plugins_used.add(package)
-        if package not in _plugins.available():
-            return
         pairs, error = _plugins.load(package, BaseEstimator)
         if error:
             self._plugin_errors[package] = error
@@ -342,12 +335,18 @@ class SklearnSerializer(
         """Load the plugins for every package the document's estimators name, before
         anything is built (so the plugins' functions are trusted wherever they appear).
         """
+        for package in sorted(self._plugin_packages_on_load(data)):
+            self._use_plugin(package)
+
+    def _plugin_packages_on_load(self, data: Any) -> Set[str]:
+        """Packages whose installed plugin loading `data` would import first (not imported
+        yet), without importing anything: what `_use_plugins_for` loads, and what
+        `openmodels.inspect` checks the file's functions against."""
         if not self._discover_plugins:
-            return
+            return set()
         packages: Set[str] = set()
         self._collect_recorded_packages(data, packages)
-        for package in sorted(packages):
-            self._use_plugin(package)
+        return {p for p in packages if self._plugin_on_load(p)}
 
     def _collect_recorded_packages(self, data: Any, packages: Set[str]) -> None:
         if isinstance(data, dict):
@@ -443,9 +442,14 @@ class SklearnSerializer(
 
     def _plugin_on_load(self, package: Any) -> bool:
         """Whether an installed, not yet imported plugin would provide `package` on load."""
-        if not isinstance(package, str) or not self._discover_plugins:
+        if (
+            not isinstance(package, str)
+            or not self._discover_plugins
+            or package == "sklearn"
+            or package in self._plugins_used
+        ):
             return False
-        return package not in self._plugins_used and package in _plugins.available()
+        return package in _plugins.available()
 
     @staticmethod
     def _plugin_label(package: str) -> Optional[str]:

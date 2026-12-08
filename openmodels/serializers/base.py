@@ -16,7 +16,18 @@ import importlib
 import sys
 import warnings
 from collections import UserList
-from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple, Union
+from typing import (
+    AbstractSet,
+    Any,
+    Callable,
+    Collection,
+    Dict,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+)
 
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.serializers._function_allowlist import (
@@ -397,25 +408,31 @@ class SerializerMixin:
             is_denied=self._is_denied_function,
         )
 
-    def _function_reference_status(self, data: Any) -> Tuple[str, Optional[str]]:
+    def _function_reference_status(
+        self, data: Any, pending_roots: AbstractSet[str] = frozenset()
+    ) -> Tuple[str, Optional[str]]:
         """Whether a saved function reference would load, without loading or importing
         anything: ``("allowed", None)``, ``("refused", reason)``, or ``("unchecked", reason)``
-        for a module the user trusted that isn't imported yet (loading would import it, so
-        it can't be checked without doing so). Used by `openmodels.inspect`."""
+        for a module that isn't imported yet but loading would import: one the user trusted,
+        or one of `pending_roots`, the packages whose plugins loading the file imports first
+        (their modules then provide functions as registered packages' do). Used by
+        `openmodels.inspect`."""
         module_name = data.get("module") if isinstance(data, dict) else None
-        if (
-            isinstance(module_name, str)
-            and self._is_trusted_function_module(module_name)
-            and module_name not in sys.modules
-        ):
-            return (
-                "unchecked",
-                f"'{module_name}' is trusted but not imported; loading imports it",
-            )
+        if isinstance(module_name, str) and module_name not in sys.modules:
+            if self._is_trusted_function_module(module_name):
+                return (
+                    "unchecked",
+                    f"'{module_name}' is trusted but not imported; loading imports it",
+                )
+            if module_name.split(".")[0] in pending_roots:
+                return (
+                    "unchecked",
+                    f"'{module_name}' isn't imported; loading imports its plugin first",
+                )
         try:
             resolve_function(
                 require_fields(data, "function", ("module", "name")),
-                roots=self._allowed_function_roots(),
+                roots=self._allowed_function_roots() | set(pending_roots),
                 is_trusted=self._is_trusted_function_module,
                 is_function_object=self._is_function_object,
                 candidates=self._function_module_candidates(),
