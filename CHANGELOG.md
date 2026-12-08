@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`openmodels predict MODEL DATA`**: runs a model on a data file from the shell. Loads it as
+  `verify` does (fingerprint checked, verification rows rerun; `--no-verify` skips the rows),
+  checks the data against its signature first (`--no-check` skips it; columns only in another
+  order are reordered), and writes the results with named columns (`prediction`,
+  `proba_<class>`, ...). Reads `.csv`, `.tsv`, `.npy`, `.parquet` or CSV on stdin, writes CSV on
+  stdout or `.csv`, `.tsv`, `.json`, `.npy`, `.parquet`; `--method` (repeatable), `--id-column`,
+  `--no-header`. pandas is optional (needed for text columns and Parquet). See `docs/cli.md`
 - **`openmodels` command line** (also `python -m openmodels`): `inspect`, `signature`,
   `fingerprint [--check]`, `verify [--require]` and `convert`. `convert` re-encodes between
   openmodels formats without loading the model (the fingerprint is kept), and imports pickle and

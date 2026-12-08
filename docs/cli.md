@@ -2,13 +2,15 @@
 
 Installing openmodels adds an `openmodels` command (also `python -m openmodels`). It works on
 model files without writing Python: look inside a file before trusting it, check its
-fingerprint, rerun its verification rows, and convert between formats.
+fingerprint, rerun its verification rows, run it on data, and convert between formats.
 
 ```text
 openmodels inspect FILE [--json] [--estimators MODULE:ATTR] [--no-plugins]
 openmodels signature FILE [--estimators MODULE:ATTR] [--no-plugins]
 openmodels fingerprint FILE [--check]
 openmodels verify FILE [--json] [--require] [--estimators MODULE:ATTR] [--no-plugins]
+openmodels predict FILE DATA [-o OUT] [--method METHOD] [--id-column COL] [--no-header]
+                   [--no-check] [--no-verify] [--estimators MODULE:ATTR] [--no-plugins]
 openmodels convert INPUT OUTPUT [--from FMT] [--to FMT] [--canonical] [--trust-input]
                    [--estimators MODULE:ATTR] [--no-plugins]
 openmodels plugins [--load] [--json]
@@ -22,8 +24,8 @@ Every command has `--help`. The format of a file comes from its suffix (`.json`,
 | Code | Meaning |
 |---|---|
 | 0 | Success |
-| 1 | A check failed: `inspect` found a problem, a fingerprint differs, a verification output differs, or the file is invalid |
-| 2 | Usage error: bad arguments, a missing file, a missing optional package, or an input that needs `--trust-input` |
+| 1 | A check failed: `inspect` found a problem, a fingerprint differs, a verification output differs, the data doesn't fit the model (`predict`), or the file is invalid |
+| 2 | Usage error: bad arguments, a missing file, a file format it can't tell from the suffix, a method the model doesn't have, a missing optional package, or an input that needs `--trust-input` |
 
 So the commands work as CI checks, for example in a repository that stores models:
 
@@ -63,6 +65,49 @@ can't compute, or different (the file was edited): it passes only content it cou
 
 **`verify`** loads the model and reruns its [verification rows](verification.md). It exits 1
 when an output differs. A file without rows passes with a note, unless `--require` is given.
+
+**`predict`** runs the model on a data file and writes the results, so a model can be used
+from the shell or another language:
+
+```bash
+openmodels predict soil_oc.json spectra.csv                         # CSV on stdout
+openmodels predict soil_oc.json spectra.csv -o predictions.csv
+openmodels predict clf.json samples.csv --method predict_proba --id-column sample_id
+openmodels predict pca.json X.npy -o scores.npy                     # transform, for a transformer
+cat spectra.csv | openmodels predict soil_oc.json -                 # CSV on stdin
+```
+
+- **Loading.** As `verify`: the fingerprint is checked and the file's verification rows are
+  rerun, so a model that no longer reproduces its outputs never predicts (exit 1).
+  `--no-verify` skips the rows (the fingerprint is still checked), for a file that differs
+  slightly on this machine for a known reason.
+- **Data.** `.csv`, `.tsv`, `.npy` or `.parquet`, or `-` for CSV on stdin. CSV and TSV have a
+  header row unless `--no-header` is given. With pandas installed, CSV keeps column names and
+  types; without it, CSV must be numeric (empty cells and `NA` read as NaN). Parquet needs pandas
+  and pyarrow. Floats are read exactly. `--id-column COL` keeps a column out of the features
+  and copies it to the output, to join the results back.
+- **Check.** Before predicting, the data is checked against the model's [signature](format.md)
+  as `openmodels.check_input` does: the number of features, missing or extra columns, a shifted
+  or reversed spectral axis, text where numbers are expected. A problem exits 1, listing all of
+  them. Columns that are only in another order than the model's are put in its order, with a
+  note. `--no-check` skips the check (scikit-learn's own errors still apply).
+- **Methods.** `predict`, else `transform`, by default; `--method` chooses any of `predict`,
+  `predict_proba`, `predict_log_proba`, `decision_function`, `transform`, `inverse_transform`
+  and `score_samples` that the model has, and can be repeated (the columns are side by side).
+  A method it doesn't have is a usage error that lists those it has.
+- **Output.** CSV on stdout, or `-o` with `.csv`, `.tsv`, `.json`, `.npy` or `.parquet`. Floats
+  are written in their shortest form that reads back exactly. JSON is
+  `{"columns": [...], "rows": [[...], ...]}`, with NaN and infinities as `null`. `.npy` holds one
+  method's array, so it can't take several methods or `--id-column`. Columns are named:
+
+  | Method | Columns |
+  |---|---|
+  | `predict` | `prediction`; `prediction_0`, `prediction_1`, ... for several targets |
+  | `predict_proba`, `predict_log_proba` | `proba_<class>`, `log_proba_<class>`; `proba_<output>_<class>` for several outputs |
+  | `decision_function` | `decision` for two classes, else `decision_<class>` |
+  | `transform` | the model's `get_feature_names_out()` (`pca0`, `pca1`, ...), else `transform_0`, ... |
+  | `inverse_transform` | the names of the features it was fitted on, else `inverse_transform_0`, ... |
+  | `score_samples` | `score` |
 
 **`plugins`** lists installed estimator plugins from package metadata, without importing them.
 `--load` imports each one and lists its classes, exiting 1 if one fails to load.

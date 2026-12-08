@@ -296,6 +296,7 @@ Installing openmodels adds an `openmodels` command:
 openmodels inspect model.json            # what the file holds, without loading it
 openmodels fingerprint --check model.json
 openmodels verify model.json             # rerun the stored verification rows
+openmodels predict model.json data.csv -o predictions.csv   # run it on a data file
 openmodels convert model.json model.yaml
 openmodels convert model.joblib model.json --trust-input   # import a joblib/pickle you trust
 ```
