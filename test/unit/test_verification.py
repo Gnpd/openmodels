@@ -178,6 +178,41 @@ def test_warn_and_skip():
         _manager().deserialize(text, verify=False)
 
 
+def _set_outputs(doc):
+    doc["metadata"]["verification"]["outputs"] = "not a dict"
+
+
+def _set_inputs(doc):
+    doc["metadata"]["verification"]["inputs"] = {"garbage": True}
+
+
+def _set_rtol(doc):
+    doc["metadata"]["verification"]["rtol"] = "tight"
+
+
+@pytest.mark.parametrize("edit", [_set_outputs, _set_inputs, _set_rtol])
+def test_warn_covers_a_block_that_cant_be_run(edit):
+    """verify="warn" never raises for verification: a malformed block warns too, and the
+    model is returned. Without "warn" it's a VerificationError."""
+    text = _tamper(_manager().serialize(PLS, verify=SPECTRA[:3]), edit)
+    with pytest.warns(UserWarning, match="Can't verify"):
+        model = _manager().deserialize(text, verify="warn")
+    np.testing.assert_allclose(model.predict(SPECTRA[:3]), PLS.predict(SPECTRA[:3]))
+    with pytest.raises(VerificationError):
+        _manager().deserialize(text)
+
+
+def test_warn_covers_rows_that_need_pandas_when_it_is_missing(monkeypatch):
+    import sys
+
+    text = _manager().serialize(CLASSIFIER, verify=FRAME.iloc[:3])
+    monkeypatch.setitem(sys.modules, "pandas", None)
+    with pytest.warns(UserWarning, match="Can't verify.*pandas"):
+        _manager().deserialize(text, verify="warn")
+    with pytest.raises(VerificationError, match="pandas"):
+        _manager().deserialize(text)
+
+
 def test_verify_true_warns_when_there_is_nothing_to_verify():
     text = _manager().serialize(PLS)
     with pytest.warns(UserWarning, match="Nothing to verify"):

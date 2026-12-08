@@ -21,7 +21,7 @@ computes the same thing, because that also depends on where it's loaded:
 - **Upgrades.** The model was saved with scikit-learn 1.6 and is loaded with 1.9, where an
   attribute changed meaning. It loads without an error and predicts something else.
 - **Other environments.** It was fitted on a laptop and runs on a server, in a container or on an
-  Android device (ChemoSDK), with other numpy, BLAS or third-party package builds.
+  Android device, with other numpy, BLAS or third-party package builds.
 - **A bug in rebuilding an estimator.** A loaded copy that silently differs from the original.
 
 Verification answers "does this model, here, reproduce what it did when it was saved?".
@@ -72,6 +72,9 @@ The rows are stored with full precision, so the cost grows with the number of co
 | `True` | rerun; `VerificationError` if an output differs | load, and warn "nothing to verify" |
 | `"warn"` | rerun; warn if an output differs | load |
 | `False` | load without rerunning | load |
+
+Rows that can't be rerun (a malformed `metadata.verification`, or DataFrame rows without pandas
+installed) are a `VerificationError` too, or a warning with `"warn"`.
 
 ```text
 VerificationError: The loaded model doesn't reproduce the outputs stored in the file: predict

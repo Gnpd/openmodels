@@ -240,7 +240,9 @@ changing any coefficient, param or covered metadata changes it.
 
 **What's covered.** The whole document except four root `metadata` fields: `created_at`,
 `dependency_versions`, `producer_version` and `fingerprint` itself. User metadata (`title`,
-`description`, ...) is covered, so editing it by hand changes the fingerprint too.
+`description`, ...) is covered, so editing it by hand changes the fingerprint too. That's why
+user metadata must be JSON-compatible in every format: writers refuse a value JSON can't hold
+(a date, for example), even in YAML or msgpack.
 
 **How it's computed.**
 

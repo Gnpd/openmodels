@@ -365,7 +365,9 @@ class VerificationReport:
 
 
 def run_block(model: Any, block: Any) -> VerificationReport:
-    """Rerun a ``metadata.verification`` block on a loaded model."""
+    """Rerun a ``metadata.verification`` block on a loaded model. A block that can't be run
+    (malformed, or rows needing pandas when it's missing) raises `VerificationError`; a
+    method that fails or raises is a failure in the report."""
     if not isinstance(block, dict) or not isinstance(block.get("outputs"), dict):
         raise VerificationError("metadata.verification is malformed")
     try:
@@ -374,8 +376,13 @@ def run_block(model: Any, block: Any) -> VerificationReport:
         raise
     except Exception as e:
         raise VerificationError(f"Can't rebuild the verification rows: {e}") from e
-    rtol = float(block.get("rtol", DEFAULT_RTOL))
-    atol = block.get("atol")
+    try:
+        rtol = float(block.get("rtol", DEFAULT_RTOL))
+        atol = None if block.get("atol") is None else float(block["atol"])
+    except (TypeError, ValueError) as e:
+        raise VerificationError(
+            f"metadata.verification has a bad tolerance: {e}"
+        ) from e
     methods = []
     for method, expected in block["outputs"].items():
         entry: Dict[str, Any] = {"method": method}

@@ -86,6 +86,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A file edited by hand after it was saved (its metadata included) no longer loads: remove
   `metadata.fingerprint`, or load the original and save it again with the change. Computing the
   fingerprint costs about one more JSON encoding of the document on save and on load
+- User `metadata` must be JSON-compatible in every format, as the fingerprint covers it: a value
+  JSON can't hold (a `date`, for example), which YAML and msgpack used to store, now raises
+  `SerializationError` naming the key. Store dates as ISO strings
 
 ## [0.3.0] - 2026-12-06
 
