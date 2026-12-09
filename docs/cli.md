@@ -183,6 +183,4 @@ def register(subparsers):
 ```
 
 A plugin that fails to load or register is skipped with a warning; the other commands keep
-working. The optional `openmodels-hub` package adds model-store and Hub commands (`store`,
-`search`, `pull`, `push`, `login`, `logout`, `deploy`, `models`) this way, so openmodels itself does no network
-access. Without it, those commands say to install `openmodels[hub]`.
+working.

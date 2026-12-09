@@ -39,8 +39,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   unregistered classes now say whether the package is installed or declares a plugin.
   `openmodels plugins [--load]` lists them. See `docs/plugins.md`
 - **`openmodels.cli` entry-point group**: other packages add commands to `openmodels`. A plugin
-  that fails is skipped with a warning. `store`, `search`, `pull`, `push`, `login` and `deploy`,
-  when no plugin provides them, point to `pip install openmodels[hub]`
+  that fails is skipped with a warning
 
 - **Content fingerprint.** Every saved file stores `metadata.fingerprint = {"algorithm":
   "sha256", "value": ...}`: the SHA-256 of the document's canonical JSON, leaving out

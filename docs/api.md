@@ -61,7 +61,7 @@
 
 ```{eval-rst}
 .. automodule:: openmodels.cli
-   :members: main, ENTRY_POINT_GROUP, HUB_COMMANDS
+   :members: main, ENTRY_POINT_GROUP
 ```
 
 ## Fingerprint and canonical form

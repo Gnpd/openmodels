@@ -2,12 +2,10 @@
 The ``openmodels`` command line.
 
 Commands: ``inspect``, ``signature``, ``fingerprint``, ``verify``, ``predict``, ``convert`` and
-``plugins``. Other packages
-add commands through the ``openmodels.cli`` entry-point group: each entry point is a callable
-that receives the argparse subparsers object and adds its commands, setting ``func`` (a callable
-taking the parsed arguments and returning an exit code) with ``set_defaults``. This is how the
-optional ``openmodels-hub`` package adds ``store``, ``pull``, ``push`` and ``deploy`` without
-openmodels itself doing any network access.
+``plugins``. Other packages add commands through the ``openmodels.cli`` entry-point group: each
+entry point is a callable that receives the argparse subparsers object and adds its commands,
+setting ``func`` (a callable taking the parsed arguments and returning an exit code) with
+``set_defaults``.
 
 Exit codes: 0 success, 1 a check failed (a problem found, a verification difference, an invalid
 model file), 2 a usage error (bad arguments, a missing file, a missing optional package).
