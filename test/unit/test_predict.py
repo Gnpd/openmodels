@@ -129,6 +129,60 @@ def test_id_column_can_be_anywhere(tmp_path):
     assert data.ids == ["x", "y"]
 
 
+IDS = ["001", "NA", "12345678901234567890", ""]
+
+
+@pytest.mark.usefixtures("reader")
+@pytest.mark.parametrize("suffix", [".csv", ".json"])
+def test_ids_are_kept_as_written(tmp_path, suffix):
+    """pandas would read 001 as 1.0, NA as NaN and the barcode as a rounded float."""
+    text = "sid,a\n" + "".join(f"{sid},{i}\n" for i, sid in enumerate(IDS))
+    data = read_data(_write(tmp_path, "x.csv", text), id_column="sid")
+    assert data.ids == IDS
+    out = tmp_path / f"out{suffix}"
+    write_output(str(out), ["prediction"], [_values(data.X)], data.ids, "sid")
+    written = out.read_text(encoding="utf-8")
+    if suffix == ".json":
+        assert [row[0] for row in json.loads(written)["rows"]] == IDS
+    else:
+        assert [row[0] for row in _read_csv(written)[1:]] == IDS
+
+
+@pytest.mark.usefixtures("reader")
+def test_missing_values_still_read_as_nan_next_to_an_id_column(tmp_path):
+    data = read_data(_write(tmp_path, "x.csv", "sid,a,b\nNA,NA,1\n"), id_column="sid")
+    assert data.ids == ["NA"]
+    values = _values(data.X)
+    assert np.isnan(values[0, 0]) and values[0, 1] == 1
+
+
+@pytest.mark.usefixtures("reader")
+@pytest.mark.parametrize("text", ["a,b,c\n1,2,3,\n4,5,6,\n", "a,b,c\n1,2,3,\n4,5,6\n"])
+def test_a_trailing_delimiter_does_not_shift_columns(tmp_path, text):
+    data = read_data(_write(tmp_path, "x.csv", text))
+    assert data.columns == ["a", "b", "c"]
+    np.testing.assert_array_equal(_values(data.X), [[1, 2, 3], [4, 5, 6]])
+
+
+@pytest.mark.usefixtures("reader")
+def test_an_extra_value_is_an_error_not_a_dropped_value(tmp_path):
+    with pytest.raises(ValueError, match="more values than the header|3 values"):
+        read_data(_write(tmp_path, "x.csv", "a,b\n1,2,9\n"))
+
+
+@pytest.mark.usefixtures("reader")
+def test_a_byte_order_mark_is_dropped(tmp_path):
+    text = "﻿sid,a,b\ns1,1,2\n"
+    path = tmp_path / "x.csv"
+    path.write_bytes(text.encode("utf-8"))
+    for data in (
+        read_data(str(path), id_column="sid"),
+        read_data("-", id_column="sid", stdin=io.StringIO(text)),
+    ):
+        assert data.columns == ["a", "b"] and data.ids == ["s1"]
+        np.testing.assert_array_equal(_values(data.X), [[1, 2]])
+
+
 @pytest.mark.usefixtures("reader")
 def test_csv_without_header(tmp_path):
     data = read_data(_write(tmp_path, "x.csv", "1,2\n3,4\n"), header=False)
@@ -245,6 +299,19 @@ def test_usage_errors(tmp_path, name, kwargs, message):
 def test_empty_data(tmp_path, text, message):
     with pytest.raises((UsageError, ValueError), match=message):
         read_data(_write(tmp_path, "x.csv", text))
+
+
+@pytest.mark.usefixtures("reader")
+@pytest.mark.parametrize("text", ["", "\n\n", "sid,a\n"])
+def test_empty_data_with_an_id_column_is_a_usage_error(tmp_path, text):
+    with pytest.raises(UsageError, match="no rows to predict on"):
+        read_data(_write(tmp_path, "x.csv", text), id_column="sid")
+
+
+def test_line_numbers_count_blank_lines_without_pandas(tmp_path, monkeypatch):
+    monkeypatch.setattr(_predict, "_pandas", lambda: None)
+    with pytest.raises(ValueError, match="line 4: 1 values, expected 2"):
+        read_data(_write(tmp_path, "x.csv", "a,b\n\n1,2\n3\n"))
 
 
 def test_one_dimensional_npy_is_a_usage_error(tmp_path):

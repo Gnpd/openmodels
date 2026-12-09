@@ -10,6 +10,7 @@ import csv
 import json
 import math
 import sys
+import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, TextIO, Tuple
@@ -149,9 +150,29 @@ def _read_text(
     pd = _pandas()
     if pd is None:
         return _read_text_plain(text, source, delimiter, header, id_column)
-    frame = pd.read_csv(
-        text, sep=delimiter, header=0 if header else None, **_exact_floats(pd)
-    )
+    options: Dict[str, Any] = {
+        "sep": delimiter,
+        "header": 0 if header else None,
+        # Data rows ending with a delimiter would otherwise make the first column the
+        # index, shifting every value one column over; this drops the empty last field.
+        "index_col": False,
+        **_exact_floats(pd),
+    }
+    if id_column is not None:
+        # Ids as written: no guessed type (001 to 1.0, long barcodes losing digits) and
+        # no missing values (NA stays NA). An unknown name is ignored here, refused below.
+        options["converters"] = {id_column: str}
+    with warnings.catch_warnings():
+        # pandas warns, and drops the values, when a row has more fields than the header.
+        warnings.simplefilter("error", pd.errors.ParserWarning)
+        try:
+            frame = pd.read_csv(text, **options)
+        except pd.errors.ParserWarning:
+            raise ValueError(
+                f"{source}: some rows have more values than the header has names"
+            ) from None
+        except pd.errors.EmptyDataError:
+            raise UsageError(f"{source}: no rows to predict on") from None
     if not header:
         return Data(frame.to_numpy(), None, None)
     frame.columns = [str(c) for c in frame.columns]
@@ -185,24 +206,35 @@ def _from_frame(frame: Any, source: str, id_column: Optional[str]) -> Data:
 def _read_text_plain(
     text: Any, source: str, delimiter: str, header: bool, id_column: Optional[str]
 ) -> Data:
-    """CSV/TSV without pandas: numbers only, into a float array."""
+    """CSV/TSV without pandas: numbers only, into a float array. Read as pandas reads it: a
+    byte-order mark (Excel's "CSV UTF-8") is dropped, and so is an empty last field after a
+    trailing delimiter."""
     if isinstance(text, str):
-        with open(text, newline="", encoding="utf-8") as f:
-            rows = [row for row in csv.reader(f, delimiter=delimiter) if row]
+        with open(text, newline="", encoding="utf-8-sig") as f:
+            rows = _csv_rows(f, delimiter)
     else:
-        rows = [row for row in csv.reader(text, delimiter=delimiter) if row]
-    columns = [c.strip() for c in rows.pop(0)] if header and rows else None
-    width = len(columns) if columns is not None else (len(rows[0]) if rows else 0)
+        rows = _csv_rows(text, delimiter)
+    if rows and rows[0][1][0].startswith("﻿"):  # stdin isn't opened as utf-8-sig
+        rows[0][1][0] = rows[0][1][0][1:]
+    columns = [c.strip() for c in rows.pop(0)[1]] if header and rows else None
+    if not rows:
+        raise UsageError(f"{source}: no rows to predict on")
+    width = len(columns) if columns is not None else len(rows[0][1])
     ids: Optional[List[Any]] = None
     id_index: Optional[int] = None
     if id_column is not None:
-        assert columns is not None  # read_data refuses --id-column without a header
+        if columns is None:  # read_data refuses this first
+            raise UsageError(
+                "--id-column needs a header row to find the column by name"
+            )
         if id_column not in columns:
             raise UsageError(f"{source}: no column {id_column!r}; {_some(columns)}")
         id_index = columns.index(id_column)
         ids = []
     values = []
-    for line, row in enumerate(rows, start=2 if header else 1):
+    for line, row in rows:
+        if columns is not None and len(row) == width + 1 and not row[-1].strip():
+            row = row[:-1]
         if len(row) != width:
             raise ValueError(
                 f"{source}, line {line}: {len(row)} values, expected {width}"
@@ -217,6 +249,12 @@ def _read_text_plain(
         len(values), width - (id_index is not None)
     )
     return Data(X, columns, ids)
+
+
+def _csv_rows(f: Any, delimiter: str) -> List[Tuple[int, List[str]]]:
+    """The non-blank rows, each with the line it ends on (blank lines still count)."""
+    reader = csv.reader(f, delimiter=delimiter)
+    return [(reader.line_num, row) for row in reader if row]
 
 
 def _number(cell: str, source: str, line: int) -> float:
