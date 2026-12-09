@@ -8,6 +8,7 @@ and numeric CSV still work. It's imported only when a text or Parquet file is re
 
 import csv
 import datetime
+import io
 import json
 import math
 import os
@@ -220,14 +221,12 @@ def _read_text(
         "index_col": False,
         **_exact_floats(pd),
     }
-    if id_column is not None:
-        # Ids as written: no guessed type (001 to 1.0, long barcodes losing digits) and
-        # no missing values (NA stays NA). An unknown name is ignored here, refused below.
-        options["converters"] = {id_column: str}
     with warnings.catch_warnings():
         # pandas warns, and drops the values, when a row has more fields than the header.
         warnings.simplefilter("error", pd.errors.ParserWarning)
         try:
+            if id_column is not None:
+                text = _ids_as_written(pd, text, options, id_column)
             frame = pd.read_csv(text, **options)
         except pd.errors.ParserWarning:
             raise ValueError(
@@ -239,6 +238,39 @@ def _read_text(
         return Data(frame.to_numpy(), None, None)
     frame.columns = [str(c) for c in frame.columns]
     return _from_frame(frame, source, id_column)
+
+
+#: pandas' default missing-value strings, as documented for `read_csv` (its own list is
+#: private); used when pandas doesn't expose it.
+_PANDAS_NA = (
+    "", "#N/A", "#N/A N/A", "#NA", "-1.#IND", "-1.#QNAN", "-NaN", "-nan", "1.#IND",
+    "1.#QNAN", "<NA>", "N/A", "NA", "NULL", "NaN", "None", "n/a", "nan", "null",
+)  # fmt: skip
+
+
+def _ids_as_written(pd: Any, text: Any, options: Dict[str, Any], id_column: str) -> Any:
+    """Set `options` so the id column is read as written: as text (no guessed type: 001 to
+    1.0, long barcodes losing digits) and with no missing values (``NA`` stays ``NA``),
+    while the other columns keep pandas' missing values. `converters` can't do it: from
+    pandas 3.1, missing values are found before converters run. The header is read first, to
+    find the column's position (positions, as names can repeat); stdin is read into memory
+    for that. Returns what to read the data from. An unknown name is refused later.
+    """
+    if not isinstance(text, str):  # stdin can be read only once
+        text = io.StringIO(text.read())
+    names = list(
+        pd.read_csv(text, sep=options["sep"], nrows=0, index_col=False).columns
+    )
+    if not isinstance(text, str):
+        text.seek(0)
+    if id_column in names:
+        position = names.index(id_column)
+        defaults = getattr(getattr(pd, "_libs", None), "parsers", None)
+        na = sorted(getattr(defaults, "STR_NA_VALUES", _PANDAS_NA))
+        options["keep_default_na"] = False
+        options["na_values"] = {i: na for i in range(len(names)) if i != position}
+        options["dtype"] = {id_column: str}
+    return text
 
 
 def _exact_floats(pd: Any) -> Dict[str, str]:
