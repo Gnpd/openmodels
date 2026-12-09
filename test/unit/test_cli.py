@@ -15,7 +15,8 @@ import pandas as pd
 import pytest
 from sklearn.cross_decomposition import PLSRegression
 from sklearn.base import BaseEstimator, TransformerMixin
-from sklearn.linear_model import LogisticRegression
+from sklearn.decomposition import PCA
+from sklearn.linear_model import LinearRegression, LogisticRegression
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 
@@ -337,6 +338,56 @@ def test_predict_shifted_axis_exits_1(capsys, tmp_path):
     assert _run(capsys, "predict", model, good)[0] == 0
     code, _, err = _run(capsys, "predict", model, shifted)
     assert code == 1 and "the axis is shifted by -100" in err
+
+
+def test_predict_numeric_names_written_differently(capsys, tmp_path):
+    """Fitted on a DataFrame named 4000.0, ...: a header 4000, ... passes the axis check and
+    must reach scikit-learn with the model's names, which it compares as text."""
+    names = ["4000.0", "3999.0", "3998.0"]
+    fitted = LinearRegression().fit(
+        pd.DataFrame(SPECTRA[:, :3], columns=names), SPECTRA[:, 0]
+    )
+    model = tmp_path / "lr.json"
+    _manager().save(fitted, model)
+    written = _csv(tmp_path / "x.csv", SPECTRA[:3, :3], ["4000", "3999", "3998"])
+    code, out, err = _run(capsys, "predict", model, written)
+    assert code == 0, err
+    assert "renamed to the model's" in err and "'4000' for '4000.0'" in err
+    expected = fitted.predict(pd.DataFrame(SPECTRA[:3, :3], columns=names))
+    np.testing.assert_array_equal([float(r[0]) for r in _rows(out)[1:]], expected)
+    shifted = _csv(tmp_path / "s.csv", SPECTRA[:3, :3], ["3900", "3899", "3898"])
+    code, _, err = _run(capsys, "predict", model, shifted)
+    assert code == 1 and "the axis is shifted by -100" in err
+
+
+def test_predict_inverse_transform(capsys, tmp_path):
+    """inverse_transform takes the transformed space: PCA(2) on 3 features takes 2 columns."""
+    frame = pd.DataFrame(SPECTRA[:, :3], columns=["a", "b", "c"])
+    pca = PCA(2).fit(frame)
+    model = tmp_path / "pca.json"
+    _manager().save(pca, model)
+    scores = _csv(tmp_path / "scores.csv", pca.transform(frame[:5]), ["pca0", "pca1"])
+    code, out, err = _run(
+        capsys, "predict", model, scores, "--method", "inverse_transform"
+    )
+    assert code == 0, err
+    rows = _rows(out)
+    assert rows[0] == ["a", "b", "c"]
+    np.testing.assert_allclose(
+        [[float(v) for v in r] for r in rows[1:]],
+        pca.inverse_transform(pca.transform(frame[:5])),
+    )
+    code, _, err = _run(
+        capsys,
+        "predict",
+        model,
+        scores,
+        "--method",
+        "transform",
+        "--method",
+        "inverse_transform",
+    )
+    assert code == 2 and "run it on its own" in err
 
 
 def test_predict_checks_names_without_pandas(capsys, tmp_path, monkeypatch):

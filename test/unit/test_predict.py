@@ -466,6 +466,40 @@ class _Unnamed(TransformerMixin, BaseEstimator):
         return np.asarray(X)[:, :2]
 
 
+class _ListLabels(BaseEstimator):
+    """A custom estimator whose predict returns a plain list, not an array."""
+
+    def fit(self, X, y=None):
+        return self
+
+    def predict(self, X):
+        return ["a" if row[0] > 0.5 else "b" for row in np.asarray(X)]
+
+
+def test_a_list_of_labels_is_one_prediction_column():
+    columns, blocks = run(_ListLabels().fit(X3), X3, ["predict"])
+    assert columns == ["prediction"]
+    assert blocks[0].shape == (40, 1)
+    assert blocks[0][:, 0].tolist() == _ListLabels().predict(X3)
+
+
+def test_inverse_transform_runs_alone():
+    model = PCA(2).fit(X3)
+    assert choose_methods(model, ["inverse_transform"]) == ["inverse_transform"]
+    with pytest.raises(UsageError, match="run it on its own"):
+        choose_methods(model, ["transform", "inverse_transform"])
+
+
+def test_inverse_transform_data_is_not_checked_against_the_input():
+    model = PCA(2).fit(pd.DataFrame(X3, columns=["a", "b", "c"]))
+    scores = pd.DataFrame(model.transform(pd.DataFrame(X3, columns=["a", "b", "c"])))
+    data = _predict.Data(scores, ["pca0", "pca1"], None)
+    contract = {"inputs": {"n_features": 3, "feature_names": ["a", "b", "c"]}}
+    X, notes, problems = prepare(model, contract, data, ["inverse_transform"])
+    assert problems == [] and notes == []
+    assert isinstance(X, np.ndarray) and X.shape == (40, 2)
+
+
 def test_transform_without_names_is_numbered():
     assert run(_Unnamed().fit(X3), X3, ["transform"])[0] == [
         "transform_0",

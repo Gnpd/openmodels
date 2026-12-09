@@ -260,7 +260,7 @@ def _predict_with(args: argparse.Namespace, _predict: Any) -> int:
         args.data, header=not args.no_header, id_column=args.id_column
     )
     contract = None if args.no_check else signature(doc, serializer=serializer)
-    X, notes, problems = _predict.prepare(model, contract, data)
+    X, notes, problems = _predict.prepare(model, contract, data, methods)
     for note in notes:
         print(f"note: {note}", file=sys.stderr)
     if problems:

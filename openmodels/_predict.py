@@ -293,14 +293,23 @@ def _check_shape(X: Any, source: str) -> None:
 
 
 def prepare(
-    model: Any, contract: Optional[Dict[str, Any]], data: Data
+    model: Any,
+    contract: Optional[Dict[str, Any]],
+    data: Data,
+    methods: Sequence[str] = (),
 ) -> Tuple[Any, List[str], List[str]]:
     """Get `data` ready for `model`. Returns ``(X, notes, problems)``.
 
     With a `contract` (the model's `signature`), the data is checked with `check_input`, and
     the header's names too when the data was read without pandas. Columns that are only in
     another order than the model's are put in its order, with a note, as data files often
-    list columns differently. Without a contract (``--no-check``) nothing is checked.
+    list columns differently. Names that differ from the model's only in how a number is
+    written (``4000`` and ``4000.0``, a spectral axis) are renamed to the model's, with a
+    note. Without a contract (``--no-check``) nothing is checked.
+
+    ``inverse_transform`` (alone: `choose_methods` refuses to mix it) takes data in the
+    transformed space, which the model's input contract doesn't describe: it isn't checked,
+    and is given as an array.
 
     A model fitted on an array (no ``feature_names_in_``, e.g. a spectral model whose axis
     was declared with ``feature_names``) is given an array, so scikit-learn doesn't warn
@@ -311,6 +320,10 @@ def prepare(
     X, columns = data.X, data.columns
     notes: List[str] = []
     problems: List[str] = []
+    if "inverse_transform" in methods:
+        contract = None
+        if hasattr(X, "columns"):
+            X = X.to_numpy()
     if contract is not None:
         inputs = contract.get("inputs")
         expected = inputs.get("feature_names") if isinstance(inputs, dict) else None
@@ -337,11 +350,40 @@ def prepare(
             and isinstance(expected, list)
         ):
             problems.extend(_name_problems(columns, expected))
+        if not problems:
+            X = _same_axis_names(model, X, notes)
     if hasattr(X, "columns") and not hasattr(model, "feature_names_in_"):
         X = X.to_numpy()
     if isinstance(X, np.ndarray):
         X = np.ascontiguousarray(X)  # see _row_major
     return X, notes, problems
+
+
+def _same_axis_names(model: Any, X: Any, notes: List[str]) -> Any:
+    """`X` with the model's own column names, when they differ only as numbers written
+    differently: the check compares them as an axis, but scikit-learn compares the text.
+    """
+    from .contract import _as_axis, _axis_problems
+
+    names_in = getattr(model, "feature_names_in_", None)
+    if not hasattr(X, "columns") or names_in is None:
+        return X
+    got, expected = [str(c) for c in X.columns], [str(n) for n in names_in]
+    if got == expected:
+        return X
+    got_axis, expected_axis = _as_axis(got), _as_axis(expected)
+    if (
+        got_axis is None
+        or expected_axis is None
+        or _axis_problems(got_axis, expected_axis)
+    ):
+        return X
+    i = next(i for i, (g, e) in enumerate(zip(got, expected)) if g != e)
+    notes.append(
+        "the column names are the model's axis written differently "
+        f"({got[i]!r} for {expected[i]!r}, ...); renamed to the model's"
+    )
+    return X.set_axis(list(names_in), axis=1)
 
 
 # _row_major: pandas hands back column-major (Fortran-order) arrays, and BLAS can round a
@@ -362,7 +404,9 @@ def available_methods(model: Any) -> List[str]:
 
 def choose_methods(model: Any, requested: Optional[Sequence[str]] = None) -> List[str]:
     """The methods to run: `requested` (in order, once each), else ``predict``, else
-    ``transform``. Raises `UsageError` naming the available methods otherwise."""
+    ``transform``. Raises `UsageError` naming the available methods otherwise, and for
+    ``inverse_transform`` with other methods: it takes other data (the transformed space).
+    """
     available = available_methods(model)
     listed = ", ".join(available) or "none"
     if not requested:
@@ -382,6 +426,11 @@ def choose_methods(model: Any, requested: Optional[Sequence[str]] = None) -> Lis
             )
         if method not in chosen:
             chosen.append(method)
+    if "inverse_transform" in chosen and len(chosen) > 1:
+        raise UsageError(
+            "inverse_transform takes data in the transformed space, the other methods take "
+            "the model's input: run it on its own"
+        )
     return chosen
 
 
@@ -408,7 +457,11 @@ def run(
 
 
 def _named_block(model: Any, method: str, output: Any) -> Tuple[List[str], np.ndarray]:
-    if isinstance(output, list):  # one array per output of a multi-output classifier
+    if (
+        isinstance(output, list)
+        and output
+        and all(getattr(part, "ndim", 0) >= 1 for part in output)
+    ):  # one array per output of a multi-output classifier, not a list of labels
         all_classes = getattr(model, "classes_", None)
         names: List[str] = []
         parts = []
