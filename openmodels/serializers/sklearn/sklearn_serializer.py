@@ -31,6 +31,7 @@ from typing import (
 )
 import numpy as np
 import inspect
+from importlib.util import find_spec
 
 
 import sklearn
@@ -73,6 +74,8 @@ from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see bel
     check_package_versions,
     resolve_package_version,
 )
+from openmodels import plugins as _plugins
+from openmodels._documents import iter_nodes
 from openmodels.serializers._registry import ClassRegistry, package_of as _package_of
 from openmodels.serializers.base import UnsupportedValueError
 from openmodels.serializers.mixins.numpy import NumpySerializerMixin
@@ -169,6 +172,14 @@ class SklearnSerializer(
         without ``estimator_package`` (format v1-v3) resolve by bare name, where the custom
         class wins.
 
+    discover_plugins : bool, default=True
+        Use classes from installed estimator plugins: packages declaring an
+        ``openmodels.estimators`` entry point (see `openmodels.plugins`). A plugin is
+        imported only when a file names a class from its package, at most once per process,
+        and only registers classes of its own package; ``custom_estimators`` take precedence.
+        Files without ``estimator_package`` (format v1-v3) don't use plugins. Pass False to
+        load only scikit-learn and ``custom_estimators`` classes.
+
     trusted_function_modules : iterable of str, optional
         Modules (and their submodules) from which deserialization may import and return
         functions referenced by the file, e.g. the ``func`` of a ``FunctionTransformer``.
@@ -226,6 +237,7 @@ class SklearnSerializer(
         ] = None,
         trusted_function_modules: Iterable[str] = (),
         include_training_state: bool = False,
+        discover_plugins: bool = True,
     ):
         if not isinstance(include_training_state, bool):
             raise TypeError(
@@ -233,6 +245,14 @@ class SklearnSerializer(
                 f"{include_training_state!r}"
             )
         self._include_training_state = include_training_state
+        if not isinstance(discover_plugins, bool):
+            raise TypeError(
+                f"discover_plugins must be True or False, got {discover_plugins!r}"
+            )
+        self._discover_plugins = discover_plugins
+        # Plugin packages already looked up by this serializer, and their load errors.
+        self._plugins_used: Set[str] = set()
+        self._plugin_errors: Dict[str, str] = {}
         self._registry = ClassRegistry(
             ALL_ESTIMATORS, custom_estimators, base_class=BaseEstimator
         )
@@ -282,8 +302,7 @@ class SklearnSerializer(
                 )
             if cls is None:
                 raise UnsupportedEstimatorError(
-                    f"{package}.{name} is not registered; install '{package}' and pass it "
-                    f"via custom_estimators"
+                    self._unregistered_message(package, name)
                 )
             return cls
 
@@ -298,6 +317,139 @@ class SklearnSerializer(
                 UserWarning,
             )
         return cls
+
+    # --- Plugins ---
+    def _use_plugin(self, package: str) -> None:
+        """Register the classes of `package`'s installed plugin (imports it). Only called
+        for a package `_plugin_on_load` accepts."""
+        self._plugins_used.add(package)
+        pairs, error = _plugins.load(package, BaseEstimator)
+        if error:
+            self._plugin_errors[package] = error
+        for _, cls in pairs:
+            self._registry.add_plugin_class(cls)
+        if pairs:
+            self._custom_packages.add(package)
+
+    def _use_plugins_for(self, data: Any) -> None:
+        """Load the plugins for every package the document's estimators name, before
+        anything is built (so the plugins' functions are trusted wherever they appear).
+        """
+        for package in sorted(self._plugin_packages_on_load(data)):
+            self._use_plugin(package)
+
+    def _plugin_packages_on_load(self, data: Any) -> Set[str]:
+        """Packages whose installed plugin loading `data` would import first (not imported
+        yet), without importing anything: what `_use_plugins_for` loads, and what
+        `openmodels.inspect` checks the file's functions against."""
+        if not self._discover_plugins:
+            return set()
+        return {p for p in self._recorded_packages(data) if self._plugin_on_load(p)}
+
+    @staticmethod
+    def _recorded_packages(data: Any) -> Set[str]:
+        """The "estimator_package" every estimator node in `data` records."""
+        return {
+            node["estimator_package"]
+            for node in iter_nodes(data)
+            if isinstance(node.get("estimator_package"), str)
+        }
+
+    def _unregistered_message(self, package: str, name: str) -> str:
+        if package in self._plugin_errors:
+            return f"{package}.{name} can't be loaded: {self._plugin_errors[package]}"
+        if self._discover_plugins and package in _plugins.available():
+            if package in self._plugins_used:
+                return (
+                    f"{package}.{name} isn't provided by the installed plugin "
+                    f"{_plugins.describe(package)}; the file may need another version of "
+                    f"'{package}' (see metadata.packages)"
+                )
+            return f"{package}.{name} is not registered"
+        try:
+            installed = find_spec(package) is not None
+        except (ImportError, ValueError):
+            installed = False
+        if not installed:
+            return (
+                f"{package}.{name} is not registered: '{package}' isn't installed. "
+                f"Install it, then pass it via custom_estimators if it doesn't declare an "
+                f"openmodels plugin"
+            )
+        return (
+            f"{package}.{name} is not registered; '{package}' declares no openmodels plugin"
+            f"{'' if self._discover_plugins else ' (plugin discovery is off)'}, so pass "
+            f"it via custom_estimators"
+        )
+
+    def _registered_class(self, data: Dict[str, Any]) -> Optional[Type]:
+        """The class an estimator node would load as, or None if it wouldn't resolve. Quiet
+        (no ambiguity warning) and imports nothing. Used by `openmodels.signature`."""
+        warned = set(self._ambiguity_warned)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                return self._resolve_class(data)
+        except Exception:
+            return None
+        finally:
+            self._ambiguity_warned = warned
+
+    def _class_status(self, data: Dict[str, Any]) -> Dict[str, Any]:
+        """How an estimator node's class would resolve on load, without building anything:
+        ``{"resolved_package": str or None, "problem": str or None, "ambiguous": bool}``.
+        `ambiguous` is True for a node without "estimator_package" whose class name more than
+        one registered package provides (the bare name picks one, custom classes winning).
+        Used by `openmodels.inspect`."""
+        name = data.get("estimator_class")
+        status: Dict[str, Any] = {
+            "resolved_package": None,
+            "problem": None,
+            "ambiguous": False,
+            "plugin": None,
+        }
+        if not isinstance(name, str):
+            status["problem"] = "estimator_class isn't a string"
+            return status
+        if name in NOT_SUPPORTED_ESTIMATORS:
+            status["problem"] = f"Unsupported estimator class: {name}"
+            return status
+        warned = set(self._ambiguity_warned)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                cls = self._resolve_class(data)
+        except UnsupportedEstimatorError as e:
+            package = data.get("estimator_package")
+            if self._plugin_on_load(package):
+                # Not imported here: an installed plugin provides the package on load.
+                status["resolved_package"] = package
+                status["plugin"] = self._plugin_label(str(package))
+            else:
+                status["problem"] = str(e)
+            return status
+        finally:
+            self._ambiguity_warned = warned
+        status["resolved_package"] = _package_of(cls)
+        status["ambiguous"] = data.get(
+            "estimator_package"
+        ) is None and self._registry.is_ambiguous(name)
+        return status
+
+    def _plugin_on_load(self, package: Any) -> bool:
+        """Whether an installed, not yet imported plugin would provide `package` on load."""
+        if (
+            not isinstance(package, str)
+            or not self._discover_plugins
+            or package == "sklearn"
+            or package in self._plugins_used
+        ):
+            return False
+        return package in _plugins.available()
+
+    @staticmethod
+    def _plugin_label(package: str) -> Optional[str]:
+        return _plugins.describe(package)
 
     # The scikit-learn version check (a warning, see _estimators.check_sklearn_version).
     _check_version = staticmethod(check_sklearn_version)
@@ -491,29 +643,23 @@ class SklearnSerializer(
     # subclasses) can replace it.
     _resolve_package_version = staticmethod(resolve_package_version)
 
-    def _collect_package_names(self, serialized: Any, names: Set[str]) -> None:
+    def _package_names(self, serialized: Any) -> Set[str]:
         """
-        Recursively walk an already-serialized estimator dict (params/attributes, however
-        deeply nested) and collect the top-level package name of every estimator class found
-        in it, from each node's own "estimator_package" - this is what lets a composite
-        estimator mixing packages (e.g. a scikit-learn `Pipeline` with a third-party step)
-        report every package involved, not just the outermost one. Nodes without the field
-        fall back to the bare-name class registry.
+        The top-level package of every estimator class in an already-serialized estimator
+        dict, however deeply nested, from each node's own "estimator_package": this is what
+        lets a composite estimator mixing packages (e.g. a scikit-learn `Pipeline` with a
+        third-party step) report every package involved, not just the outermost one. Nodes
+        without the field fall back to the bare-name class registry.
         """
-        if isinstance(serialized, dict):
-            estimator_class = serialized.get("estimator_class")
-            if estimator_class is not None:
-                package = serialized.get("estimator_package")
-                if package is None:
-                    cls = self._by_name.get(estimator_class)
-                    package = _package_of(cls) if cls is not None else None
-                if package is not None:
-                    names.add(package)
-            for value in serialized.values():
-                self._collect_package_names(value, names)
-        elif isinstance(serialized, (list, tuple)):
-            for item in serialized:
-                self._collect_package_names(item, names)
+        names: Set[str] = set()
+        for node in iter_nodes(serialized):
+            package = node.get("estimator_package")
+            if package is None:
+                cls = self._by_name.get(node["estimator_class"])
+                package = _package_of(cls) if cls is not None else None
+            if package is not None:
+                names.add(package)
+        return names
 
     def serialize(self, model: BaseEstimator) -> Dict[str, Any]:
         """
@@ -550,8 +696,7 @@ class SklearnSerializer(
         serialized_estimator = self._serialize_core(model)
 
         # The domain package is always a dependency, even when no class in the tree is its own.
-        package_names: Set[str] = {"sklearn"}
-        self._collect_package_names(serialized_estimator, package_names)
+        package_names = {"sklearn"} | self._package_names(serialized_estimator)
         packages = {
             name: self._resolve_package_version(name) for name in sorted(package_names)
         }
@@ -612,6 +757,7 @@ class SklearnSerializer(
         check_format_version(format_version)
 
         self._ambiguity_warned = set()
+        self._use_plugins_for(data)
         return self._deserialize_core(data)
 
     def _deserialize_core(self, data: Dict[str, Any]) -> BaseEstimator:

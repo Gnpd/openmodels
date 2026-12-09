@@ -16,6 +16,13 @@ reproduction steps, impact) so we can assess and respond quickly.
 
 ## Deserialization Safety
 
+Before loading a file from someone else, `openmodels.inspect(path)` reports which classes and
+functions it references and whether they'd be accepted, without importing anything the file
+names or building any object (pickle excepted: it can't be read without running it).
+
+A file saved with `verify=rows` (self-verifying files) contains those rows in plain form. Treat it
+like the data it was given: use synthetic or anonymized rows for a model you share.
+
 OpenModels ships four output formats with very different trust requirements:
 
 - **JSON** (`format_name="json"`, the default): the serialized payload is plain data

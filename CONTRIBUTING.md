@@ -44,6 +44,7 @@ openmodels/serializers/
     ├── sklearn_serializer.py  # SklearnSerializer: estimators and orchestration
     ├── mixins/                # one mixin per family of scikit-learn types
     ├── _estimators.py         # built-in estimator registry, tested versions
+    ├── _custom_estimator.py   # custom_estimators, via _registry, bound to BaseEstimator
     ├── _attributes.py         # which fitted attributes are saved
     ├── _load_hooks.py         # what runs on an estimator after loading, in order
     └── _state_validation.py, _tree_validation.py

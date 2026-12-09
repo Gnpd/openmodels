@@ -50,6 +50,10 @@ Check out the {doc}`getting_started` guide for a full walkthrough.
 getting_started
 supported_models
 estimator_checks
+inspect
+verification
+cli
+plugins
 format
 api
 ```

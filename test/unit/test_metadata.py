@@ -101,6 +101,88 @@ def test_save_accepts_optional_metadata(tmp_path):
     assert np.array_equal(model.predict(X), loaded_model.predict(X))
 
 
+@pytest.mark.parametrize("format_name", ["json", "yaml", "msgpack", "pickle"])
+def test_metadata_must_be_json_compatible_in_every_format(format_name):
+    """The fingerprint hashes canonical JSON, so a date (fine in YAML) gets a clear error
+    naming the key instead of an encoder traceback, whatever the format."""
+    from datetime import date
+
+    from openmodels.exceptions import SerializationError
+
+    model, _ = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    with pytest.raises(SerializationError, match=r"metadata\['trained'\].*ISO string"):
+        manager.serialize(
+            model,
+            format_name=format_name,
+            metadata={"title": "ok", "trained": date(2024, 1, 1)},
+        )
+
+
+@pytest.mark.parametrize(
+    "key, hint",
+    [
+        ("inputs", "input_example= or feature_names="),
+        ("verification", "verify="),
+        ("fingerprint", "computed on save"),
+    ],
+)
+def test_reserved_metadata_keys_are_refused(key, hint):
+    """openmodels writes and reads these: a user `inputs` gave an unchecked contract (more
+    feature names than features), and a user `verification` a file that failed to load.
+    """
+    from openmodels.exceptions import SerializationError
+
+    model, X = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    with pytest.raises(
+        SerializationError, match=rf"metadata\['{key}'\] is reserved.*{hint}"
+    ):
+        manager.serialize(
+            model, metadata={"title": "ok", key: {}}, feature_names=["a", "b"]
+        )
+
+
+@pytest.mark.parametrize("format_name", ["json", "yaml", "msgpack"])
+@pytest.mark.parametrize(
+    "metadata, where",
+    [
+        ({"scores": {1: 0.9}}, r"metadata\['scores'\]: key 1 \(int\)"),
+        ({"flags": {True: "x"}}, r"metadata\['flags'\]: key True \(bool\)"),
+        ({"runs": [{"ok": 1}, {None: 2}]}, r"metadata\['runs'\]\[1\]: key None"),
+        ({"m": {1: "a", "1": "b"}}, r"metadata\['m'\]: key 1"),
+        ({5: "top"}, r"metadata: key 5"),
+    ],
+)
+def test_metadata_keys_must_be_strings(format_name, metadata, where):
+    """JSON turns a non-string key into a string, YAML keeps it, and msgpack kept it but
+    refused it on load: an int key made a msgpack file that couldn't be loaded."""
+    from openmodels.exceptions import SerializationError
+
+    model, _ = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    with pytest.raises(SerializationError, match=where + r".*must be strings"):
+        manager.serialize(model, format_name=format_name, metadata=metadata)
+
+
+def test_metadata_must_be_a_dict():
+    from openmodels.exceptions import SerializationError
+
+    model, _ = get_fitted_model()
+    with pytest.raises(SerializationError, match="metadata must be a dict, got list"):
+        SerializationManager(SklearnSerializer()).serialize(model, metadata=["title"])
+
+
+@pytest.mark.parametrize("format_name", ["yaml", "msgpack"])
+def test_json_compatible_metadata_round_trips_in_other_formats(format_name):
+    model, X = get_fitted_model()
+    manager = SerializationManager(SklearnSerializer())
+    metadata = {"trained": "2024-01-01", "tags": ["a", "b"], "score": 0.9, "x": None}
+    data = manager.serialize(model, format_name=format_name, metadata=metadata)
+    loaded = manager.deserialize(data, format_name=format_name)
+    assert np.array_equal(model.predict(X), loaded.predict(X))
+
+
 def test_deserialize_old_flat_format_still_works():
     model, X = get_fitted_model()
     serialized = SklearnSerializer().serialize(model)

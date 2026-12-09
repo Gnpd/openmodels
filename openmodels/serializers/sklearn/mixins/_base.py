@@ -2,15 +2,16 @@
 
 from typing import Any, Callable, Dict, Set, Tuple
 
+import sklearn.utils.fixes
+
 from openmodels.serializers.base import SerializerMixin
 
 
 def _denied_sklearn_functions() -> Tuple[Any, ...]:
     """scikit-learn functions never loaded, in modules that are otherwise allowed:
     extracting an archive to a path. Missing ones (other scikit-learn versions) are
-    skipped."""
-    import sklearn.utils.fixes
-
+    skipped. (Imported at module level: `openmodels.inspect` checks functions without any
+    import.)"""
     func = getattr(sklearn.utils.fixes, "tarfile_extractall", None)
     return (func,) if func is not None else ()
 

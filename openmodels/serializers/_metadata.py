@@ -50,7 +50,36 @@ import scipy  # type: ignore
 # "set"/"frozenset" (a sorted list, or {"set": [types]} when its elements need restoring); the "csr_matrix" tag gains "format", "container" and, for
 # BSR, "blocksize", and holds any 2-D SciPy sparse matrix or array. v4 readers warn, load the
 # new tags' values as their saved JSON, and sparse values as csr_matrix.
-OPENMODELS_FORMAT_VERSION = 4.1
+# v4.2 (openmodels 0.4.0): same layout as v4.1, plus the "fingerprint" metadata key
+# ({"algorithm": "sha256", "value": hex}), the SHA-256 of the document's canonical JSON
+# without its volatile metadata fields (openmodels.integrity). Readers from 0.4.0 check it on
+# load; older readers warn about the newer version and ignore the key.
+OPENMODELS_FORMAT_VERSION = 4.2
+
+
+#: Root metadata keys openmodels writes itself since format 4.2. Before 4.2, user metadata
+#: was merged into the same object and nothing reserved these names, so in an older file
+#: they're the user's own: `openmodels_metadata` leaves them out.
+KEYS_SINCE_4_2 = ("fingerprint", "inputs", "verification")
+
+
+def openmodels_metadata(doc: Any) -> Dict[str, Any]:
+    """The document's root ``metadata``, without `KEYS_SINCE_4_2` unless the file is format
+    4.2 or newer: what openmodels itself means by those keys. Empty when there's no
+    ``metadata`` object (format 1, or not a document). Read the fingerprint, verification
+    rows and declared inputs through this, never from ``doc["metadata"]`` directly.
+    """
+    metadata = doc.get("metadata") if isinstance(doc, dict) else None
+    if not isinstance(metadata, dict):
+        return {}
+    version = metadata.get("openmodels_format_version")
+    if (
+        isinstance(version, (int, float))
+        and not isinstance(version, bool)
+        and version >= 4.2
+    ):
+        return metadata
+    return {k: v for k, v in metadata.items() if k not in KEYS_SINCE_4_2}
 
 
 def openmodels_version() -> str:

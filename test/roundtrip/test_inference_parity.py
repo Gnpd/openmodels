@@ -21,6 +21,7 @@ not only what methods are called with, so they're compared on their own:
 
 import copy
 import inspect
+import json
 from functools import lru_cache
 from types import SimpleNamespace
 from typing import Any, Callable, Dict
@@ -32,6 +33,8 @@ from sklearn.base import is_classifier, is_regressor
 from sklearn.linear_model import LogisticRegression
 from sklearn.utils import get_tags
 
+import openmodels
+from openmodels.exceptions import SerializationError
 from openmodels.core import SerializationManager
 from openmodels.format_registry import FormatRegistry
 from openmodels.serializers.sklearn.sklearn_serializer import (
@@ -271,6 +274,94 @@ def test_inference_parity_sparse(name, format_name):
 @pytest.mark.parametrize("name", MULTICLASS_NAMES)
 def test_inference_parity_multiclass(name, format_name):
     _assert_parity(name, format_name, "multiclass")
+
+
+@pytest.mark.parametrize("name", ESTIMATOR_NAMES)
+def test_inspect_finds_no_problems(name):
+    """`openmodels.inspect` on every estimator's file: nothing reported that would stop it
+    loading (which the parity tests show it does), and the root is the estimator itself.
+    """
+    pristine, _ = _fitted(name, "dense")
+    data = SerializationManager(SklearnSerializer()).serialize(pristine, "json")
+    report = openmodels.inspect(data)
+    assert report.ok, f"{name}: {report.problems}"
+    assert report.tree["estimator_class"] == type(pristine).__name__
+    assert report.fingerprint["matches"] is True
+    json.dumps(report.to_dict())  # plain data
+
+
+_TASKS = {
+    "classifier": "classification",
+    "regressor": "regression",
+    "clusterer": "clustering",
+    "outlier_detector": "outlier_detection",
+    "density_estimator": "density_estimation",
+}
+
+
+@pytest.mark.parametrize("name", ESTIMATOR_NAMES)
+def test_signature_derived_from_the_file_matches_the_model(name):
+    """`openmodels.signature`, read from every estimator's file, agrees with the fitted model:
+    its feature count, classes and task; every method it lists exists, and every method the
+    model has is listed (as always or conditionally available). The training data passes
+    `check_input`."""
+    from sklearn.utils import get_tags
+
+    from openmodels.contract import SIGNATURE_METHODS
+
+    pristine, data = _fitted(name, "dense")
+    text = SerializationManager(SklearnSerializer()).serialize(pristine)
+    sig = openmodels.signature(text)
+    assert sig["fitted"] is True, name
+    inputs, outputs = sig.get("inputs", {}), sig.get("outputs", {})
+
+    n_features = getattr(pristine, "n_features_in_", None)
+    if isinstance(n_features, int):
+        assert inputs.get("n_features") == n_features, name
+    classes = getattr(pristine, "classes_", None)
+    if isinstance(classes, np.ndarray) and classes.ndim == 1:
+        assert outputs.get("classes") == classes.tolist(), name
+    estimator_type = get_tags(pristine).estimator_type
+    if estimator_type in _TASKS:
+        assert outputs.get("task") == _TASKS[estimator_type], name
+
+    listed = set(outputs.get("methods", []))
+    possible = listed | set(outputs.get("conditional_methods", []))
+    for method in SIGNATURE_METHODS:
+        has = callable(getattr(pristine, method, None))
+        if method in listed:
+            assert has, f"{name}: lists {method}, which the model doesn't have"
+        if has:
+            assert method in possible, f"{name}: has {method}, not listed"
+
+    if data.X is not None and getattr(data.X, "ndim", 0) == 2:
+        assert openmodels.check_input(sig, data.X) == []
+
+
+@pytest.mark.parametrize("format_name", FORMATS)
+@pytest.mark.parametrize("name", ESTIMATOR_NAMES)
+def test_self_verifying_file_verifies(name, format_name):
+    """Every estimator saved with 5 of its training rows as verification rows reproduces its
+    outputs after loading, in every format: the default tolerance holds and no verified method
+    is random. Estimators none of whose methods run on plain rows store nothing to verify.
+    """
+    pristine, data = _fitted(name, "dense")
+    rows = data.X[:5] if data.X is not None else None
+    if rows is None:
+        pytest.skip("no sample rows")
+    manager = SerializationManager(SklearnSerializer())
+    try:
+        text = manager.serialize(copy.deepcopy(pristine), format_name, verify=rows)
+    except SerializationError as e:
+        # Inputs that aren't arrays of numbers or strings (dicts, ragged label lists), or
+        # no method that runs on plain rows: nothing to verify.
+        unverifiable = ("none of the model's methods ran", "can't be stored", "aren't")
+        assert any(u in str(e) for u in unverifiable), f"{name}: {e}"
+        pytest.skip("not verifiable with plain rows")
+    if format_name != "pickle":  # verify() reads only data formats
+        report = openmodels.verify(text, format_name=format_name)
+        assert report.verified and report.ok, f"{name}: {report.failures()}"
+    manager.deserialize(text, format_name, verify=True)  # raises if outputs differ
 
 
 def _assert_parity(name: str, format_name: str, case: str) -> None:

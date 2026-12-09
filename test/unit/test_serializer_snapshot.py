@@ -272,10 +272,18 @@ def _environment():
 
 def _canonical(data):
     """The saved dict as sorted JSON, without what changes on every save or release: the
-    creation time and the version strings. Package names and the format version stay."""
+    creation time and the version strings. Package names stay. The format version is left
+    out too: test_format_version.py pins it, and a minor bump (4.1 -> 4.2 added only the
+    `fingerprint` metadata key, which the manager writes, not the serializer) mustn't
+    invalidate snapshots whose layout is unchanged."""
     data = json.loads(json.dumps(data))
     meta = data.get("metadata", {})
-    for key in ("created_at", "producer_version", "domain_version"):
+    for key in (
+        "created_at",
+        "producer_version",
+        "domain_version",
+        "openmodels_format_version",
+    ):
         meta.pop(key, None)
     meta.pop("dependency_versions", None)
     if isinstance(meta.get("packages"), dict):

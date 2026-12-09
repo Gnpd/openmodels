@@ -31,6 +31,9 @@ dynamic = ["dependencies"]
 msgpack = ["msgpack (>=1.0,<2.0)"]
 yaml = ["PyYAML (>=6.0,<7.0)"]
 
+[project.scripts]
+openmodels = "openmodels.cli:main"
+
 [project.urls]
 Homepage = "https://gnpd.github.io/openmodels/"
 Repository = "https://github.com/Gnpd/openmodels"
@@ -51,6 +54,7 @@ pytest = "^9.0.3"
 pre-commit = "^3.7.1"
 black = "^26.3.1"
 flake8 = "^7.1.1"
+flake8-print = "^5.0"
 pytest-cov = "^7.0.0"
 pytest-xdist = "^3.8"
 msgpack = "^1.0"

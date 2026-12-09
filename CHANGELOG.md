@@ -5,6 +5,110 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- **`openmodels predict MODEL DATA`**: runs a model on a data file from the shell. Loads it as
+  `verify` does (fingerprint checked, verification rows rerun; `--no-verify` skips the rows),
+  checks the data against its signature first (`--no-check` skips it; columns only in another
+  order are reordered, and an axis written differently, `4000` for `4000.0`, is renamed), and
+  writes the results with named columns (`prediction`, `proba_<class>`,
+  `decision_<a>_vs_<b>` for one-vs-one, ...). Reads `.csv`, `.tsv`, `.npy`, `.parquet` or CSV on
+  stdin, writes CSV on stdout or `.csv`, `.tsv`, `.json`, `.npy`, `.parquet`; `--method`
+  (repeatable; `inverse_transform` runs alone, on data in the transformed space),
+  `--id-column` (values kept as written), `--no-header`. Text is UTF-8 with `
+` line ends, on
+  stdout too; files are written whole or not at all, and never over the model or the data.
+  Option errors are reported before the model is read. pandas is optional (needed for text
+  columns and Parquet). See `docs/cli.md`
+- **`openmodels` command line** (also `python -m openmodels`): `inspect`, `signature`,
+  `fingerprint [--check]`, `verify [--require]` and `convert`. `convert` re-encodes between
+  openmodels formats without loading the model (the fingerprint is kept), and imports pickle and
+  joblib files with `--trust-input`, and skops files (`pip install skops`). `--estimators
+  MODULE:ATTR` registers third-party estimators (a list of pairs, a dict, or a function returning
+  one). `fingerprint --check` passes only a fingerprint it could verify. Exit codes: 0 success, 1
+  a check failed, 2 usage error. See `docs/cli.md`
+- **Estimator plugins** (`openmodels.estimators` entry points): a package registers its
+  estimators once, and files using them load without `custom_estimators` (or `--estimators`)
+  when it's installed. Loaded lazily, only when a file names a class of the plugin's package
+  (`estimator_package`), at most once per process; a plugin only registers its own package's
+  classes; `custom_estimators` win; a broken plugin is a warning naming it. Files from format
+  1-3 don't use plugins. `SklearnSerializer(discover_plugins=False)` and `--no-plugins` turn it
+  off. `inspect` reports classes a plugin will provide without importing it, and errors for
+  unregistered classes now say whether the package is installed or declares a plugin.
+  `openmodels plugins [--load]` lists them. See `docs/plugins.md`
+- **`openmodels.cli` entry-point group**: other packages add commands to `openmodels`. A plugin
+  that fails is skipped with a warning
+
+- **Content fingerprint.** Every saved file stores `metadata.fingerprint = {"algorithm":
+  "sha256", "value": ...}`: the SHA-256 of the document's canonical JSON, leaving out
+  `created_at`, `dependency_versions`, `producer_version` and the fingerprint itself. The same model
+  has the same fingerprint in JSON, YAML, msgpack and pickle, and at any time; changing a
+  coefficient, a param or covered metadata (user metadata included) changes it. Loading checks it
+  before building anything and raises `FingerprintError` (a `DeserializationError`) on a
+  mismatch; files without one load as before. `openmodels.fingerprint(...)` computes it for a
+  model, a document, serialized data or a file. See "Canonical form and fingerprint" in
+  `docs/format.md`
+- `serialize(..., canonical=True)` / `save(..., canonical=True)`: the same model always gives the
+  same bytes (no `created_at`, sorted keys; JSON without whitespace), for `json`, `yaml` and
+  `msgpack`. Format converters opt in with a `serialize_to_canonical_format` static method
+- `openmodels.integrity`: `canonical_json`, `compute_fingerprint`, `check_fingerprint`,
+  `fingerprint_problem`, `content_bytes`
+- **`openmodels.inspect(path_or_data)`**: what a model file holds and whether it will load,
+  without loading it. Nothing the file names is imported and no object is built. The report has
+  the estimator tree (pipeline steps by name, a forest's trees collapsed when printed), every
+  class and function referenced and whether the serializer would accept it (`ok`, `problems`,
+  `unresolvable`), warnings (an ambiguous class name in a file that doesn't record packages,
+  version differences, a newer format), metadata, the fingerprint check, and the size of each
+  param and attribute. Reads JSON, YAML and msgpack, given or detected; refuses pickle. Pass the
+  serializer you'd load with to check against your `custom_estimators`. See "Inspecting a Model
+  File" (`docs/inspect.md`)
+- `openmodels.fingerprint` also takes a path given as a one-line `str`, and detects the format
+- **`openmodels.signature(path_or_model)`**: what a model takes (`n_features`,
+  `feature_names`, dtypes) and returns (`task`, `classes`, `methods`, `conditional_methods`),
+  and whether it's `fitted`, derived from the document without loading it: works on files
+  saved by any openmodels version. Inputs from the first step recording them, outputs from the
+  last (a search's best estimator, what a wrapper wraps)
+- **`metadata.inputs`**: `serialize`/`save` take `feature_names=` (a spectral model's wavelength
+  axis, which an array-fitted model doesn't keep) and `input_example=` (stores the dtypes, not
+  the rows), both checked against the model. Only what the model doesn't record is stored
+- **`openmodels.check_input(path_or_model, X)`** raises `InputMismatchError` (a `ValueError`)
+  listing every mismatch: feature count, 1-D input, missing/extra/reordered columns, text where
+  numbers are expected. Numeric names (a spectral axis) are compared as numbers, so `4000` and
+  `"4000.0"` match, and a mismatch is described as a shifted, reversed or different axis. Warns
+  for an unfitted model. `inspect` shows the signature, and warns
+  for an unfitted model
+- **Self-verifying files**: `save`/`serialize(..., verify=rows)` stores up to 20 rows and the
+  model's outputs on them (`predict`, `predict_proba`, `decision_function`, `transform`,
+  `score_samples`, `inverse_transform`; or `verify_methods=`) in `metadata.verification`, and
+  loading reruns them: `VerificationError` (a `DeserializationError`) if an output differs
+  beyond `verify_rtol` (default 1e-7; labels exactly), or if the rows can't be rerun.
+  `verify="warn"` warns instead, `verify=False` skips; any other value is a `ValueError`. `openmodels.verify(path)` returns a `VerificationReport` without raising; `inspect`
+  shows whether a file has rows. Opt-in only: the rows are stored in the file. See
+  "Self-verifying files" (`docs/verification.md`)
+
+### Changed
+
+- **Wire format v4.2:** v4.1 plus the `fingerprint` metadata key and the optional `inputs`
+  and `verification` keys. openmodels 0.3.0 and earlier load 4.2 files with their "newer format"
+  warning and ignore them. These keys are openmodels' own only in 4.2 files: in older files,
+  where `save(metadata=...)` could already use these names, they stay user metadata (not
+  checked, verified or used as declared inputs)
+- **`load`/`deserialize` rerun a file's verification rows by default** when it has them (only
+  files saved with `verify=` do), raising `VerificationError` on a difference. `verify=False`
+  skips it
+- A file edited by hand after it was saved (its metadata included) no longer loads: remove
+  `metadata.fingerprint`, or load the original and save it again with the change. Computing the
+  fingerprint costs about one more JSON encoding of the document on save and on load
+- User `metadata` must be JSON-compatible in every format, as the fingerprint covers it: a value
+  JSON can't hold (a `date`, for example), which YAML and msgpack used to store, now raises
+  `SerializationError` naming the key. Store dates as ISO strings. Dict keys must be strings at
+  every level: an integer key used to save to msgpack as a file that couldn't be loaded
+- User `metadata` can't set `inputs`, `verification` or `fingerprint`, which openmodels writes
+  and reads itself: they raise `SerializationError` naming the argument to use (`input_example`
+  / `feature_names`, `verify`). A non-dict `metadata` raises it too
+
 ## [0.3.0] - 2026-12-06
 
 ### Added

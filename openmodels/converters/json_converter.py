@@ -7,6 +7,7 @@ This module provides a converter for serializing to and from JSON format.
 import json
 from typing import Any, Dict
 
+from openmodels.integrity import canonical_json
 from openmodels.protocols import FormatConverter
 
 
@@ -39,6 +40,17 @@ class JSONConverter(FormatConverter):
         if not isinstance(data, dict):
             raise TypeError("Data must be a dictionary.")
         return json.dumps(data)
+
+    @staticmethod
+    def serialize_to_canonical_format(data: Dict[str, Any]) -> str:
+        """
+        Convert a dictionary to canonical JSON: sorted keys, no whitespace, UTF-8 text.
+
+        The same document always gives the same text. See `openmodels.integrity.canonical_json`.
+        """
+        if not isinstance(data, dict):
+            raise TypeError("Data must be a dictionary.")
+        return canonical_json(data)
 
     @staticmethod
     def deserialize_from_format(formatted_data: str) -> Dict[str, Any]:

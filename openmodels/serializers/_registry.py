@@ -132,6 +132,9 @@ class ClassRegistry:
 
     `custom_packages` holds the custom classes' packages (except "__main__"), whose functions
     a serializer may allow on load since those packages are already imported.
+
+    Classes added later by a plugin (`add_plugin_class`) are only in `by_id`: files without
+    "estimator_package" never use plugins, so they don't make a bare name ambiguous.
     """
 
     def __init__(
@@ -165,11 +168,18 @@ class ClassRegistry:
         self.custom_packages: Set[str] = {
             package_of(cls) for _, cls in custom_pairs
         } - {"__main__"}
+        # What a bare name can reach (`is_ambiguous`): fixed here, plugins never add to it.
+        self._bare_name_ids = frozenset(self.by_id)
+
+    def add_plugin_class(self, cls: Type) -> None:
+        """Register a plugin's class by (package, class name) only, unless a class was
+        registered for that id already (custom estimators win over a plugin's)."""
+        self.by_id.setdefault((package_of(cls), cls.__name__), cls)
 
     def is_ambiguous(self, name: str) -> bool:
         """Whether more than one registered package has a class with this name, so a file
         without "estimator_package" can't say which one it meant."""
-        return sum(1 for _, other in self.by_id if other == name) > 1
+        return sum(1 for _, other in self._bare_name_ids if other == name) > 1
 
 
 def class_by_name(

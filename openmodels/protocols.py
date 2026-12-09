@@ -53,6 +53,12 @@ class FormatConverter(Protocol):
     #: reads this to pick the right file mode instead of hardcoding format names.
     is_binary: ClassVar[bool]
 
+    # Optional: a converter that can write canonical output (the same document always gives
+    # the same text or bytes) also defines a static
+    # ``serialize_to_canonical_format(data) -> str | bytes``, used by
+    # ``SerializationManager.serialize(..., canonical=True)``. Without it, canonical output
+    # is refused for that format.
+
     @staticmethod
     @abstractmethod
     def serialize_to_format(data: Dict[str, Any]) -> Any:

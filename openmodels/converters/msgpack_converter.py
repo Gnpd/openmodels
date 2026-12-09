@@ -11,6 +11,16 @@ from typing import Any, Dict
 
 from openmodels.protocols import FormatConverter
 
+
+def _sorted_keys(value: Any) -> Any:
+    """`value` with every dict's keys in sorted order (msgpack keeps insertion order)."""
+    if isinstance(value, dict):
+        return {k: _sorted_keys(value[k]) for k in sorted(value)}
+    if isinstance(value, (list, tuple)):
+        return [_sorted_keys(v) for v in value]
+    return value
+
+
 _INSTALL_HINT = (
     "The 'msgpack' package is required for format_name=\"msgpack\". "
     "Install it with: pip install openmodels[msgpack]"
@@ -50,6 +60,21 @@ class MsgpackConverter(FormatConverter):
         if not isinstance(data, dict):
             raise TypeError("Data must be a dictionary.")
         return msgpack.packb(data, use_bin_type=True)
+
+    @staticmethod
+    def serialize_to_canonical_format(data: Dict[str, Any]) -> bytes:
+        """
+        Convert a dictionary to MessagePack with every map's keys sorted, so the same document
+        always gives the same bytes.
+        """
+        try:
+            import msgpack
+        except ImportError as e:
+            raise ImportError(_INSTALL_HINT) from e
+
+        if not isinstance(data, dict):
+            raise TypeError("Data must be a dictionary.")
+        return msgpack.packb(_sorted_keys(data), use_bin_type=True)
 
     @staticmethod
     def deserialize_from_format(formatted_data: bytes) -> Dict[str, Any]:

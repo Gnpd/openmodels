@@ -127,6 +127,7 @@ def test_reexported_function_in_a_file_refused():
     _reexported("sklearn.datasets._base", "makedirs")
     manager = SerializationManager(SklearnSerializer())
     data = json.loads(manager.serialize(FunctionTransformer(func=np.log1p).fit(X)))
+    data["metadata"].pop("fingerprint")  # crafted: as an attacker would, drop it
     data["params"]["func"] = {"module": "sklearn.datasets._base", "name": "makedirs"}
     data["param_types"]["func"] = "function"
     with pytest.raises(DeserializationError, match="defined in 'os'"):
@@ -278,6 +279,7 @@ def test_partial_with_positional_args_in_a_file_refused():
     manager = SerializationManager(SklearnSerializer())
     model = FunctionTransformer(func=functools.partial(np.round, decimals=2)).fit(X)
     data = json.loads(manager.serialize(model))
+    data["metadata"].pop("fingerprint")  # crafted: as an attacker would, drop it
     data["params"]["func"]["partial"]["args"] = [2]
     data["params"]["func"]["types"]["dict"]["args"] = ["int"]
     with pytest.raises(DeserializationError, match="positional arguments"):
@@ -298,6 +300,7 @@ def test_partial_of_a_disallowed_function_in_a_file_refused():
     manager = SerializationManager(SklearnSerializer())
     model = FunctionTransformer(func=functools.partial(np.round, decimals=2)).fit(X)
     data = json.loads(manager.serialize(model))
+    data["metadata"].pop("fingerprint")  # crafted: as an attacker would, drop it
     data["params"]["func"]["partial"]["func"] = {
         "module": "sklearn.datasets._base",
         "name": "makedirs",

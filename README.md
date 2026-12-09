@@ -64,6 +64,52 @@ manager.save(model, "model.json", format_name="json")
 loaded_model = manager.load("model.json", format_name="json")
 ```
 
+Every saved file records a content fingerprint (`metadata.fingerprint`), the same in every format
+and independent of when the file was written, and loading refuses a file whose content no longer
+matches it. `save(..., canonical=True)` writes identical bytes for the same model, so files can be
+compared and diffed in git:
+
+```python
+import openmodels
+
+manager.save(model, "model.json", canonical=True)
+openmodels.fingerprint(model)  # the value stored in metadata.fingerprint
+```
+
+See "Canonical form and fingerprint" in the [format documentation](https://gnpd.github.io/openmodels/format.html).
+
+To see what a file holds and whether it will load, without loading it (nothing it names is
+imported, nothing is built), inspect it:
+
+```python
+report = openmodels.inspect("model.json")
+print(report)  # estimator tree, packages, functions, sizes, problems
+report.ok      # False if a class or function would be refused
+```
+
+See [Inspecting a Model File](https://gnpd.github.io/openmodels/inspect.html).
+
+`openmodels.signature("model.json")` tells what a model takes and returns (number and names of
+features, task, classes, methods), read from the file without loading it. Check new data against
+it before predicting:
+
+```python
+# A model fitted on an array doesn't keep column names: declare a spectral model's axis.
+manager.save(model, "model.json", feature_names=wavenumbers)
+openmodels.check_input("model.json", X_new)  # InputMismatchError if X_new doesn't fit
+```
+
+A file can also carry its own test, so a model that loads but no longer predicts the same (after
+an upgrade, on another machine) is caught on load:
+
+```python
+manager.save(model, "model.json", verify=X_val[:5])  # stores 5 rows and the outputs
+manager.load("model.json")  # reruns them; VerificationError if the outputs differ
+```
+
+The rows are stored in the file: use synthetic or anonymized rows for a model you share. See
+[Self-verifying files](https://gnpd.github.io/openmodels/verification.html).
+
 ## Extensibility
 
 OpenModels is designed to be easily extended with new serialization formats and model types.
@@ -188,6 +234,8 @@ print(y_train_pred)
 
 You can pass any compatible `all_estimators` function, list, or dictionary to `SklearnSerializer(custom_estimators=...)` to extend support for custom or third-party estimators.
 
+Packages can also register their estimators once for all their users, with an `openmodels.estimators` entry point; then their models load with no `custom_estimators` as soon as the package is installed, and the plugin is only imported when a file uses its classes. See [Estimator plugins](https://gnpd.github.io/openmodels/plugins.html).
+
 A registered estimator saves and loads with no extra code when its fitted state is in public attributes ending in `_`, of supported types, and it needs no private state to predict. Anything else is refused at save with the attribute named. See [Custom & Third-Party Estimators](https://gnpd.github.io/openmodels/supported_models.html#custom-third-party-estimators) for the full contract.
 
 ## scikit-learn Version Compatibility
@@ -239,6 +287,23 @@ To run the tests:
    ```bash
    task test
    ```
+
+## Command line
+
+Installing openmodels adds an `openmodels` command:
+
+```bash
+openmodels inspect model.json            # what the file holds, without loading it
+openmodels fingerprint --check model.json
+openmodels verify model.json             # rerun the stored verification rows
+openmodels predict model.json data.csv -o predictions.csv   # run it on a data file
+openmodels convert model.json model.yaml
+openmodels convert model.joblib model.json --trust-input   # import a joblib/pickle you trust
+```
+
+Third-party estimators are registered with `--estimators MODULE:ATTR` (e.g.
+`chemotools.utils.discovery:all_estimators`). Exit codes: 0 ok, 1 a check failed, 2 usage error.
+See the [command line docs](https://gnpd.github.io/openmodels/cli.html).
 
 ## Security
 
