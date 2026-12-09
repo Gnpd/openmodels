@@ -14,8 +14,10 @@ model file), 2 a usage error (bad arguments, a missing file, a missing optional 
 """
 
 import argparse
+import errno
 import importlib
 import json
+import os
 import pickle
 import sys
 import warnings
@@ -247,6 +249,32 @@ def _cmd_predict(args: argparse.Namespace) -> int:
                 print(f"warning: {message}", file=sys.stderr)
 
 
+def _to_stdout(write: Callable[[], Any]) -> None:
+    """Run `write`, which writes to stdout, and flush it. A reader that stopped early
+    (``| head``) isn't an error: stdout is pointed at devnull, so Python's flush at exit
+    doesn't print "Exception ignored". Windows reports a closed pipe as EINVAL."""
+    try:
+        write()
+        sys.stdout.flush()
+    except OSError as e:
+        closed = isinstance(e, BrokenPipeError) or (
+            sys.platform == "win32" and e.errno == errno.EINVAL
+        )
+        if not closed:
+            raise
+        _stdout_to_devnull()
+
+
+def _stdout_to_devnull() -> None:
+    try:
+        fd = sys.stdout.fileno()
+    except (AttributeError, OSError, ValueError):  # not a real file (a test's capture)
+        return
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, fd)
+    os.close(devnull)
+
+
 def _predict_with(args: argparse.Namespace, _predict: Any) -> int:
     from .contract import signature
     from .core import SerializationManager
@@ -270,8 +298,16 @@ def _predict_with(args: argparse.Namespace, _predict: Any) -> int:
         print("(--no-check skips this check)", file=sys.stderr)
         return CHECK_FAILED
     columns, blocks = _predict.run(model, X, methods)
-    n = _predict.write_output(args.output, columns, blocks, data.ids, args.id_column)
-    if args.output not in (None, "-"):
+    if args.output in (None, "-"):
+        _to_stdout(
+            lambda: _predict.write_output(
+                None, columns, blocks, data.ids, args.id_column
+            )
+        )
+    else:
+        n = _predict.write_output(
+            args.output, columns, blocks, data.ids, args.id_column
+        )
         print(
             f"predicted {n} rows with {', '.join(methods)}: {args.output}",
             file=sys.stderr,

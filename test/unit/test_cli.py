@@ -3,6 +3,7 @@ The ``openmodels`` command line: commands, exit codes and the ``openmodels.cli``
 """
 
 import csv
+import errno
 import io
 import json
 import pickle
@@ -388,6 +389,37 @@ def test_predict_inverse_transform(capsys, tmp_path):
         "inverse_transform",
     )
     assert code == 2 and "run it on its own" in err
+
+
+class _ClosedPipe(io.StringIO):
+    """stdout after the reader stopped (| head -1)."""
+
+    def __init__(self, error):
+        super().__init__()
+        self.error = error
+
+    def write(self, text):
+        raise self.error
+
+
+@pytest.mark.parametrize(
+    "error, platform, expected",
+    [
+        (BrokenPipeError(errno.EPIPE, "Broken pipe"), "linux", 0),
+        (OSError(errno.EINVAL, "Invalid argument"), "win32", 0),  # Windows' closed pipe
+        (OSError(errno.EINVAL, "Invalid argument"), "linux", 2),  # a real error there
+    ],
+)
+def test_predict_into_a_closed_pipe_exits_0_quietly(
+    capsys, model_file, tmp_path, monkeypatch, error, platform, expected
+):
+    data = _csv(tmp_path / "x.csv", SPECTRA[:5], [f"f{i}" for i in range(20)])
+    monkeypatch.setattr(sys, "stdout", _ClosedPipe(error))
+    monkeypatch.setattr(sys, "platform", platform)
+    code = cli.main(["predict", str(model_file), str(data)])
+    err = capsys.readouterr().err
+    assert code == expected
+    assert (err == "") == (expected == 0), err
 
 
 def test_predict_checks_names_without_pandas(capsys, tmp_path, monkeypatch):

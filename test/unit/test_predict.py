@@ -4,9 +4,12 @@
 
 import builtins
 import csv
+import datetime
 import io
 import json
+import os
 import warnings
+from decimal import Decimal
 
 import numpy as np
 import pandas as pd
@@ -648,6 +651,83 @@ def test_npy_holds_one_bare_array(tmp_path):
     path = tmp_path / "out.npy"
     assert write_output(str(path), ["p0", "p1"], [FLOATS]) == 3
     np.testing.assert_array_equal(np.load(path), FLOATS)
+
+
+def test_npy_with_an_upper_case_suffix_is_written_as_named(tmp_path):
+    path = tmp_path / "OUT.NPY"
+    write_output(str(path), ["p0", "p1"], [FLOATS])
+    assert [p.name for p in tmp_path.iterdir()] == ["OUT.NPY"]  # not OUT.NPY.npy
+    np.testing.assert_array_equal(np.load(path), FLOATS)
+
+
+def test_json_takes_ids_of_any_type(tmp_path):
+    ids = [
+        pd.Timestamp("2024-01-02 03:04:05"),
+        datetime.date(2024, 1, 2),
+        np.datetime64("2024-01-02"),
+        Decimal("1.10"),
+        b"ab",
+        pd.NaT,
+        pd.NA,
+        np.float64("nan"),
+    ]
+    path = tmp_path / "out.json"
+    write_output(str(path), ["p"], [np.zeros((len(ids), 1))], ids, "id")
+    assert [row[0] for row in json.loads(path.read_text(encoding="utf-8"))["rows"]] == [
+        "2024-01-02T03:04:05",
+        "2024-01-02",
+        "2024-01-02",
+        "1.10",
+        "ab",
+        None,
+        None,
+        None,
+    ]
+
+
+@pytest.mark.parametrize("name", ["out.csv", "out.json", "out.npy"])
+@pytest.mark.parametrize("existing", [False, True])
+def test_a_failed_write_leaves_no_partial_file(tmp_path, monkeypatch, name, existing):
+    path = tmp_path / name
+    if existing:
+        path.write_text("before", encoding="utf-8")
+    real_open = builtins.open
+
+    class Failing:
+        def __init__(self, f):
+            self.f = f
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            self.f.close()
+
+        def write(self, data):
+            self.f.write(data[: len(data) // 2])  # part of it, then the disk fills up
+            raise OSError("No space left on device")
+
+    def failing_open(file, mode="r", *args, **kwargs):
+        if str(file).endswith(".part"):
+            return Failing(real_open(file, mode, *args, **kwargs))
+        return real_open(file, mode, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "open", failing_open)
+    with pytest.raises(OSError, match="No space"):
+        write_output(str(path), ["p0", "p1"], [FLOATS])
+    monkeypatch.undo()
+    assert [p.name for p in tmp_path.iterdir()] == ([name] if existing else [])
+    if existing:
+        assert path.read_text(encoding="utf-8") == "before"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="file modes are POSIX")
+def test_output_files_get_the_usual_mode(tmp_path):
+    path = tmp_path / "out.csv"
+    write_output(str(path), ["p0", "p1"], [FLOATS])
+    umask = os.umask(0)
+    os.umask(umask)
+    assert path.stat().st_mode & 0o777 == 0o666 & ~umask
 
 
 def test_npy_string_labels_without_pickle(tmp_path):

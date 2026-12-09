@@ -7,13 +7,17 @@ and numeric CSV still work. It's imported only when a text or Parquet file is re
 """
 
 import csv
+import datetime
 import json
 import math
+import os
 import sys
+import tempfile
 import warnings
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Sequence, TextIO, Tuple
+from typing import Any, Dict, Iterator, List, Optional, Sequence, TextIO, Tuple
 
 import numpy as np
 
@@ -607,6 +611,9 @@ def write_output(
     """Write the results of `run` to `target` (None or ``-``: CSV on stdout); returns the
     number of rows. Floats are written in their shortest form that reads back as the same
     value. ``.npy`` holds one method's bare array, so it refuses several methods or ids.
+
+    A file is written to a temporary file next to it and renamed into place when complete,
+    so a failure never leaves a partial file, and an existing one stays as it was.
     """
     fmt = output_format(target)
     if fmt == "npy":
@@ -614,18 +621,43 @@ def write_output(
         return len(blocks[0])
     header = ([id_name or "id"] if ids is not None else []) + list(columns)
     rows = _rows(blocks, ids)
-    if fmt == "parquet":
-        _write_parquet(str(target), header, rows)
-    elif fmt == "json":
-        with open(str(target), "w", encoding="utf-8") as f:
-            json.dump({"columns": header, "rows": _finite(rows)}, f, allow_nan=False)
-            f.write("\n")
-    elif target is None or target == "-":
+    if target is None or target == "-":
         _write_text(stdout or sys.stdout, header, rows, ",")
+    elif fmt == "parquet":
+        _write_parquet(target, header, rows)
+    elif fmt == "json":
+        # Built whole first: a value json can't take must not stop it halfway.
+        text = json.dumps(
+            {"columns": header, "rows": _json_rows(rows)}, allow_nan=False
+        )
+        with _replacing(target) as part, open(part, "w", encoding="utf-8") as f:
+            f.write(text + "\n")
     else:
-        with open(target, "w", newline="", encoding="utf-8") as f:
-            _write_text(f, header, rows, "\t" if fmt == "tsv" else ",")
+        with _replacing(target) as part:
+            with open(part, "w", newline="", encoding="utf-8") as f:
+                _write_text(f, header, rows, "\t" if fmt == "tsv" else ",")
     return len(rows)
+
+
+@contextmanager
+def _replacing(target: str) -> Iterator[str]:
+    """A temporary path in `target`'s folder, renamed to `target` when the block ends
+    without an error and removed when it doesn't."""
+    path = Path(target)
+    handle, part = tempfile.mkstemp(
+        dir=path.parent, prefix=f".{path.name}.", suffix=".part"
+    )
+    os.close(handle)
+    try:
+        # mkstemp makes it private (0600); give it the mode open() would.
+        umask = os.umask(0)
+        os.umask(umask)
+        os.chmod(part, 0o666 & ~umask)
+        yield part
+        os.replace(part, path)
+    except BaseException:
+        Path(part).unlink(missing_ok=True)
+        raise
 
 
 def _rows(
@@ -647,12 +679,29 @@ def _plain(value: Any) -> Any:
     return value.item() if isinstance(value, np.generic) else value
 
 
-def _finite(rows: List[List[Any]]) -> List[List[Any]]:
-    """NaN and infinities as null: strict JSON has no non-finite numbers."""
-    return [
-        [None if isinstance(v, float) and not math.isfinite(v) else v for v in row]
-        for row in rows
-    ]
+def _json_rows(rows: List[List[Any]]) -> List[List[Any]]:
+    return [[_json_value(v) for v in row] for row in rows]
+
+
+def _json_value(value: Any) -> Any:
+    """A value strict JSON can hold: NaN, infinities and missing values (NaT, pd.NA) as
+    null, dates and times as ISO text, anything else that isn't a JSON type as text (a
+    `Decimal`, `bytes`, an object an estimator returned)."""
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    if type(value).__name__ in ("NaTType", "NAType"):
+        return None
+    if isinstance(value, np.datetime64):
+        return None if np.isnat(value) else str(value)
+    if isinstance(value, np.generic):
+        return _json_value(value.item())
+    if isinstance(value, (datetime.date, datetime.time)):
+        return value.isoformat()
+    if isinstance(value, bytes):
+        return value.decode("utf-8", "backslashreplace")
+    return str(value)
 
 
 def _write_text(
@@ -679,7 +728,9 @@ def _write_npy(
                 "pickle; write .csv or .json instead"
             )
         block = block.astype(str)
-    np.save(target, block, allow_pickle=False)
+    # Through a file: np.save adds .npy to a name that doesn't end in lower-case .npy.
+    with _replacing(target) as part, open(part, "wb") as f:
+        np.save(f, block, allow_pickle=False)
 
 
 def _write_parquet(target: str, header: List[str], rows: List[List[Any]]) -> None:
@@ -690,7 +741,8 @@ def _write_parquet(target: str, header: List[str], rows: List[List[Any]]) -> Non
         )
     frame = pd.DataFrame(rows, columns=header)
     try:
-        frame.to_parquet(target, index=False)
+        with _replacing(target) as part:
+            frame.to_parquet(part, index=False)
     except ImportError as e:
         raise UsageError(
             f"writing Parquet needs pyarrow: pip install pyarrow ({e})"
