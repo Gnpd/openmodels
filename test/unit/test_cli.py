@@ -422,6 +422,30 @@ def test_predict_into_a_closed_pipe_exits_0_quietly(
     assert (err == "") == (expected == 0), err
 
 
+def test_predict_writes_utf8_to_a_windows_stdout(tmp_path, monkeypatch):
+    """Piped on Windows, stdout is cp1252 with CRLF line ends: alpha can't be encoded and
+    n-tilde would be a byte UTF-8 readers can't read. stdout gets the bytes -o would write.
+    """
+    X = np.random.RandomState(3).rand(40, 2)
+    fitted = LogisticRegression().fit(X, np.where(X[:, 0] > 0.5, "α-pinene", "Säure"))
+    model = tmp_path / "clf.json"
+    _manager().save(fitted, model)
+    data = _csv(tmp_path / "x.csv", X[:2], ["a", "b"], ["muestra-ñ", "試料-2"])
+    expected = tmp_path / "expected.csv"
+    args = ["predict", str(model), str(data), "--id-column", "id", "--method"]
+    args += ["predict_proba"]  # class names in the header
+    assert cli.main([*args, "-o", str(expected)]) == 0
+    raw = io.BytesIO()
+    stdout = io.TextIOWrapper(raw, encoding="cp1252", newline="\r\n")
+    monkeypatch.setattr(sys, "stdout", stdout)
+    assert cli.main(args) == 0
+    stdout.flush()
+    assert raw.getvalue() == expected.read_bytes()
+    assert "α-pinene".encode("utf-8") in raw.getvalue()
+    assert "muestra-ñ".encode("utf-8") in raw.getvalue()
+    assert b"\r\n" not in raw.getvalue()
+
+
 def test_predict_checks_names_without_pandas(capsys, tmp_path, monkeypatch):
     monkeypatch.setattr(_predict, "_pandas", lambda: None)
     model = tmp_path / "pls.json"
@@ -539,6 +563,83 @@ def test_predict_checks_the_data_file_before_loading(capsys, tmp_path, monkeypat
         capsys, "predict", tmp_path / "model.json", tmp_path / "data.xlsx"
     )
     assert code == 2 and "can't tell the data format" in err
+
+
+@pytest.mark.parametrize(
+    "data_name, extra, no_pandas, no_engine, message",
+    [
+        (
+            "x.csv",
+            ["-o", "out.npy", "--method", "predict", "--method", "transform"],
+            False,
+            False,
+            "can't take several methods",
+        ),
+        (
+            "x.csv",
+            ["-o", "out.npy", "--id-column", "id"],
+            False,
+            False,
+            "can't take several methods or --id-column",
+        ),
+        (
+            "x.csv",
+            ["--id-column", "id", "--no-header"],
+            False,
+            False,
+            "needs a header row",
+        ),
+        (
+            "x.npy",
+            ["--id-column", "id"],
+            False,
+            False,
+            "needs a file with column names",
+        ),
+        (
+            "x.csv",
+            ["--method", "inverse_transform", "--method", "transform"],
+            False,
+            False,
+            "run it on its own",
+        ),
+        (
+            "x.csv",
+            ["-o", "out.parquet"],
+            True,
+            False,
+            "writing Parquet needs pandas and pyarrow",
+        ),
+        ("x.csv", ["-o", "out.parquet"], False, True, "writing Parquet needs pyarrow"),
+        ("x.parquet", [], False, True, "reading Parquet needs pyarrow"),
+    ],
+)
+def test_predict_checks_options_before_loading(
+    capsys, tmp_path, monkeypatch, data_name, extra, no_pandas, no_engine, message
+):
+    data = tmp_path / data_name
+    data.write_bytes(b"a,b\n1,2\n")  # only its existence matters here
+    monkeypatch.setattr(
+        cli, "read_document", lambda *a, **k: pytest.fail("model was read")
+    )
+    if no_pandas:
+        monkeypatch.setattr(_predict, "_pandas", lambda: None)
+    if no_engine:
+        monkeypatch.setattr(_predict, "_parquet_engine", lambda: False)
+    extra = [str(tmp_path / e) if e.startswith("out.") else e for e in extra]
+    code, out, err = _run(capsys, "predict", tmp_path / "model.json", data, *extra)
+    assert code == 2 and message in err, err
+    assert not any(p.name.startswith("out.") for p in tmp_path.iterdir())
+
+
+def test_predict_refuses_to_overwrite_an_input(capsys, model_file, tmp_path):
+    data = _csv(tmp_path / "x.csv", SPECTRA[:3], [f"f{i}" for i in range(20)])
+    (tmp_path / "sub").mkdir()
+    before = model_file.read_bytes(), data.read_bytes()
+    for target in (model_file, data, tmp_path / "sub" / ".." / "model.json"):
+        code, out, err = _run(capsys, "predict", model_file, data, "-o", target)
+        assert code == 2 and "is the input file" in err, err
+    assert (model_file.read_bytes(), data.read_bytes()) == before
 
 
 # --- convert ------------------------------------------------------------------------------

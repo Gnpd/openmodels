@@ -88,6 +88,64 @@ def data_format(source: str) -> str:
     return fmt
 
 
+_NO_HEADER_ID = "--id-column needs a header row to find the column by name"
+_INVERSE_ALONE = (
+    "inverse_transform takes data in the transformed space, the other methods take "
+    "the model's input: run it on its own"
+)
+
+
+def _npy_one_array(target: str) -> str:
+    return (
+        f"{target}: .npy holds one bare array, so it can't take several methods or "
+        "--id-column; write .csv, .json or .parquet instead"
+    )
+
+
+def check_options(
+    source: str,
+    target: Optional[str],
+    methods: Optional[Sequence[str]] = None,
+    id_column: Optional[str] = None,
+    header: bool = True,
+) -> None:
+    """Raise `UsageError` for options that can't work together, or need a package that
+    isn't installed, before anything is read: the formats from the suffixes, ``.npy``
+    output with several methods or ``--id-column``, ``--id-column`` without a header,
+    ``inverse_transform`` with other methods, and Parquet without pandas and an engine.
+    `read_data`, `choose_methods` and `write_output` check the same again when they run.
+    """
+    fmt, out = data_format(source), output_format(target)
+    requested = set(methods or ())
+    if id_column is not None and not header:
+        raise UsageError(_NO_HEADER_ID)
+    if id_column is not None and fmt == "npy":
+        raise UsageError(f"{source}: --id-column needs a file with column names")
+    if out == "npy" and (len(requested) > 1 or id_column is not None):
+        raise UsageError(_npy_one_array(str(target)))
+    if "inverse_transform" in requested and len(requested) > 1:
+        raise UsageError(_INVERSE_ALONE)
+    for parquet, action in ((fmt, "reading"), (out, "writing")):
+        if parquet == "parquet":
+            _check_parquet(action)
+
+
+def _check_parquet(action: str) -> None:
+    if _pandas() is None:
+        raise UsageError(
+            f"{action} Parquet needs pandas and pyarrow: pip install pandas pyarrow"
+        )
+    if not _parquet_engine():
+        raise UsageError(f"{action} Parquet needs pyarrow: pip install pyarrow")
+
+
+def _parquet_engine() -> bool:
+    """Whether pandas has an engine for Parquet (it uses pyarrow, else fastparquet)."""
+    from importlib.util import find_spec
+
+    return any(find_spec(name) is not None for name in ("pyarrow", "fastparquet"))
+
+
 def read_data(
     source: str,
     header: bool = True,
@@ -104,7 +162,7 @@ def read_data(
     if source != "-" and not Path(source).is_file():
         raise UsageError(f"{source}: no such file")
     if id_column is not None and not header:
-        raise UsageError("--id-column needs a header row to find the column by name")
+        raise UsageError(_NO_HEADER_ID)
     if fmt == "npy":
         if id_column is not None:
             raise UsageError(f"{source}: --id-column needs a file with column names")
@@ -228,9 +286,7 @@ def _read_text_plain(
     id_index: Optional[int] = None
     if id_column is not None:
         if columns is None:  # read_data refuses this first
-            raise UsageError(
-                "--id-column needs a header row to find the column by name"
-            )
+            raise UsageError(_NO_HEADER_ID)
         if id_column not in columns:
             raise UsageError(f"{source}: no column {id_column!r}; {_some(columns)}")
         id_index = columns.index(id_column)
@@ -431,10 +487,7 @@ def choose_methods(model: Any, requested: Optional[Sequence[str]] = None) -> Lis
         if method not in chosen:
             chosen.append(method)
     if "inverse_transform" in chosen and len(chosen) > 1:
-        raise UsageError(
-            "inverse_transform takes data in the transformed space, the other methods take "
-            "the model's input: run it on its own"
-        )
+        raise UsageError(_INVERSE_ALONE)
     return chosen
 
 
@@ -716,10 +769,7 @@ def _write_npy(
     target: str, blocks: Sequence[np.ndarray], ids: Optional[Sequence[Any]]
 ) -> None:
     if len(blocks) != 1 or ids is not None:
-        raise UsageError(
-            f"{target}: .npy holds one bare array, so it can't take several methods or "
-            "--id-column; write .csv, .json or .parquet instead"
-        )
+        raise UsageError(_npy_one_array(target))
     block = blocks[0]
     if block.dtype == object:
         if not all(isinstance(v, str) for v in block.flat):
@@ -756,6 +806,7 @@ __all__ = [
     "METHODS",
     "Data",
     "available_methods",
+    "check_options",
     "choose_methods",
     "data_format",
     "output_format",

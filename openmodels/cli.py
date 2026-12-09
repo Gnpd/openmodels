@@ -16,6 +16,7 @@ model file), 2 a usage error (bad arguments, a missing file, a missing optional 
 import argparse
 import errno
 import importlib
+import io
 import json
 import os
 import pickle
@@ -236,10 +237,12 @@ def _cmd_predict(args: argparse.Namespace) -> int:
     from . import _predict
 
     # Usage errors first, before the model (possibly large) is read.
-    _predict.output_format(args.output)
-    _predict.data_format(args.data)
+    _predict.check_options(
+        args.data, args.output, args.method, args.id_column, not args.no_header
+    )
     if args.data != "-":
         _existing(args.data)
+    _not_an_input(args.output, args.file, args.data)
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
         try:
@@ -254,6 +257,7 @@ def _to_stdout(write: Callable[[], Any]) -> None:
     (``| head``) isn't an error: stdout is pointed at devnull, so Python's flush at exit
     doesn't print "Exception ignored". Windows reports a closed pipe as EINVAL."""
     try:
+        _utf8_stdout()
         write()
         sys.stdout.flush()
     except OSError as e:
@@ -263,6 +267,29 @@ def _to_stdout(write: Callable[[], Any]) -> None:
         if not closed:
             raise
         _stdout_to_devnull()
+
+
+def _not_an_input(output: Optional[str], *inputs: str) -> None:
+    """Refuse an output file that is one of the inputs (the model or the data), however it's
+    spelled: writing it would destroy the input."""
+    if output is None or output == "-" or not os.path.exists(output):
+        return
+    for given in inputs:
+        if given != "-" and os.path.exists(given) and os.path.samefile(output, given):
+            raise UsageError(f"-o {output} is the input file {given}; write elsewhere")
+
+
+def _utf8_stdout() -> None:
+    """Make stdout write UTF-8 with ``\\n`` line ends, as ``-o`` files are. Piped or
+    redirected on Windows, it would use the legacy code page (cp1252): ``α`` fails and ``ñ``
+    comes out as a byte UTF-8 readers can't read, and lines end in ``\\r\\n``."""
+    reconfigure = getattr(sys.stdout, "reconfigure", None)
+    if reconfigure is None:  # not a TextIOWrapper (a test's capture)
+        return
+    try:
+        reconfigure(encoding="utf-8", newline="\n")
+    except (ValueError, io.UnsupportedOperation):  # a stream that can't change
+        pass
 
 
 def _stdout_to_devnull() -> None:
