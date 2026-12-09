@@ -18,10 +18,11 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.linear_model import LinearRegression, LogisticRegression
+from sklearn.multioutput import ClassifierChain
 from sklearn.neighbors import KernelDensity
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
-from sklearn.svm import LinearSVC
+from sklearn.svm import SVC, LinearSVC
 
 from openmodels import _predict
 from openmodels._predict import (
@@ -416,6 +417,50 @@ def test_multiclass_decision_function_per_class():
     model = LogisticRegression().fit(X3, LABELS3)
     columns, _ = run(model, X3, ["decision_function"])
     assert columns == ["decision_a", "decision_b", "decision_c", "decision_d"]
+
+
+SEPARATE = np.vstack(
+    [rng.randn(10, 2) + c for c in ([0, 0], [10, 0], [0, 10])]
+)  # classes a, b, c far apart, so each pair's sign is clear
+SEPARATE_LABELS = np.repeat(["a", "b", "c"], 10)
+
+
+@pytest.mark.parametrize("pipeline", [False, True])
+def test_one_vs_one_decision_columns_are_named_by_pair(pipeline):
+    svc = SVC(decision_function_shape="ovo")
+    model = make_pipeline(StandardScaler(), svc) if pipeline else svc
+    model.fit(SEPARATE, SEPARATE_LABELS)
+    columns, blocks = run(model, np.array([[0, 0], [10, 0]]), ["decision_function"])
+    assert columns == ["decision_a_vs_b", "decision_a_vs_c", "decision_b_vs_c"]
+    # scikit-learn's order, a positive value favouring the pair's first class: a point of
+    # class a wins both of a's pairs, a point of class b loses a_vs_b and wins b_vs_c.
+    assert blocks[0][0, 0] > 0 and blocks[0][0, 1] > 0
+    assert blocks[0][1, 0] < 0 and blocks[0][1, 2] > 0
+
+
+def test_one_vs_rest_decision_columns_keep_class_names():
+    model = SVC(decision_function_shape="ovr").fit(SEPARATE, SEPARATE_LABELS)
+    columns, _ = run(model, SEPARATE, ["decision_function"])
+    assert columns == ["decision_a", "decision_b", "decision_c"]
+
+
+def test_classifier_chain_columns_are_numbered_per_output(tmp_path):
+    """classes_ is one array per output, but predict_proba is one 2-D array."""
+    Y = np.column_stack([LABELS == "yes", X3[:, 0] > 0.5]).astype(int)
+    model = ClassifierChain(LogisticRegression()).fit(X3, Y)
+    columns, blocks = run(model, X3, ["predict_proba", "decision_function"])
+    assert columns == ["proba_0", "proba_1", "decision_0", "decision_1"]
+    out = io.StringIO()
+    write_output(None, columns, blocks, stdout=out)
+    assert _read_csv(out.getvalue())[0] == columns
+    pytest.importorskip("pyarrow")  # Parquet refuses duplicate names
+    path = tmp_path / "out.parquet"
+    write_output(str(path), columns, blocks)
+    assert list(pd.read_parquet(path).columns) == columns
+
+
+def test_classes_that_are_the_same_as_text_are_numbered():
+    assert _predict._names(None, "predict_proba", 2, [1, "1"]) == ["proba_0", "proba_1"]
 
 
 def test_multi_output_classifier_probabilities():

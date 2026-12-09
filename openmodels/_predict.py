@@ -506,7 +506,7 @@ def _names(
 ) -> List[str]:
     """Output column names: see the table in ``docs/cli.md``."""
     tag = "" if prefix_index is None else f"{prefix_index}_"
-    labels = [str(c) for c in classes] if classes is not None else None
+    labels = _class_labels(classes)
     per_class = labels is not None and len(labels) == width
     if method == "predict":
         return (
@@ -520,6 +520,9 @@ def _names(
     if method == "decision_function":
         if width == 1:
             return ["decision"]
+        pairs = _one_vs_one_pairs(model, labels, width)
+        if pairs is not None:
+            return [f"decision_{a}_vs_{b}" for a, b in pairs]
         if per_class:
             return [f"decision_{c}" for c in labels or ()]
         return [f"decision_{i}" for i in range(width)]
@@ -534,6 +537,40 @@ def _names(
         if names_in is not None and len(names_in) == width:
             return [str(n) for n in names_in]
     return [f"{method}_{i}" for i in range(width)]
+
+
+def _class_labels(classes: Any) -> Optional[List[str]]:
+    """`classes` as column labels, or None when they can't name columns: not a flat list
+    of scalars (`ClassifierChain` has one array per output, but gives one 2-D output), or
+    not distinct as text (``1`` and ``"1"``)."""
+    if classes is None:
+        return None
+    try:
+        if not all(np.ndim(c) == 0 for c in classes):
+            return None
+    except TypeError:  # not iterable
+        return None
+    labels = [str(c) for c in classes]
+    return labels if len(set(labels)) == len(labels) else None
+
+
+def _one_vs_one_pairs(
+    model: Any, labels: Optional[List[str]], width: int
+) -> Optional[List[Tuple[str, str]]]:
+    """The class pairs of a one-vs-one ``decision_function`` (SVC or NuSVC with
+    ``decision_function_shape="ovo"``, also as a pipeline's last step), in scikit-learn's
+    order: (0, 1), (0, 2), ..., (1, 2), ... A positive value favours the first class."""
+    final = model
+    while hasattr(final, "steps"):
+        final = final.steps[-1][1]
+    if getattr(final, "decision_function_shape", None) != "ovo" or labels is None:
+        return None
+    pairs = [
+        (labels[i], labels[j])
+        for i in range(len(labels))
+        for j in range(i + 1, len(labels))
+    ]
+    return pairs if len(pairs) == width else None
 
 
 def _feature_names_out(model: Any) -> Optional[List[str]]:
