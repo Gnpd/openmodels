@@ -93,7 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Wire format v4.2:** v4.1 plus the `fingerprint` metadata key and the optional `inputs`
   and `verification` keys. openmodels 0.3.0 and earlier load 4.2 files with their "newer format"
-  warning and ignore them
+  warning and ignore them. These keys are openmodels' own only in 4.2 files: in older files,
+  where `save(metadata=...)` could already use these names, they stay user metadata (not
+  checked, verified or used as declared inputs)
 - **`load`/`deserialize` rerun a file's verification rows by default** when it has them (only
   files saved with `verify=` do), raising `VerificationError` on a difference. `verify=False`
   skips it

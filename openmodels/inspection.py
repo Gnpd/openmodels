@@ -17,7 +17,11 @@ from ._documents import read_document
 from .contract import _from_document as _signature_from_document
 from .integrity import FINGERPRINT_ALGORITHM, canonical_json, content_bytes
 from .serializers import SklearnSerializer
-from .serializers._metadata import OPENMODELS_FORMAT_VERSION, resolve_package_version
+from .serializers._metadata import (
+    OPENMODELS_FORMAT_VERSION,
+    openmodels_metadata,
+    resolve_package_version,
+)
 
 #: Children of one node sharing a role and a class are shown as one line beyond this many
 #: (a forest's 100 trees). `to_dict()` always lists every node.
@@ -661,7 +665,8 @@ def inspect(
     class_rows = _class_rows(walker.nodes)
     problems.extend(row["problem"] for row in class_rows if row["problem"])
     problems.extend(f["reason"] for f in walker.functions if f["status"] == "refused")
-    fingerprint = _fingerprint(doc, metadata)
+    ours = openmodels_metadata(doc)  # before 4.2, these keys are user metadata
+    fingerprint = _fingerprint(doc, ours)
     if fingerprint["matches"] is False:
         problems.append(
             "The content doesn't match its stored fingerprint: the file was changed after "
@@ -680,7 +685,7 @@ def inspect(
             },
             "metadata": metadata,
             "signature": signature,
-            "verification": _verification_summary(metadata.get("verification")),
+            "verification": _verification_summary(ours.get("verification")),
             "fingerprint": fingerprint,
             "versions": versions,
             "tree": tree,

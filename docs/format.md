@@ -162,6 +162,10 @@ Typed dict, and a dict with non-string keys:
 
 Optional fields are passed as `serialize(..., metadata={...})` or `save(..., metadata={...})`.
 
+`fingerprint`, `inputs` and `verification` are openmodels' own only in files of format 4.2 or
+newer. Before 4.2, user metadata could use these names, so in an older file they're user
+metadata: shown as such, but not checked, verified or used as declared inputs.
+
 ### Declared inputs and the signature
 
 A model's contract, what it takes and returns, is mostly in the file already: `n_features_in_`,

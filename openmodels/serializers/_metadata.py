@@ -57,6 +57,31 @@ import scipy  # type: ignore
 OPENMODELS_FORMAT_VERSION = 4.2
 
 
+#: Root metadata keys openmodels writes itself since format 4.2. Before 4.2, user metadata
+#: was merged into the same object and nothing reserved these names, so in an older file
+#: they're the user's own: `openmodels_metadata` leaves them out.
+KEYS_SINCE_4_2 = ("fingerprint", "inputs", "verification")
+
+
+def openmodels_metadata(doc: Any) -> Dict[str, Any]:
+    """The document's root ``metadata``, without `KEYS_SINCE_4_2` unless the file is format
+    4.2 or newer: what openmodels itself means by those keys. Empty when there's no
+    ``metadata`` object (format 1, or not a document). Read the fingerprint, verification
+    rows and declared inputs through this, never from ``doc["metadata"]`` directly.
+    """
+    metadata = doc.get("metadata") if isinstance(doc, dict) else None
+    if not isinstance(metadata, dict):
+        return {}
+    version = metadata.get("openmodels_format_version")
+    if (
+        isinstance(version, (int, float))
+        and not isinstance(version, bool)
+        and version >= 4.2
+    ):
+        return metadata
+    return {k: v for k, v in metadata.items() if k not in KEYS_SINCE_4_2}
+
+
 def openmodels_version() -> str:
     """Installed openmodels release version, read from package metadata so pyproject.toml
     stays the single source of truth. Falls back to "unknown" for editable/from-source

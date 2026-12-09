@@ -17,6 +17,7 @@ import warnings
 from typing import Any, Dict, Optional
 
 from .exceptions import DeserializationError, FingerprintError
+from .serializers._metadata import openmodels_metadata
 
 #: The only algorithm written and checked. A file naming another one loads with a warning.
 FINGERPRINT_ALGORITHM = "sha256"
@@ -97,10 +98,11 @@ def fingerprint_block(doc: Dict[str, Any]) -> Dict[str, str]:
 
 def _stored_fingerprint(doc: Dict[str, Any]) -> Optional[Dict[str, str]]:
     """The document's ``metadata.fingerprint``, or None if it has none (or no metadata
-    object). Raises `DeserializationError` if it isn't ``{"algorithm": str, "value": str}``.
+    object, or is older than format 4.2, where the key is user metadata). Raises
+    `DeserializationError` if it isn't ``{"algorithm": str, "value": str}``.
     """
-    metadata = doc.get("metadata")
-    if not isinstance(metadata, dict) or "fingerprint" not in metadata:
+    metadata = openmodels_metadata(doc)
+    if "fingerprint" not in metadata:
         return None
     stored = metadata["fingerprint"]
     if not (

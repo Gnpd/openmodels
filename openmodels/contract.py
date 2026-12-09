@@ -26,6 +26,7 @@ from sklearn import base
 
 from ._documents import is_node, iter_nodes, read_document
 from .exceptions import InputMismatchError, SerializationError
+from .serializers._metadata import openmodels_metadata
 
 #: Inference methods listed in ``outputs.methods``, when the model has them: the ones a caller
 #: sends samples to.
@@ -149,8 +150,7 @@ def _inputs(doc: Dict[str, Any]) -> Dict[str, Any]:
         names = attributes.get("feature_names_in_")
         if isinstance(names, list) and all(isinstance(n, str) for n in names):
             inputs["feature_names"] = names
-    metadata = doc.get("metadata")
-    declared = metadata.get("inputs") if isinstance(metadata, dict) else None
+    declared = openmodels_metadata(doc).get("inputs")  # user metadata before 4.2
     if isinstance(declared, dict):
         for key in ("feature_names", "dtype", "dtypes"):
             if key in declared:

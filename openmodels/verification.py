@@ -13,6 +13,7 @@ import numpy as np
 from scipy import sparse  # type: ignore
 
 from .exceptions import SerializationError, VerificationError
+from .serializers._metadata import openmodels_metadata
 
 #: Most rows a verification sample can have. A few rows catch drift as well as many; wide
 #: data (1000-point spectra) costs ~20 KB of JSON per row.
@@ -371,9 +372,9 @@ NOTHING_TO_VERIFY = (
 
 
 def _stored_block(doc: Dict[str, Any]) -> Any:
-    """The document's ``metadata.verification``, or None."""
-    metadata = doc.get("metadata")
-    return metadata.get("verification") if isinstance(metadata, dict) else None
+    """The document's ``metadata.verification``, or None (also before format 4.2, where the
+    key is user metadata)."""
+    return openmodels_metadata(doc).get("verification")
 
 
 def run_block(model: Any, block: Any) -> VerificationReport:
