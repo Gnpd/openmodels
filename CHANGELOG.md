@@ -12,10 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`openmodels predict MODEL DATA`**: runs a model on a data file from the shell. Loads it as
   `verify` does (fingerprint checked, verification rows rerun; `--no-verify` skips the rows),
   checks the data against its signature first (`--no-check` skips it; columns only in another
-  order are reordered), and writes the results with named columns (`prediction`,
-  `proba_<class>`, ...). Reads `.csv`, `.tsv`, `.npy`, `.parquet` or CSV on stdin, writes CSV on
-  stdout or `.csv`, `.tsv`, `.json`, `.npy`, `.parquet`; `--method` (repeatable), `--id-column`,
-  `--no-header`. pandas is optional (needed for text columns and Parquet). See `docs/cli.md`
+  order are reordered, and an axis written differently, `4000` for `4000.0`, is renamed), and
+  writes the results with named columns (`prediction`, `proba_<class>`,
+  `decision_<a>_vs_<b>` for one-vs-one, ...). Reads `.csv`, `.tsv`, `.npy`, `.parquet` or CSV on
+  stdin, writes CSV on stdout or `.csv`, `.tsv`, `.json`, `.npy`, `.parquet`; `--method`
+  (repeatable; `inverse_transform` runs alone, on data in the transformed space),
+  `--id-column` (values kept as written), `--no-header`. Text is UTF-8 with `
+` line ends, on
+  stdout too; files are written whole or not at all, and never over the model or the data.
+  Option errors are reported before the model is read. pandas is optional (needed for text
+  columns and Parquet). See `docs/cli.md`
 - **`openmodels` command line** (also `python -m openmodels`): `inspect`, `signature`,
   `fingerprint [--check]`, `verify [--require]` and `convert`. `convert` re-encodes between
   openmodels formats without loading the model (the fingerprint is kept), and imports pickle and

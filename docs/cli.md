@@ -25,7 +25,7 @@ Every command has `--help`. The format of a file comes from its suffix (`.json`,
 |---|---|
 | 0 | Success |
 | 1 | A check failed: `inspect` found a problem, a fingerprint differs, a verification output differs, the data doesn't fit the model (`predict`), or the file is invalid |
-| 2 | Usage error: bad arguments, a missing file, a file format it can't tell from the suffix, a method the model doesn't have, a missing optional package, or an input that needs `--trust-input` |
+| 2 | Usage error: bad arguments or options that can't go together, a missing file, a file format it can't tell from the suffix, a method the model doesn't have, a missing optional package, an output that would overwrite an input, or an input that needs `--trust-input`. `predict` reports these before it reads the model |
 
 So the commands work as CI checks, for example in a repository that stores models:
 
@@ -106,29 +106,42 @@ cat spectra.csv | openmodels predict soil_oc.json -                 # CSV on std
   `--no-verify` skips the rows (the fingerprint is still checked), for a file that differs
   slightly on this machine for a known reason.
 - **Data.** `.csv`, `.tsv`, `.npy` or `.parquet`, or `-` for CSV on stdin. CSV and TSV have a
-  header row unless `--no-header` is given. With pandas installed, CSV keeps column names and
-  types; without it, CSV must be numeric (empty cells and `NA` read as NaN). Parquet needs pandas
-  and pyarrow. Floats are read exactly. `--id-column COL` keeps a column out of the features
-  and copies it to the output, to join the results back.
+  header row unless `--no-header` is given, and are read as UTF-8 (a byte-order mark, as Excel's
+  "CSV UTF-8" writes, is dropped). With pandas installed, CSV keeps column names and types;
+  without it, CSV must be numeric (empty cells and `NA` read as NaN). An empty field after a
+  trailing delimiter is dropped; a row with more values than the header is an error. Parquet
+  needs pandas and pyarrow. Floats are read exactly. `--id-column COL` keeps a column out of the
+  features and copies it to the output, to join the results back: its values are kept as
+  written (`001` stays `001`, `NA` stays `NA`, long numbers keep every digit); Parquet keeps
+  their stored type.
 - **Check.** Before predicting, the data is checked against the model's [signature](format.md)
   as `openmodels.check_input` does: the number of features, missing or extra columns, a shifted
   or reversed spectral axis, text where numbers are expected. A problem exits 1, listing all of
   them. Columns that are only in another order than the model's are put in its order, with a
-  note. `--no-check` skips the check (scikit-learn's own errors still apply).
+  note, and so are names that are the model's spectral axis written differently (`4000` for
+  `4000.0`), which are renamed to the model's. `--no-check` skips the check (scikit-learn's own
+  errors still apply).
 - **Methods.** `predict`, else `transform`, by default; `--method` chooses any of `predict`,
   `predict_proba`, `predict_log_proba`, `decision_function`, `transform`, `inverse_transform`
   and `score_samples` that the model has, and can be repeated (the columns are side by side).
-  A method it doesn't have is a usage error that lists those it has.
-- **Output.** CSV on stdout, or `-o` with `.csv`, `.tsv`, `.json`, `.npy` or `.parquet`. Floats
-  are written in their shortest form that reads back exactly. JSON is
-  `{"columns": [...], "rows": [[...], ...]}`, with NaN and infinities as `null`. `.npy` holds one
-  method's array, so it can't take several methods or `--id-column`. Columns are named:
+  A method it doesn't have is a usage error that lists those it has. `inverse_transform` takes
+  data in the transformed space (a PCA's scores, say), so it runs on its own and its data isn't
+  checked against the model's input.
+- **Output.** CSV on stdout, or `-o` with `.csv`, `.tsv`, `.json`, `.npy` or `.parquet`. Text is
+  UTF-8 with `
+` line ends, on stdout too, on every system. Floats are written in their shortest
+  form that reads back exactly. JSON is `{"columns": [...], "rows": [[...], ...]}`, with NaN,
+  infinities and missing values as `null` and dates as ISO text. `.npy` holds one method's array,
+  so it can't take several methods or `--id-column`. A file is written whole or not at all: it's
+  written next to the target and renamed into place, so a failure leaves any previous file as
+  it was. `-o` can't be the model or the data file. A reader that stops early
+  (`| head`) isn't an error. Columns are named:
 
   | Method | Columns |
   |---|---|
   | `predict` | `prediction`; `prediction_0`, `prediction_1`, ... for several targets |
-  | `predict_proba`, `predict_log_proba` | `proba_<class>`, `log_proba_<class>`; `proba_<output>_<class>` for several outputs |
-  | `decision_function` | `decision` for two classes, else `decision_<class>` |
+  | `predict_proba`, `predict_log_proba` | `proba_<class>`, `log_proba_<class>`; `proba_<output>_<class>` for several outputs; `proba_0`, `proba_1`, ... when one array covers several outputs (`ClassifierChain`) |
+  | `decision_function` | `decision` for two classes, else `decision_<class>`; `decision_<a>_vs_<b>` for one-vs-one (`SVC(decision_function_shape="ovo")`), in scikit-learn's order, positive for `<a>` |
   | `transform` | the model's `get_feature_names_out()` (`pca0`, `pca1`, ...), else `transform_0`, ... |
   | `inverse_transform` | the names of the features it was fitted on, else `inverse_transform_0`, ... |
   | `score_samples` | `score` |
