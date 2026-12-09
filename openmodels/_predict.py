@@ -149,17 +149,25 @@ def _read_text(
     pd = _pandas()
     if pd is None:
         return _read_text_plain(text, source, delimiter, header, id_column)
-    # round_trip: pandas' default float parser can be off by one unit in the last place.
     frame = pd.read_csv(
-        text,
-        sep=delimiter,
-        header=0 if header else None,
-        float_precision="round_trip",
+        text, sep=delimiter, header=0 if header else None, **_exact_floats(pd)
     )
     if not header:
         return Data(frame.to_numpy(), None, None)
     frame.columns = [str(c) for c in frame.columns]
     return _from_frame(frame, source, id_column)
+
+
+def _exact_floats(pd: Any) -> Dict[str, str]:
+    """`read_csv` options that read floats exactly. Before pandas 3.1, the default parser can
+    be off by one unit in the last place, and ``float_precision="round_trip"`` fixes it; from
+    3.1 the default is exact and the option is deprecated (to be removed in pandas 4).
+    """
+    try:
+        major, minor = (int(part) for part in pd.__version__.split(".")[:2])
+    except ValueError:  # an unusual version string: assume a recent pandas
+        return {}
+    return {"float_precision": "round_trip"} if (major, minor) < (3, 1) else {}
 
 
 def _from_frame(frame: Any, source: str, id_column: Optional[str]) -> Data:

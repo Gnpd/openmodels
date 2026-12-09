@@ -44,7 +44,31 @@ a dict of them, or a function returning either, and can be repeated. Anything el
 class, an item that isn't an estimator class) is a usage error (exit 2):
 
 ```bash
+openmodels inspect model.json --estimators chemotools.utils.discovery:all_estimators
+openmodels signature model.json --estimators chemotools.utils.discovery:all_estimators
 openmodels verify model.json --estimators chemotools.utils.discovery:all_estimators
+openmodels predict model.json spectra.csv --estimators chemotools.utils.discovery:all_estimators
+openmodels convert model.json model.yaml --estimators chemotools.utils.discovery:all_estimators
+```
+
+For your own classes, `ATTR` can take any of the three forms:
+
+```python
+# mypkg/estimators.py
+from mypkg.preprocessing import Detrend, Snv
+
+PAIRS = [("Detrend", Detrend), ("Snv", Snv)]  # --estimators mypkg.estimators:PAIRS
+BY_NAME = {"Detrend": Detrend, "Snv": Snv}    # --estimators mypkg.estimators:BY_NAME
+
+def all_estimators():                         # --estimators mypkg.estimators:all_estimators
+    return PAIRS
+```
+
+Repeat the option to register classes from several packages:
+
+```bash
+openmodels verify model.json --estimators chemotools.utils.discovery:all_estimators \
+                             --estimators mypkg.estimators:PAIRS
 ```
 
 Without either, `inspect` reports the classes as not registered, exits 1 and prints a hint.

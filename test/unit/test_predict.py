@@ -6,6 +6,7 @@ import builtins
 import csv
 import io
 import json
+import warnings
 
 import numpy as np
 import pandas as pd
@@ -79,6 +80,30 @@ def test_floats_are_read_exactly(tmp_path):
     np.testing.assert_array_equal(
         _values(data.X), values
     )  # bit-exact, not approximately
+
+
+@pytest.mark.parametrize(
+    "version, options",
+    [
+        ("2.2.0", {"float_precision": "round_trip"}),
+        ("3.0.6", {"float_precision": "round_trip"}),
+        ("3.1.0", {}),  # exact by default; the option is deprecated (Pandas4Warning)
+        ("3.1.2", {}),
+        ("4.0.0.dev0+123", {}),
+        ("unusual", {}),
+    ],
+)
+def test_exact_floats_option_follows_the_pandas_version(version, options):
+    class FakePandas:
+        __version__ = version
+
+    assert _predict._exact_floats(FakePandas) == options
+
+
+def test_reading_csv_gives_no_pandas_warning(tmp_path):
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        read_data(_write(tmp_path, "x.csv", "a,b\n0.1,0.2\n"))
 
 
 def test_arrays_are_row_major(tmp_path, reader):
