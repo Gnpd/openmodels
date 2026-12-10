@@ -20,6 +20,7 @@ from unittest import SkipTest
 import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.decomposition import PCA
 from sklearn.exceptions import EstimatorCheckFailedWarning, SkipTestWarning
 from sklearn.feature_selection import SelectFromModel
 from sklearn.frozen import FrozenEstimator
@@ -432,6 +433,38 @@ def test_clone_keeping_fitted():
 def test_clone_keeping_fitted_respects_own_sklearn_clone():
     frozen = FrozenEstimator(_prefit(StandardScaler()))
     assert _clone_keeping_fitted(frozen) is frozen  # as sklearn.base.clone
+
+
+def test_clone_keeping_fitted_keeps_set_output():
+    pipeline = make_pipeline(StandardScaler(), PCA()).set_output(transform="pandas")
+    clone = _clone_keeping_fitted(pipeline)
+    for (_, step), (_, cloned_step) in zip(pipeline.steps, clone.steps):
+        assert cloned_step._sklearn_output_config == step._sklearn_output_config
+
+
+class ReadsFittedStateInIsFitted(BaseEstimator):
+    """Its own __sklearn_is_fitted__ reads a fitted attribute, so it raises before fit."""
+
+    def fit(self, X, y=None):
+        self.inner_ = 1
+        return self
+
+    def __sklearn_is_fitted__(self):
+        return self.inner_ is not None
+
+
+def test_clone_keeping_fitted_clones_a_param_whose_is_fitted_raises():
+    param = ReadsFittedStateInIsFitted()
+    clone = _clone_keeping_fitted(PrefitModelTransformer(model=param))
+    assert clone.model is not param and not hasattr(clone.model, "inner_")
+
+
+def test_private_state_of_a_fitted_param_is_named_by_its_path():
+    estimator = PrefitModelTransformer(model=_prefit(PrivateScaleTransformer()))
+    # Params are copied whole, private state included: only the round trip shows it.
+    check_inference_state_is_public("PrefitModelTransformer", estimator)
+    with pytest.raises(AssertionError, match=r"attributes not saved .*: model\._scale"):
+        check_estimators_openmodels("PrefitModelTransformer", estimator)
 
 
 def test_clone_keeping_fitted_refuses_what_clone_refuses():

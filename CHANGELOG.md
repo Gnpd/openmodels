@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   fitted model (an outlier detector wrapping a fitted PCA, `SelectFromModel(..., prefit=True)`)
   can now be checked: `fit` used to fail with `NotFittedError`. The fitted model is copied, never
   changed; everything else is cloned as before.
+- When `check_estimators_openmodels` fails, the attributes it lists as not saved include those of
+  the estimators the estimator holds, by their path (e.g. `model._scale`), not only its own.
 
 ### Fixed
 

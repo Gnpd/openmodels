@@ -182,5 +182,9 @@ please [open an issue](https://github.com/Gnpd/openmodels/issues).
 
 ## Limitations
 
+- `check_inference_state_is_public` copies params whole, so it doesn't see private state inside
+  a fitted estimator held as a param (a prefitted model, a fitted `Pipeline` step).
+  `check_estimators_openmodels` does: its failure names the missing attribute by its path, e.g.
+  `model._scale`.
 - The checks use scikit-learn's small check data (30 samples, 3 features). They test what's
   saved, not your estimator's numerical behaviour on real data.

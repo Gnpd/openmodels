@@ -196,7 +196,7 @@ def check_estimators_openmodels(
             f"{name} differs after an openmodels round trip ({format_name}):\n  "
             + "\n  ".join(failures)
         )
-        missing = sorted(set(vars(estimator)) - set(vars(loaded)))
+        missing = _missing_attributes(estimator, loaded)
         if missing:
             message += (
                 "\nattributes not saved (openmodels saves params and public attributes "
@@ -286,6 +286,36 @@ def _error_of(call: Any, estimator: Any, data: SimpleNamespace, method: str) -> 
     return (
         f"{method}: raised on both copies"  # pragma: no cover (it raised just before)
     )
+
+
+def _missing_attributes(original: Any, loaded: Any, prefix: str = "") -> List[str]:
+    """Attributes `original` has and `loaded` lacks, also in the estimators it holds (params
+    and fitted attributes, and the lists and tuples they're in), named by their path, e.g.
+    ``model._scale`` or ``steps[0][1]._scale``: a fitted model passed as a param loses its
+    private state too."""
+    missing = [prefix + key for key in sorted(set(vars(original)) - set(vars(loaded)))]
+    for key, value in vars(original).items():
+        if key in vars(loaded):
+            for path, inner, inner_loaded in _estimator_pairs(
+                value, vars(loaded)[key], prefix + key
+            ):
+                missing += _missing_attributes(inner, inner_loaded, path + ".")
+    return missing
+
+
+def _estimator_pairs(
+    value: Any, loaded: Any, path: str
+) -> Iterator[Tuple[str, Any, Any]]:
+    """The estimators in `value` with their counterparts in `loaded`, and their paths."""
+    if isinstance(value, BaseEstimator) and isinstance(loaded, BaseEstimator):
+        yield path, value, loaded
+    elif (
+        isinstance(value, (list, tuple))
+        and isinstance(loaded, (list, tuple))
+        and len(value) == len(loaded)
+    ):
+        for i, (item, item_loaded) in enumerate(zip(value, loaded)):
+            yield from _estimator_pairs(item, item_loaded, f"{path}[{i}]")
 
 
 def _custom_estimators(estimator: BaseEstimator) -> List[Tuple[str, type]]:

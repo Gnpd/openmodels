@@ -22,7 +22,6 @@ import numpy as np
 from scipy import sparse  # type: ignore
 from sklearn.base import BaseEstimator, clone
 from sklearn.datasets import make_blobs
-from sklearn.exceptions import NotFittedError
 from sklearn.metrics.pairwise import linear_kernel, pairwise_distances, rbf_kernel
 from sklearn.utils import get_tags
 from sklearn.utils.validation import check_is_fitted
@@ -60,6 +59,10 @@ def check_inference_state_is_public(
     estimator keeps state inference needs elsewhere, e.g. ``self._rng`` or ``self.model``,
     which a tool that saves params and public fitted attributes (openmodels, ONNX
     converters, ...) loses.
+
+    Params are copied whole, so a fitted estimator held as a param (a prefitted model, a
+    fitted ``Pipeline`` step) keeps its private state here: only a round trip shows that
+    state missing.
 
     Parameters
     ----------
@@ -293,6 +296,11 @@ def _clone_keeping_fitted(estimator: Any, *, safe: bool = True) -> Any:
                 f"Cannot clone object {estimator!r}, as the constructor either does not set "
                 f"or modifies parameter {name}"
             )
+    # As scikit-learn's clone: keep what set_output configured.
+    if hasattr(estimator, "_sklearn_output_config"):
+        new_object._sklearn_output_config = copy.deepcopy(
+            estimator._sklearn_output_config
+        )
     return new_object
 
 
@@ -303,7 +311,10 @@ def _is_fitted_estimator(value: Any) -> bool:
         return False
     try:
         check_is_fitted(value)
-    except (NotFittedError, TypeError):
+    except Exception:
+        # NotFittedError, or any error from an estimator's own __sklearn_is_fitted__ (one
+        # reading a fitted attribute before fit raises AttributeError): not fitted, so it's
+        # cloned, as scikit-learn's clone would.
         return False
     return True
 
