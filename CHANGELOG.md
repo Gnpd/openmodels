@@ -17,8 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `decision_<a>_vs_<b>` for one-vs-one, ...). Reads `.csv`, `.tsv`, `.npy`, `.parquet` or CSV on
   stdin, writes CSV on stdout or `.csv`, `.tsv`, `.json`, `.npy`, `.parquet`; `--method`
   (repeatable; `inverse_transform` runs alone, on data in the transformed space),
-  `--id-column` (values kept as written), `--no-header`. Text is UTF-8 with `
-` line ends, on
+  `--id-column` (values kept as written), `--no-header`. Text is UTF-8 with `\n` line ends, on
   stdout too; files are written whole or not at all, and never over the model or the data.
   Option errors are reported before the model is read. pandas is optional (needed for text
   columns and Parquet). See `docs/cli.md`
@@ -40,7 +39,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `openmodels plugins [--load]` lists them. See `docs/plugins.md`
 - **`openmodels.cli` entry-point group**: other packages add commands to `openmodels`. A plugin
   that fails is skipped with a warning
-
 - **Content fingerprint.** Every saved file stores `metadata.fingerprint = {"algorithm":
   "sha256", "value": ...}`: the SHA-256 of the document's canonical JSON, leaving out
   `created_at`, `dependency_versions`, `producer_version` and the fingerprint itself. The same model
@@ -108,6 +106,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User `metadata` can't set `inputs`, `verification` or `fingerprint`, which openmodels writes
   and reads itself: they raise `SerializationError` naming the argument to use (`input_example`
   / `feature_names`, `verify`). A non-dict `metadata` raises it too
+
+## [0.3.1] - 2026-12-10
+
+### Added
+
+- `openmodels.utils.estimator_checks.make_check_data(estimator)`: the data the checks fit an
+  estimator on (30 samples, 3 features, adjusted to its tags), to fit a model the estimator takes
+  as a param on data of the same shape.
+
+### Changed
+
+- The estimator checks keep fitted the estimators an estimator holds as params, at any depth,
+  instead of unfitting them as scikit-learn's `clone` does. An estimator that takes an already
+  fitted model (an outlier detector wrapping a fitted PCA, `SelectFromModel(..., prefit=True)`)
+  can now be checked: `fit` used to fail with `NotFittedError`. The fitted model is copied, never
+  changed; everything else is cloned as before.
+- When `check_estimators_openmodels` fails, the attributes it lists as not saved include those of
+  the estimators the estimator holds, by their path (e.g. `model._scale`), not only its own.
+
+### Fixed
+
+- `docs/estimator_checks.md` said the check data has 2 features; it has 3.
+- openmodels now requires scikit-learn below 1.10 (`>=1.6.0,<1.10`), which it doesn't support
+  yet. With scikit-learn 1.10, tree models (decision trees, forests, gradient boosting, AdaBoost,
+  bagging, `IsolationForest`, `RandomTreesEmbedding`) can't be saved or loaded, as their trees
+  gained categorical splits, and `IterativeImputer` and `SplineTransformer` load without new
+  private state they need (`_is_empty_feature`, `_unique_knot_mask`).
 
 ## [0.3.0] - 2026-12-06
 
@@ -809,11 +834,3 @@ stability commitment.
 
 - Implemented safe alternatives to pickle serialization
 
-## [Unreleased]
-
-### Planned
-
-- Support for TensorFlow models
-- YAML serialization format
-- Enhanced documentation with more examples and use cases
-- Support for more scikit-learn models including ensemble methods and neural networks

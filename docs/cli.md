@@ -128,8 +128,7 @@ cat spectra.csv | openmodels predict soil_oc.json -                 # CSV on std
   data in the transformed space (a PCA's scores, say), so it runs on its own and its data isn't
   checked against the model's input.
 - **Output.** CSV on stdout, or `-o` with `.csv`, `.tsv`, `.json`, `.npy` or `.parquet`. Text is
-  UTF-8 with `
-` line ends, on stdout too, on every system. Floats are written in their shortest
+  UTF-8 with `\n` line ends, on stdout too, on every system. Floats are written in their shortest
   form that reads back exactly. JSON is `{"columns": [...], "rows": [[...], ...]}`, with NaN,
   infinities and missing values as `null` and dates as ISO text. `.npy` holds one method's array,
   so it can't take several methods or `--id-column`. A file is written whole or not at all: it's
