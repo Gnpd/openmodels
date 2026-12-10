@@ -200,6 +200,7 @@ OpenModels is tested against the following scikit-learn versions via the on-dema
 | 1.7.2 | ✅ Tested |
 | 1.8.0 | ✅ Tested |
 | 1.9.1 | ✅ Tested |
+| 1.10 | ❌ Not supported yet: installing OpenModels keeps scikit-learn below 1.10 |
 
 Each version is tested with the newest NumPy and SciPy it allows. The oldest supported
 combination is also tested: Python 3.11, scikit-learn 1.6.1, NumPy 1.23.2 and SciPy 1.9.3.

@@ -26,6 +26,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `docs/estimator_checks.md` said the check data has 2 features; it has 3.
+- openmodels now requires scikit-learn below 1.10 (`>=1.6.0,<1.10`), which it doesn't support
+  yet. With scikit-learn 1.10, tree models (decision trees, forests, gradient boosting, AdaBoost,
+  bagging, `IsolationForest`, `RandomTreesEmbedding`) can't be saved or loaded, as their trees
+  gained categorical splits, and `IterativeImputer` and `SplineTransformer` load without new
+  private state they need (`_is_empty_feature`, `_unique_knot_mask`).
 
 ## [0.3.0] - 2026-12-06
 
