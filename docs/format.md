@@ -41,7 +41,7 @@ A fitted `LogisticRegression`, as JSON:
   },
   "metadata": {
     "producer_name": "openmodels",
-    "producer_version": "0.3.0",
+    "producer_version": "0.3.1",
     "domain": "sklearn",
     "domain_version": "1.9.1",
     "packages": {"sklearn": "1.9.1"},
@@ -174,7 +174,7 @@ appear. A reader warns on any version newer than its own.
 
 | Version | Written by openmodels | Differences |
 |---|---|---|
-| 4.1 | 0.3.0 | Current. |
+| 4.1 | 0.3.0, 0.3.1 | Current. |
 | 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer`, `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. Empty arrays such as `(0, 5)` are written as `[]` and load as `(0,)`; 0.2.x readers don't know the 4.1 `{"shape", "dtype"}` form, so they still mis-read these arrays. |
 | 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |
