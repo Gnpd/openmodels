@@ -20,10 +20,16 @@ from unittest import SkipTest
 import numpy as np
 import pytest
 from sklearn.base import BaseEstimator, TransformerMixin
+from sklearn.decomposition import PCA
 from sklearn.exceptions import EstimatorCheckFailedWarning, SkipTestWarning
+from sklearn.feature_selection import SelectFromModel
+from sklearn.frozen import FrozenEstimator
+from sklearn.linear_model import LinearRegression
+from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import make_pipeline
 from sklearn.preprocessing import StandardScaler
 from sklearn.utils.discovery import all_estimators
+from sklearn.utils.validation import check_is_fitted
 
 import openmodels.utils._inference as _inference_module
 import openmodels.utils._public_state as public_state_module
@@ -38,7 +44,9 @@ from openmodels.utils.estimator_checks import (
     check_estimators_openmodels,
     check_inference_methods_known,
     check_inference_state_is_public,
+    make_check_data,
 )
+from openmodels.utils._public_state import _clone_keeping_fitted
 from test._estimator_construction import NOT_CHECKED, construct
 
 pytestmark = pytest.mark.filterwarnings("ignore")
@@ -337,6 +345,154 @@ def test_estimator_is_cloned_not_fitted(check):
     estimator = CenterTransformer()
     check("CenterTransformer", estimator)
     assert not hasattr(estimator, "mean_")
+
+
+# ==== estimators that take a fitted estimator as a param ====
+
+
+class PrefitModelTransformer(TransformerMixin, BaseEstimator):
+    """Takes an already fitted model as a param, like an outlier detector wrapping a fitted
+    PCA: fit refuses an unfitted one, so scikit-learn's clone would make it uncheckable.
+    """
+
+    def __init__(self, model=None):
+        self.model = model
+
+    def fit(self, X, y=None):
+        check_is_fitted(self.model)
+        self.offset_ = self.model.transform(X).mean(axis=0)
+        return self
+
+    def transform(self, X):
+        return self.model.transform(X) - self.offset_
+
+
+def _prefit(model):
+    X, y = make_check_data(PrefitModelTransformer())
+    return model.fit(X, y)
+
+
+@pytest.mark.parametrize(
+    "model", [StandardScaler(), CenterTransformer()], ids=type
+)  # a scikit-learn model, and a third-party one that must be registered
+def test_fitted_param_passes_every_check(model):
+    results = om.check_estimator(PrefitModelTransformer(model=_prefit(model)))
+    assert {r["status"] for r in results} == {"passed"}
+
+
+@pytest.mark.parametrize("check", CHECKS)
+def test_fitted_param_nested_in_a_pipeline(check):
+    # The Pipeline is unfitted and cloned; the fitted model two levels down is kept.
+    pipeline = make_pipeline(
+        StandardScaler(), PrefitModelTransformer(model=_prefit(CenterTransformer()))
+    )
+    check("Pipeline", pipeline)
+
+
+def test_scikit_learn_prefit_estimator_passes():
+    X, y = make_check_data(SelectFromModel(LinearRegression()))
+    selector = SelectFromModel(LinearRegression().fit(X, y), prefit=True)
+    results = om.check_estimator(selector)
+    assert {r["status"] for r in results} == {"passed"}
+
+
+@pytest.mark.parametrize("check", CHECKS)
+def test_fitted_param_is_copied_not_changed(check):
+    model = _prefit(CenterTransformer())
+    mean = model.mean_.copy()
+    estimator = PrefitModelTransformer(model=model)
+    check("PrefitModelTransformer", estimator)
+    assert estimator.model is model
+    np.testing.assert_array_equal(model.mean_, mean)
+    assert not hasattr(estimator, "offset_")
+
+
+def test_clone_keeping_fitted():
+    fitted = _prefit(CenterTransformer())
+    frozen = FrozenEstimator(_prefit(StandardScaler()))
+    unfitted = CenterTransformer()
+    holder = PrefitModelTransformer(model=fitted)
+    pipeline = make_pipeline(holder, PrefitModelTransformer(model=frozen))
+
+    clone = _clone_keeping_fitted(pipeline)
+
+    first, second = clone.steps[0][1], clone.steps[1][1]
+    # The unfitted estimators holding fitted params are cloned.
+    assert clone is not pipeline and first is not holder
+    # A fitted param is a deep copy, still fitted.
+    assert first.model is not fitted
+    np.testing.assert_array_equal(first.model.mean_, fitted.mean_)
+    assert second.model is not frozen and second.model.estimator.mean_ is not None
+    # An unfitted param is cloned as scikit-learn clones it.
+    wrapper = _clone_keeping_fitted(PrefitModelTransformer(model=unfitted))
+    assert wrapper.model is not unfitted and not hasattr(wrapper.model, "mean_")
+    # As scikit-learn's clone, a fitted estimator itself comes back unfitted.
+    assert not hasattr(_clone_keeping_fitted(fitted), "mean_")
+
+
+def test_clone_keeping_fitted_respects_own_sklearn_clone():
+    frozen = FrozenEstimator(_prefit(StandardScaler()))
+    assert _clone_keeping_fitted(frozen) is frozen  # as sklearn.base.clone
+
+
+def test_clone_keeping_fitted_keeps_set_output():
+    pipeline = make_pipeline(StandardScaler(), PCA()).set_output(transform="pandas")
+    clone = _clone_keeping_fitted(pipeline)
+    for (_, step), (_, cloned_step) in zip(pipeline.steps, clone.steps):
+        assert cloned_step._sklearn_output_config == step._sklearn_output_config
+
+
+class ReadsFittedStateInIsFitted(BaseEstimator):
+    """Its own __sklearn_is_fitted__ reads a fitted attribute, so it raises before fit."""
+
+    def fit(self, X, y=None):
+        self.inner_ = 1
+        return self
+
+    def __sklearn_is_fitted__(self):
+        return self.inner_ is not None
+
+
+def test_clone_keeping_fitted_clones_a_param_whose_is_fitted_raises():
+    param = ReadsFittedStateInIsFitted()
+    clone = _clone_keeping_fitted(PrefitModelTransformer(model=param))
+    assert clone.model is not param and not hasattr(clone.model, "inner_")
+
+
+def test_private_state_of_a_fitted_param_is_named_by_its_path():
+    estimator = PrefitModelTransformer(model=_prefit(PrivateScaleTransformer()))
+    # Params are copied whole, private state included: only the round trip shows it.
+    check_inference_state_is_public("PrefitModelTransformer", estimator)
+    with pytest.raises(AssertionError, match=r"attributes not saved .*: model\._scale"):
+        check_estimators_openmodels("PrefitModelTransformer", estimator)
+
+
+def test_clone_keeping_fitted_refuses_what_clone_refuses():
+    with pytest.raises(TypeError, match="Cannot clone object"):
+        _clone_keeping_fitted(CenterTransformer)
+    with pytest.raises(TypeError, match="Cannot clone object"):
+        _clone_keeping_fitted(object())
+
+
+@pytest.mark.parametrize(
+    "estimator",
+    [StandardScaler(), MultinomialNB(), PrefitModelTransformer()],
+    ids=type,  # plain data; positive-only X; a third-party estimator
+)
+def test_make_check_data_is_what_the_checks_fit_on(estimator, monkeypatch):
+    fitted_on = []
+
+    def recording_fit(self, X, y=None):
+        fitted_on.append((X, y))
+        raise SkipTest("recorded")
+
+    monkeypatch.setattr(type(estimator), "fit", recording_fit)
+    with pytest.raises(SkipTest):
+        check_inference_state_is_public(type(estimator).__name__, estimator)
+    X, y = make_check_data(estimator)
+    np.testing.assert_array_equal(fitted_on[0][0], X)
+    np.testing.assert_array_equal(fitted_on[0][1], y)
+    assert X.shape == (30, 3)
 
 
 # ==== methods the checks don't call by default (extra_calls, check_inference_methods_known) ====

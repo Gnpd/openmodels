@@ -8,6 +8,10 @@ The convention it checks: everything an estimator's inference methods need is in
 in public fitted attributes ending in ``_``. scikit-learn's own checks don't ask this: they allow
 private fitted state (``check_dont_overwrite_parameters``), and ``check_estimators_pickle`` can't
 see it because pickle copies the whole ``__dict__``.
+
+One deliberate difference from scikit-learn's checks: the estimator is cloned keeping the fitted
+estimators its params hold (``_clone_keeping_fitted``), so an estimator that takes a prefitted
+model as a param can be checked. ``make_check_data`` gives the data to fit that model on.
 """
 
 import copy
@@ -20,6 +24,7 @@ from sklearn.base import BaseEstimator, clone
 from sklearn.datasets import make_blobs
 from sklearn.metrics.pairwise import linear_kernel, pairwise_distances, rbf_kernel
 from sklearn.utils import get_tags
+from sklearn.utils.validation import check_is_fitted
 
 # A call to make on the fitted estimator: call(estimator, X, y) -> result.
 Call = Callable[[Any, Any, Any], Any]
@@ -46,7 +51,8 @@ def check_inference_state_is_public(
 ) -> None:
     """Test that inference needs only params and public fitted attributes ending in ``_``.
 
-    Fits a clone of ``estimator_orig``, then rebuilds it: a new instance built from copies of
+    Fits a clone of ``estimator_orig`` (params that are fitted estimators stay fitted), then
+    rebuilds it: a new instance built from copies of
     the fitted estimator's params, given copies of only its public fitted attributes ending in
     ``_`` (plus ``allowed_private``). Every inference method of the fitted estimator must give
     the same result on the rebuilt one. No serialization is involved: a failure means the
@@ -54,12 +60,17 @@ def check_inference_state_is_public(
     which a tool that saves params and public fitted attributes (openmodels, ONNX
     converters, ...) loses.
 
+    Params are copied whole, so a fitted estimator held as a param (a prefitted model, a
+    fitted ``Pipeline`` step) keeps its private state here: only a round trip shows that
+    state missing.
+
     Parameters
     ----------
     name : str
         Name of the estimator, used in messages.
     estimator_orig : estimator object
-        Unfitted estimator instance; a clone of it is fitted.
+        Unfitted estimator instance; a clone of it is fitted. A fitted estimator it holds as
+        a param is kept fitted (fit it on ``make_check_data``).
     allowed_private : iterable of str, default=()
         Other attribute names to copy, for estimators that keep needed state elsewhere on
         purpose (e.g. scikit-learn's ``PLSRegression._x_mean``).
@@ -188,15 +199,28 @@ def _rounding_atol(expected: np.ndarray, rtol: float = 1e-12) -> float:
     return float(rtol * finite.max()) if finite.size else 0.0
 
 
-def _fit_on_check_data(
-    name: str, estimator_orig: BaseEstimator
-) -> Tuple[BaseEstimator, Any, Any]:
-    """A fitted clone of `estimator_orig` and the data it was fitted on: the data and steps of
-    scikit-learn's check_estimators_pickle, so a check built on them differs from it only in
-    what it does with the fitted estimator."""
-    if not get_tags(estimator_orig).input_tags.two_d_array:
-        raise SkipTest(f"{name} doesn't take 2D arrays (input_tags.two_d_array=False)")
+def make_check_data(estimator: BaseEstimator) -> Tuple[Any, Any]:
+    """The data the checks fit `estimator` on, as ``(X, y)``.
 
+    The data of scikit-learn's ``check_estimators_pickle`` (30 samples, 3 features), adjusted
+    to the estimator's tags as the checks adjust it. Use it to fit a model the estimator takes
+    as a param, so that model sees data of the same shape::
+
+        X, y = make_check_data(HotellingT2(model=PCA(2)))
+        check_estimator(HotellingT2(model=PCA(2).fit(X)))
+
+    Parameters
+    ----------
+    estimator : estimator object
+        The estimator to be checked; only its tags are read.
+
+    Returns
+    -------
+    X : ndarray
+        The samples.
+    y : ndarray
+        The targets.
+    """
     X, y = make_blobs(
         n_samples=30,
         centers=[[0, 0, 0], [1, 1, 1]],
@@ -204,18 +228,104 @@ def _fit_on_check_data(
         n_features=2,
         cluster_std=0.1,
     )
-    X = _enforce_estimator_tags_X(estimator_orig, X, kernel=rbf_kernel)
-    if get_tags(estimator_orig).input_tags.allow_nan:
+    X = _enforce_estimator_tags_X(estimator, X, kernel=rbf_kernel)
+    if get_tags(estimator).input_tags.allow_nan:
         # set randomly 10 elements to np.nan
         rng = np.random.RandomState(42)
         mask = rng.choice(X.size, 10, replace=False)
         X.reshape(-1)[mask] = np.nan
+    return X, _enforce_estimator_tags_y(estimator, y)
 
-    estimator = clone(estimator_orig)
-    y = _enforce_estimator_tags_y(estimator, y)
+
+def _fit_on_check_data(
+    name: str, estimator_orig: BaseEstimator
+) -> Tuple[BaseEstimator, Any, Any]:
+    """A fitted clone of `estimator_orig` and the data it was fitted on: the data and steps of
+    scikit-learn's check_estimators_pickle, so a check built on them differs from it only in
+    what it does with the fitted estimator, and in keeping the fitted estimators its params
+    hold (`_clone_keeping_fitted`)."""
+    if not get_tags(estimator_orig).input_tags.two_d_array:
+        raise SkipTest(f"{name} doesn't take 2D arrays (input_tags.two_d_array=False)")
+
+    X, y = make_check_data(estimator_orig)
+    estimator = _clone_keeping_fitted(estimator_orig)
     set_random_state(estimator)
     estimator.fit(X, y)
     return estimator, X, y
+
+
+def _clone_keeping_fitted(estimator: Any, *, safe: bool = True) -> Any:
+    """scikit-learn's ``clone``, except that a param that is a fitted estimator, at any depth,
+    is deep-copied instead of cloned.
+
+    The estimator itself is still returned unfitted. But an estimator that takes a prefitted
+    model as a param (an outlier detector wrapping a fitted PCA, a selector wrapping a fitted
+    PLS) keeps that model fitted, so it can be fitted and checked; ``clone`` unfits it, so
+    scikit-learn's checks can't test such estimators. Every other value is cloned as ``clone``
+    clones it, and an estimator's own ``__sklearn_clone__`` (e.g. ``FrozenEstimator``'s) is
+    respected. Params are deep-copied, never shared, so fitting the clone can't change the
+    original's.
+    """
+    if not safe and _is_fitted_estimator(estimator):
+        return copy.deepcopy(estimator)
+    estimator_type = type(estimator)
+    if estimator_type is dict:
+        return {k: _clone_keeping_fitted(v, safe=safe) for k, v in estimator.items()}
+    if estimator_type in (list, tuple, set, frozenset):
+        return estimator_type([_clone_keeping_fitted(e, safe=safe) for e in estimator])
+    if isinstance(estimator, type) or not hasattr(estimator, "get_params"):
+        # clone raises the error scikit-learn gives for an object it can't clone.
+        return copy.deepcopy(estimator) if not safe else clone(estimator)
+    if _has_own_clone(estimator):
+        return estimator.__sklearn_clone__()
+
+    params = estimator.get_params(deep=False)
+    new_params = {
+        name: _clone_keeping_fitted(param, safe=False) for name, param in params.items()
+    }
+    new_object = type(estimator)(**new_params)
+    try:
+        new_object._metadata_request = copy.deepcopy(estimator._metadata_request)
+    except AttributeError:
+        pass
+    # The sanity check of scikit-learn's clone: __init__ must store params as given.
+    params_set = new_object.get_params(deep=False)
+    for name, param in new_params.items():
+        if param is not params_set[name]:
+            raise RuntimeError(
+                f"Cannot clone object {estimator!r}, as the constructor either does not set "
+                f"or modifies parameter {name}"
+            )
+    # As scikit-learn's clone: keep what set_output configured.
+    if hasattr(estimator, "_sklearn_output_config"):
+        new_object._sklearn_output_config = copy.deepcopy(
+            estimator._sklearn_output_config
+        )
+    return new_object
+
+
+def _is_fitted_estimator(value: Any) -> bool:
+    # A stateless estimator (requires_fit=False) counts as fitted, so it's deep-copied rather
+    # than cloned: the two give the same estimator.
+    if isinstance(value, type) or not hasattr(value, "get_params"):
+        return False
+    try:
+        check_is_fitted(value)
+    except Exception:
+        # NotFittedError, or any error from an estimator's own __sklearn_is_fitted__ (one
+        # reading a fitted attribute before fit raises AttributeError): not fitted, so it's
+        # cloned, as scikit-learn's clone would.
+        return False
+    return True
+
+
+def _has_own_clone(estimator: Any) -> bool:
+    """Whether `estimator` overrides ``__sklearn_clone__``, as ``FrozenEstimator`` does. The
+    default one clones params with scikit-learn's ``clone``, which unfits them."""
+    own = getattr(type(estimator), "__sklearn_clone__", None)
+    return own is not None and own is not getattr(
+        BaseEstimator, "__sklearn_clone__", None
+    )
 
 
 # ==== copied from sklearn/utils/_testing.py (scikit-learn afe5bcd80) ====

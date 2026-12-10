@@ -5,6 +5,33 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.1] - 2026-12-10
+
+### Added
+
+- `openmodels.utils.estimator_checks.make_check_data(estimator)`: the data the checks fit an
+  estimator on (30 samples, 3 features, adjusted to its tags), to fit a model the estimator takes
+  as a param on data of the same shape.
+
+### Changed
+
+- The estimator checks keep fitted the estimators an estimator holds as params, at any depth,
+  instead of unfitting them as scikit-learn's `clone` does. An estimator that takes an already
+  fitted model (an outlier detector wrapping a fitted PCA, `SelectFromModel(..., prefit=True)`)
+  can now be checked: `fit` used to fail with `NotFittedError`. The fitted model is copied, never
+  changed; everything else is cloned as before.
+- When `check_estimators_openmodels` fails, the attributes it lists as not saved include those of
+  the estimators the estimator holds, by their path (e.g. `model._scale`), not only its own.
+
+### Fixed
+
+- `docs/estimator_checks.md` said the check data has 2 features; it has 3.
+- openmodels now requires scikit-learn below 1.10 (`>=1.6.0,<1.10`), which it doesn't support
+  yet. With scikit-learn 1.10, tree models (decision trees, forests, gradient boosting, AdaBoost,
+  bagging, `IsolationForest`, `RandomTreesEmbedding`) can't be saved or loaded, as their trees
+  gained categorical splits, and `IterativeImputer` and `SplineTransformer` load without new
+  private state they need (`_is_empty_feature`, `_unique_knot_mask`).
+
 ## [0.3.0] - 2026-12-06
 
 ### Added
