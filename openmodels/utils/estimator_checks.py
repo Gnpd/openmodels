@@ -20,6 +20,13 @@ already uses scikit-learn's checks::
 The checks that call inference methods take ``extra_calls``, ``{method: call(estimator, X, y)}``,
 for methods they don't call by default or that take other arguments.
 
+Unlike scikit-learn's ``clone``, the checks' clone keeps fitted the estimators an estimator holds
+as params, so an estimator that takes a prefitted model can be checked. Fit that model on
+``make_check_data(estimator)``, the data the checks use::
+
+    X, y = make_check_data(HotellingT2(model=PCA(2)))
+    check_estimators_openmodels("HotellingT2", HotellingT2(model=PCA(2).fit(X)))
+
 A check that can't run for an estimator (e.g. one that doesn't take 2D arrays) raises
 ``unittest.SkipTest``, which pytest reports as skipped.
 
@@ -79,6 +86,7 @@ from ._public_state import (
     _fit_on_check_data,
     _nothing_compared,
     check_inference_state_is_public,
+    make_check_data,
 )
 
 __all__ = [
@@ -87,6 +95,7 @@ __all__ = [
     "check_inference_methods_known",
     "check_inference_state_is_public",
     "estimator_checks_generator",
+    "make_check_data",
     "parametrize_with_checks",
 ]
 
@@ -116,7 +125,8 @@ def check_estimators_openmodels(
     name : str
         Name of the estimator, used in messages.
     estimator_orig : estimator object
-        Unfitted estimator instance; a clone of it is fitted.
+        Unfitted estimator instance; a clone of it is fitted. A fitted estimator it holds as
+        a param is kept fitted (fit it on ``make_check_data``).
     format_name : str, default="json"
         The openmodels format to save and load with.
     custom_estimators : callable, list, tuple or dict, default=None

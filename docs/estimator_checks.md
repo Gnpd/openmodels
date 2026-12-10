@@ -74,6 +74,25 @@ NaNs when allowed). Then they clone the estimator, set `random_state`, and fit i
 whose tags say it doesn't take 2D arrays, or that sets scikit-learn's `_skip_test` tag, is
 skipped with a warning.
 
+### Estimators that take a fitted estimator
+
+Unlike scikit-learn's `clone`, the checks' clone keeps fitted the estimators an estimator holds as
+params, at any depth (inside a `Pipeline`, a list, a dict). So an estimator that takes an already
+fitted model, such as an outlier detector wrapping a fitted PCA or `SelectFromModel(...,
+prefit=True)`, can be checked as your users build it. Fit that model on `make_check_data`, the
+data the checks fit on (30 samples, 3 features, adjusted to the estimator's tags), so the shapes
+match:
+
+```python
+from openmodels.utils import estimator_checks as om
+
+X, y = om.make_check_data(HotellingT2(model=PCA(2)))
+om.check_estimator(HotellingT2(model=PCA(2).fit(X)))
+```
+
+The fitted model is copied, never changed. scikit-learn's own `check_estimator` still can't test
+such an estimator: its checks refit it on data of other shapes.
+
 The classes to register with `custom_estimators` are found automatically: the estimator's class
 and those of any estimators it holds. Pass `custom_estimators` to use your package's own
 discovery function instead.
@@ -163,9 +182,5 @@ please [open an issue](https://github.com/Gnpd/openmodels/issues).
 
 ## Limitations
 
-- **Estimators that take an already fitted estimator as a param** (e.g. an outlier detector
-  that wraps a prefitted model) can't be checked this way. The checks clone the estimator, as
-  scikit-learn's do, and cloning unfits the inner model. Save and load such an estimator
-  yourself, with your own data.
-- The checks use scikit-learn's small check data (30 samples, 2 features). They test what's
+- The checks use scikit-learn's small check data (30 samples, 3 features). They test what's
   saved, not your estimator's numerical behaviour on real data.
