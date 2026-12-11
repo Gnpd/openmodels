@@ -616,6 +616,9 @@
    "classes_": "int64"
   },
   "attribute_types": {
+   "_categorical_counts": "NoneType",
+   "_categorical_encoder": "NoneType",
+   "_preprocessor": "NoneType",
    "classes_": "ndarray",
    "is_categorical_": "NoneType",
    "max_features_": "int",
@@ -625,6 +628,9 @@
    "tree_": "Tree"
   },
   "attributes": {
+   "_categorical_counts": null,
+   "_categorical_encoder": null,
+   "_preprocessor": null,
    "classes_": [
     0,
     1
@@ -951,7 +957,7 @@
   "estimator_class": "DecisionTreeClassifier",
   "estimator_package": "sklearn",
   "metadata": {
-   "created_at": "2026-12-11T17:29:41.537287+00:00",
+   "created_at": "2026-12-11T17:58:40.471134+00:00",
    "dependency_versions": {
     "numpy": "2.5.5",
     "python": "3.13.14",

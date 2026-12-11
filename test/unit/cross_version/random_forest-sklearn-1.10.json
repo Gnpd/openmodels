@@ -436,6 +436,9 @@
    "estimators_": ""
   },
   "attribute_types": {
+   "_categorical_counts": "NoneType",
+   "_categorical_encoder": "NoneType",
+   "_preprocessor": "NoneType",
    "estimator_": "DecisionTreeRegressor",
    "estimators_": "estimators_collection",
    "is_categorical_": "NoneType",
@@ -443,6 +446,9 @@
    "n_outputs_": "int"
   },
   "attributes": {
+   "_categorical_counts": null,
+   "_categorical_encoder": null,
+   "_preprocessor": null,
    "estimator_": {
     "estimator_class": "DecisionTreeRegressor",
     "estimator_package": "sklearn",
@@ -482,6 +488,9 @@
     {
      "attribute_dtypes": {},
      "attribute_types": {
+      "_categorical_counts": "NoneType",
+      "_categorical_encoder": "NoneType",
+      "_preprocessor": "NoneType",
       "is_categorical_": "NoneType",
       "max_features_": "int",
       "n_features_in_": "int",
@@ -489,6 +498,9 @@
       "tree_": "Tree"
      },
      "attributes": {
+      "_categorical_counts": null,
+      "_categorical_encoder": null,
+      "_preprocessor": null,
       "is_categorical_": null,
       "max_features_": 4,
       "n_features_in_": 4,
@@ -939,6 +951,9 @@
     {
      "attribute_dtypes": {},
      "attribute_types": {
+      "_categorical_counts": "NoneType",
+      "_categorical_encoder": "NoneType",
+      "_preprocessor": "NoneType",
       "is_categorical_": "NoneType",
       "max_features_": "int",
       "n_features_in_": "int",
@@ -946,6 +961,9 @@
       "tree_": "Tree"
      },
      "attributes": {
+      "_categorical_counts": null,
+      "_categorical_encoder": null,
+      "_preprocessor": null,
       "is_categorical_": null,
       "max_features_": 4,
       "n_features_in_": 4,
@@ -1396,6 +1414,9 @@
     {
      "attribute_dtypes": {},
      "attribute_types": {
+      "_categorical_counts": "NoneType",
+      "_categorical_encoder": "NoneType",
+      "_preprocessor": "NoneType",
       "is_categorical_": "NoneType",
       "max_features_": "int",
       "n_features_in_": "int",
@@ -1403,6 +1424,9 @@
       "tree_": "Tree"
      },
      "attributes": {
+      "_categorical_counts": null,
+      "_categorical_encoder": null,
+      "_preprocessor": null,
       "is_categorical_": null,
       "max_features_": 4,
       "n_features_in_": 4,
@@ -1910,7 +1934,7 @@
   "estimator_class": "RandomForestRegressor",
   "estimator_package": "sklearn",
   "metadata": {
-   "created_at": "2026-12-11T17:29:41.656732+00:00",
+   "created_at": "2026-12-11T17:58:40.499662+00:00",
    "dependency_versions": {
     "numpy": "2.5.5",
     "python": "3.13.14",

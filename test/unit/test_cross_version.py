@@ -105,15 +105,7 @@ def _path(name: str, minor: str) -> Path:
 def _expected_files():
     """(case, minor) for every case and every minor in WRITTEN_WITH that can fit it."""
     return [
-        pytest.param(
-            name,
-            minor,
-            marks=pytest.mark.xfail(
-                min_sklearn >= (1, 10) and RUNNING >= (1, 10),
-                reason="categorical tree state (_preprocessor) isn't saved yet",
-                strict=True,
-            ),
-        )
+        (name, minor)
         for name, (_, _, min_sklearn) in CASES.items()
         for minor in WRITTEN_WITH
         if _minor(minor) >= min_sklearn

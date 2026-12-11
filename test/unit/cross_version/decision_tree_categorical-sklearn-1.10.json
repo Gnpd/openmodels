@@ -613,10 +613,14 @@
  "min_sklearn": "1.10",
  "model": {
   "attribute_dtypes": {
+   "_categorical_counts": "int64",
    "classes_": "int64",
    "is_categorical_": "bool"
   },
   "attribute_types": {
+   "_categorical_counts": "ndarray",
+   "_categorical_encoder": "OrdinalEncoder",
+   "_preprocessor": "ColumnTransformer",
    "classes_": "ndarray",
    "is_categorical_": "ndarray",
    "max_features_": "int",
@@ -626,6 +630,416 @@
    "tree_": "Tree"
   },
   "attributes": {
+   "_categorical_counts": [
+    5,
+    -1,
+    -1,
+    -1
+   ],
+   "_categorical_encoder": {
+    "attribute_dtypes": {
+     "categories_": ""
+    },
+    "attribute_types": {
+     "_infrequent_enabled": "bool",
+     "_missing_indices": "dict",
+     "categories_": [
+      "ndarray"
+     ],
+     "n_features_in_": "int"
+    },
+    "attributes": {
+     "_infrequent_enabled": false,
+     "_missing_indices": {},
+     "categories_": [
+      [
+       0.0,
+       1.0,
+       2.0,
+       3.0,
+       4.0
+      ]
+     ],
+     "n_features_in_": 1
+    },
+    "estimator_class": "OrdinalEncoder",
+    "estimator_package": "sklearn",
+    "param_dtypes": {},
+    "param_types": {
+     "categories": "str",
+     "dtype": "type",
+     "encoded_missing_value": "float",
+     "handle_unknown": "str",
+     "max_categories": "NoneType",
+     "min_frequency": "NoneType",
+     "unknown_value": "float"
+    },
+    "params": {
+     "categories": "auto",
+     "dtype": {
+      "type_name": "float32"
+     },
+     "encoded_missing_value": NaN,
+     "handle_unknown": "use_encoded_value",
+     "max_categories": null,
+     "min_frequency": null,
+     "unknown_value": NaN
+    }
+   },
+   "_preprocessor": {
+    "attribute_dtypes": {
+     "_columns": "",
+     "transformers_": ""
+    },
+    "attribute_types": {
+     "_columns": [
+      "ndarray",
+      "ndarray"
+     ],
+     "_remainder": [
+      "str",
+      "str",
+      [
+       "bool",
+       "bool",
+       "bool",
+       "bool"
+      ]
+     ],
+     "_transformer_to_input_indices": "dict",
+     "n_features_in_": "int",
+     "output_indices_": {
+      "dict": {
+       "categorical": "slice",
+       "numerical": "slice",
+       "remainder": "slice"
+      }
+     },
+     "sparse_output_": "bool",
+     "transformers_": [
+      [
+       "str",
+       "OrdinalEncoder",
+       "ndarray"
+      ],
+      [
+       "str",
+       "FunctionTransformer",
+       "ndarray"
+      ],
+      [
+       "str",
+       "str",
+       [
+        "bool",
+        "bool",
+        "bool",
+        "bool"
+       ]
+      ]
+     ]
+    },
+    "attributes": {
+     "_columns": [
+      [
+       true,
+       false,
+       false,
+       false
+      ],
+      [
+       false,
+       true,
+       true,
+       true
+      ]
+     ],
+     "_remainder": [
+      "remainder",
+      "drop",
+      [
+       false,
+       false,
+       false,
+       false
+      ]
+     ],
+     "_transformer_to_input_indices": {
+      "categorical": [
+       0
+      ],
+      "numerical": [
+       1,
+       2,
+       3
+      ],
+      "remainder": []
+     },
+     "n_features_in_": 4,
+     "output_indices_": {
+      "categorical": {
+       "start": 0,
+       "step": null,
+       "stop": 1
+      },
+      "numerical": {
+       "start": 1,
+       "step": null,
+       "stop": 4
+      },
+      "remainder": {
+       "start": 0,
+       "step": null,
+       "stop": 0
+      }
+     },
+     "sparse_output_": false,
+     "transformers_": [
+      [
+       "categorical",
+       {
+        "attribute_dtypes": {
+         "categories_": ""
+        },
+        "attribute_types": {
+         "_infrequent_enabled": "bool",
+         "_missing_indices": "dict",
+         "categories_": [
+          "ndarray"
+         ],
+         "n_features_in_": "int"
+        },
+        "attributes": {
+         "_infrequent_enabled": false,
+         "_missing_indices": {},
+         "categories_": [
+          [
+           0.0,
+           1.0,
+           2.0,
+           3.0,
+           4.0
+          ]
+         ],
+         "n_features_in_": 1
+        },
+        "estimator_class": "OrdinalEncoder",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "categories": "str",
+         "dtype": "type",
+         "encoded_missing_value": "float",
+         "handle_unknown": "str",
+         "max_categories": "NoneType",
+         "min_frequency": "NoneType",
+         "unknown_value": "float"
+        },
+        "params": {
+         "categories": "auto",
+         "dtype": {
+          "type_name": "float32"
+         },
+         "encoded_missing_value": NaN,
+         "handle_unknown": "use_encoded_value",
+         "max_categories": null,
+         "min_frequency": null,
+         "unknown_value": NaN
+        }
+       },
+       [
+        true,
+        false,
+        false,
+        false
+       ]
+      ],
+      [
+       "numerical",
+       {
+        "attribute_dtypes": {},
+        "attribute_types": {
+         "n_features_in_": "int"
+        },
+        "attributes": {
+         "n_features_in_": 3
+        },
+        "estimator_class": "FunctionTransformer",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "accept_sparse": "bool",
+         "check_inverse": "bool",
+         "feature_names_out": "NoneType",
+         "func": "function",
+         "inv_kw_args": "NoneType",
+         "inverse_func": "NoneType",
+         "kw_args": {
+          "dict": {
+           "dtype": "type",
+           "ensure_all_finite": "bool"
+          }
+         },
+         "validate": "bool"
+        },
+        "params": {
+         "accept_sparse": false,
+         "check_inverse": true,
+         "feature_names_out": null,
+         "func": {
+          "module": "sklearn.utils.validation",
+          "name": "check_array"
+         },
+         "inv_kw_args": null,
+         "inverse_func": null,
+         "kw_args": {
+          "dtype": {
+           "type_name": "float32"
+          },
+          "ensure_all_finite": false
+         },
+         "validate": false
+        }
+       },
+       [
+        false,
+        true,
+        true,
+        true
+       ]
+      ],
+      [
+       "remainder",
+       "drop",
+       [
+        false,
+        false,
+        false,
+        false
+       ]
+      ]
+     ]
+    },
+    "estimator_class": "ColumnTransformer",
+    "estimator_package": "sklearn",
+    "param_dtypes": {
+     "transformers": ""
+    },
+    "param_types": {
+     "n_jobs": "NoneType",
+     "remainder": "str",
+     "sparse_threshold": "int",
+     "transformer_weights": "NoneType",
+     "transformers": [
+      [
+       "str",
+       "OrdinalEncoder",
+       "ndarray"
+      ],
+      [
+       "str",
+       "FunctionTransformer",
+       "ndarray"
+      ]
+     ],
+     "verbose": "bool",
+     "verbose_feature_names_out": "bool"
+    },
+    "params": {
+     "n_jobs": null,
+     "remainder": "drop",
+     "sparse_threshold": 0,
+     "transformer_weights": null,
+     "transformers": [
+      [
+       "categorical",
+       {
+        "estimator_class": "OrdinalEncoder",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "categories": "str",
+         "dtype": "type",
+         "encoded_missing_value": "float",
+         "handle_unknown": "str",
+         "max_categories": "NoneType",
+         "min_frequency": "NoneType",
+         "unknown_value": "float"
+        },
+        "params": {
+         "categories": "auto",
+         "dtype": {
+          "type_name": "float32"
+         },
+         "encoded_missing_value": NaN,
+         "handle_unknown": "use_encoded_value",
+         "max_categories": null,
+         "min_frequency": null,
+         "unknown_value": NaN
+        }
+       },
+       [
+        true,
+        false,
+        false,
+        false
+       ]
+      ],
+      [
+       "numerical",
+       {
+        "attribute_dtypes": {},
+        "attribute_types": {},
+        "attributes": {},
+        "estimator_class": "FunctionTransformer",
+        "estimator_package": "sklearn",
+        "param_dtypes": {},
+        "param_types": {
+         "accept_sparse": "bool",
+         "check_inverse": "bool",
+         "feature_names_out": "NoneType",
+         "func": "function",
+         "inv_kw_args": "NoneType",
+         "inverse_func": "NoneType",
+         "kw_args": {
+          "dict": {
+           "dtype": "type",
+           "ensure_all_finite": "bool"
+          }
+         },
+         "validate": "bool"
+        },
+        "params": {
+         "accept_sparse": false,
+         "check_inverse": true,
+         "feature_names_out": null,
+         "func": {
+          "module": "sklearn.utils.validation",
+          "name": "check_array"
+         },
+         "inv_kw_args": null,
+         "inverse_func": null,
+         "kw_args": {
+          "dtype": {
+           "type_name": "float32"
+          },
+          "ensure_all_finite": false
+         },
+         "validate": false
+        }
+       },
+       [
+        false,
+        true,
+        true,
+        true
+       ]
+      ]
+     ],
+     "verbose": false,
+     "verbose_feature_names_out": true
+    }
+   },
    "classes_": [
     0,
     1
@@ -903,7 +1317,7 @@
   "estimator_class": "DecisionTreeClassifier",
   "estimator_package": "sklearn",
   "metadata": {
-   "created_at": "2026-12-11T17:29:42.080968+00:00",
+   "created_at": "2026-12-11T17:58:27.235868+00:00",
    "dependency_versions": {
     "numpy": "2.5.5",
     "python": "3.13.14",

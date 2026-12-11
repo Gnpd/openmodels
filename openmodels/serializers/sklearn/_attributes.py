@@ -182,6 +182,17 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
     "PolynomialFeatures": ["_max_degree", "_n_out_full", "_min_degree"],
     "PLSSVD": ["_x_mean", "_x_std", "_y_mean", "_y_std"],
     "TargetEncoder": ["_infrequent_enabled"],
+    # Trees and forests (scikit-learn 1.10+, categorical splits; all None when no feature is
+    # categorical). `_preprocessor` ordinal-encodes the categorical columns of X before the
+    # trees see it, `_categorical_encoder` is its encoder, `_categorical_counts` the number of
+    # categories per feature (-1 numerical). A forest's trees get X already encoded and keep
+    # only the counts. Absent before 1.10, so not saved there.
+    "BaseDecisionTree": [
+        "_preprocessor",
+        "_categorical_encoder",
+        "_categorical_counts",
+    ],
+    "BaseForest": ["_preprocessor", "_categorical_encoder", "_categorical_counts"],
     # Others:
     "IsolationForest": [
         "_max_features",

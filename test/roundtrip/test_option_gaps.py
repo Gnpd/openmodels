@@ -3,6 +3,7 @@ Estimators that failed to save or load outside their default settings (backlog 0
 case round-trips through every format and must give the same outputs as the original.
 """
 
+import functools
 import warnings
 from typing import Any, Callable, Dict
 
@@ -10,12 +11,18 @@ import numpy as np
 import pytest
 from sklearn.datasets import load_iris, make_regression
 import pandas as pd
+from sklearn.base import is_classifier
 from sklearn.ensemble import (
+    ExtraTreesClassifier,
+    ExtraTreesRegressor,
     GradientBoostingClassifier,
     GradientBoostingRegressor,
     HistGradientBoostingClassifier,
     HistGradientBoostingRegressor,
+    RandomForestClassifier,
+    RandomForestRegressor,
 )
+from sklearn.ensemble._forest import BaseForest
 from sklearn.linear_model import GammaRegressor, PoissonRegressor, TweedieRegressor
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.semi_supervised import LabelPropagation, LabelSpreading
@@ -23,6 +30,12 @@ import sklearn.calibration
 from sklearn.calibration import CalibratedClassifierCV
 from sklearn.linear_model import LogisticRegression
 from sklearn.svm import SVC, SVR, NuSVC, NuSVR, OneClassSVM
+from sklearn.tree import (
+    DecisionTreeClassifier,
+    DecisionTreeRegressor,
+    ExtraTreeClassifier,
+    ExtraTreeRegressor,
+)
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError, UnsupportedEstimatorError
@@ -63,6 +76,11 @@ DF_CAT = pd.DataFrame(X_IRIS[:, 1:], columns=["b", "c", "d"])
 DF_CAT.insert(
     0, "a", pd.Categorical(np.array(["s", "m", "l"])[X_CAT[:, 0].astype(int) % 3])
 )
+# A binary target that depends on the categorical column (both forms): trees with
+# splitter="best" take categorical features only for binary classification, and with iris' own
+# target the petal features win and there's no categorical split.
+y_CAT = (X_CAT[:, 0] % 3 == 0).astype(int)
+y_CAT_REG = X_IRIS[:, 3] + 2 * y_CAT
 
 
 def _load(d: dict, format_name: str) -> Any:
@@ -275,6 +293,40 @@ CASES: Dict[str, tuple] = {
     ),
 }
 
+# --- Trees and forests with categorical features (scikit-learn 1.10+): their _preprocessor,
+# like HistGradientBoosting's, encodes X; forests' trees keep only the category counts ---
+_CATEGORICAL_FORMS = {
+    "by_index": ([0], X_CAT),
+    "by_mask": ([True, False, False, False], X_CAT),
+    "from_pandas_dtype": ("from_dtype", DF_CAT),
+}
+if "categorical_features" in DecisionTreeClassifier().get_params():
+    for _cls in (
+        DecisionTreeClassifier,
+        DecisionTreeRegressor,
+        ExtraTreeClassifier,
+        ExtraTreeRegressor,
+        RandomForestClassifier,
+        RandomForestRegressor,
+        ExtraTreesClassifier,
+        ExtraTreesRegressor,
+    ):
+        _classifier = is_classifier(_cls())
+        _kwargs = {"n_estimators": 3} if issubclass(_cls, BaseForest) else {}
+        for _form, (_value, _X) in _CATEGORICAL_FORMS.items():
+            CASES[f"{_cls.__name__}_categorical_{_form}"] = (
+                functools.partial(
+                    _cls,
+                    categorical_features=_value,
+                    max_depth=4,
+                    random_state=0,
+                    **_kwargs,
+                ),
+                _X,
+                y_CAT if _classifier else y_CAT_REG,
+                ("predict", "predict_proba") if _classifier else ("predict", "score"),
+            )
+
 _FITTED: Dict[str, Any] = {}
 
 
@@ -315,6 +367,17 @@ def test_option_roundtrip(name: str, format_name: str):
 
 
 # --- Temperature scaling (scikit-learn >= 1.8) ------------------------------------------
+
+
+def test_categorical_tree_cases_have_categorical_splits():
+    """Otherwise the categorical tree cases above test nothing: every one has a categorical
+    split (1: bitset, from splitter="best"; 2: hash, from the random splitter of ExtraTree*)."""
+    names = [n for n in CASES if "_categorical_" in n and not n.startswith("hgb")]
+    for name in names:
+        model = _fitted(name)
+        trees = getattr(model, "estimators_", [model])
+        kinds = {int(k) for tree in trees for k in tree.tree_.split_kind}
+        assert kinds & {1, 2}, name
 
 
 @pytest.mark.skipif(
