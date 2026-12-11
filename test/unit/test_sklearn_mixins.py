@@ -76,7 +76,8 @@ def test_tree_mixin_with_numpy():
 )
 def test_tree_mixin_categorical_nodes():
     """1.10 nodes hold a sub-array (`left_cat_bitset`) and the tree has `n_categories`: both
-    come out as plain lists, which every format encodes, and the tree splits the same."""
+    come out as plain lists, which every format encodes, and the tree splits the same.
+    """
     rng = np.random.RandomState(0)
     X = rng.rand(60, 3)
     X[:, 0] = rng.randint(0, 5, 60)

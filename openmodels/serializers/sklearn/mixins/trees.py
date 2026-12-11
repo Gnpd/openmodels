@@ -24,7 +24,8 @@ from openmodels.serializers.sklearn._tree_validation import (
 @functools.lru_cache(maxsize=None)
 def _tree_takes_n_categories() -> bool:
     """Whether the running `Tree` takes a 4th constructor argument, `n_categories` (scikit-learn
-    1.10, categorical splits). Detected from the constructor itself, not the version string."""
+    1.10, categorical splits). Detected from the constructor itself, not the version string.
+    """
     try:
         Tree(1, np.ones(1, dtype=np.intp), 1)
     except TypeError:
@@ -139,9 +140,11 @@ class TreeSerializerMixin(SklearnTypeMixin):
             "n_outputs": tree.n_outputs,
             "n_classes": tree.n_classes.tolist(),
             "state": {
-                k: (_node_rows(v) if k == "nodes" else v.tolist())
-                if hasattr(v, "tolist")
-                else v
+                k: (
+                    (_node_rows(v) if k == "nodes" else v.tolist())
+                    if hasattr(v, "tolist")
+                    else v
+                )
                 for k, v in state.items()
             },
             "nodes_dtype": _dtype_descr(state["nodes"].dtype),

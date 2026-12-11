@@ -21,11 +21,17 @@ Two levels, because some invariants need context the node arrays don't have:
   `X` to their trees with `check_input=False`, so the bound has to come from the estimator that
   validates `X`, not from the tree's own `n_features`.
 
+Categorical splits (trees and forests, scikit-learn 1.10+) are checked for consistency, not
+memory safety: their predict code can't read out of bounds whatever the file says (see
+`_validate_categorical_nodes`), but a crafted file could still route samples by categories a
+feature doesn't have.
+
 All checks are vectorized: loading a large forest stays fast.
 """
 
 import functools
-from typing import Any, Optional
+import numbers
+from typing import Any, List, Optional, Tuple
 
 import numpy as np
 from sklearn.compose import ColumnTransformer
@@ -96,8 +102,9 @@ def validate_tree_header(
 ) -> None:
     """Check the `Tree(n_features, n_classes, n_outputs[, n_categories])` constructor
     arguments, which `Tree.__cinit__` copies without bounds checks (it reads `n_classes[k]`
-    for each output). `n_categories` (scikit-learn 1.10+, one entry per feature) is checked
-    for shape only; what its values allow is checked with the nodes.
+    for each output). `n_categories` (scikit-learn 1.10+) needs one integer per feature, since
+    `__cinit__` reads `n_categories[f]` for each; its values are checked against the nodes in
+    `_validate_categorical_nodes`.
     """
     n_features = _as_int(n_features, "Tree n_features")
     n_outputs = _as_int(n_outputs, "Tree n_outputs")
@@ -139,7 +146,8 @@ def validate_tree_width_without_categories(n_features: int) -> None:
     and 8 bytes each), and unlike a 1.10 file, whose `n_categories` lists every feature, the old
     file doesn't pay for the width it states: 10**9 would take minutes and gigabytes. Capped at
     `MAX_N_FEATURES_WITHOUT_CATEGORIES` (2**24, ~1.5 s and 134 MB; HashingVectorizer's default
-    is 2**20). The width is checked against the estimator only after its trees are built."""
+    is 2**20). The width is checked against the estimator only after its trees are built.
+    """
     if n_features > MAX_N_FEATURES_WITHOUT_CATEGORIES:
         raise DeserializationError(
             f"This tree was saved with scikit-learn < 1.10 and states {n_features} features. "
@@ -197,6 +205,71 @@ def validate_tree(tree: Tree) -> None:
             f"Tree node {i} splits on feature {int(feature[i])}, outside the tree's "
             f"{tree.n_features} features"
         )
+    if hasattr(tree, "split_kind"):  # scikit-learn 1.10+
+        _validate_categorical_nodes(tree, internal, feature)
+
+
+# A node's `split_kind` (scikit-learn 1.10+, sklearn.tree._utils): leaf, numerical, categorical
+# by the bitset of the categories going left, categorical by a hash of a seed (the random
+# splitter's; the seed is in word 0 of the bitset).
+_SPLIT_LEAF, _SPLIT_BITSET = -1, 1
+_SPLIT_KINDS = (-1, 0, 1, 2)
+# Categories a node's `left_cat_bitset` (8 x uint32) can name.
+_MAX_CATEGORIES = 256
+
+
+def _validate_categorical_nodes(
+    tree: Tree, internal: np.ndarray, feature: np.ndarray
+) -> None:
+    """
+    The categorical splits of scikit-learn 1.10+ agree with the tree's `n_categories` (one
+    entry per feature: -1 numerical, else its number of categories).
+
+    Not a memory-safety check: `goes_left` casts the value to `uint8` before reading the
+    256-bit bitset, an unknown `split_kind` sends samples right, and `n_categories` is only
+    read by `fit`. Without it, though, a file could route samples by categories a feature
+    doesn't have, or split a numerical feature by category, and predict silently.
+    """
+    kind = np.asarray(tree.split_kind)
+    # Leaves are never read for their split; the best-first builder leaves the frontier's
+    # nodes it doesn't split with the kind they were added with (0).
+    bad = ~np.isin(kind, _SPLIT_KINDS) | (internal & (kind == _SPLIT_LEAF))
+    if bad.any():
+        i = int(np.argmax(bad))
+        _fail(
+            f"Tree node {i} has split_kind {int(kind[i])}, but it must be 0, 1 or 2 on a "
+            f"split (-1 only on a leaf)"
+        )
+    n_categories = np.asarray(tree._n_categories)
+    bad = (n_categories != -1) & ((n_categories < 1) | (n_categories > _MAX_CATEGORIES))
+    if bad.any():
+        j = int(np.argmax(bad))
+        _fail(
+            f"Tree n_categories is {int(n_categories[j])} for feature {j}, but it must be -1 "
+            f"(numerical) or 1 to {_MAX_CATEGORIES}"
+        )
+    categorical = internal & (kind > 0)
+    counts = n_categories[feature[categorical]]
+    if (counts < 1).any():
+        i = int(np.flatnonzero(categorical)[np.argmax(counts < 1)])
+        _fail(
+            f"Tree node {i} splits feature {int(feature[i])} by category, but the tree has it "
+            f"as numerical"
+        )
+    # Category c goes left when bit c % 32 of word c // 32 is set (`in_bitset`).
+    bitset = np.flatnonzero(internal & (kind == _SPLIT_BITSET))
+    if bitset.size:
+        words = np.asarray(tree._left_cat_bitset)[bitset].astype(np.uint32)
+        bits = (words[:, :, None] >> np.arange(32, dtype=np.uint32)) & 1
+        named = bits.reshape(bitset.size, _MAX_CATEGORIES).astype(bool)
+        too_high = np.arange(_MAX_CATEGORIES) >= n_categories[feature[bitset]][:, None]
+        bad = (named & too_high).any(axis=1)
+        if bad.any():
+            i = int(bitset[np.argmax(bad)])
+            _fail(
+                f"Tree node {i} sends a category of feature {int(feature[i])} left that is "
+                f"above its {int(n_categories[feature[i]])} categories"
+            )
 
 
 def validate_tree_predictor(predictor: TreePredictor) -> None:
@@ -273,21 +346,23 @@ def _is_check_array_partial(func: Any) -> bool:
     )
 
 
-def _hgb_preprocessor_width(model: Any, preprocessor: Any) -> int:
+def _categorical_preprocessor(model: Any, preprocessor: Any) -> Tuple[int, np.ndarray]:
     """
-    Output width of HistGradientBoosting's `_preprocessor`, which `fit` builds (with
-    categorical features) as a `ColumnTransformer` of an `OrdinalEncoder` on the categorical
-    columns and a `FunctionTransformer(partial(check_array, ...))` on the rest, each selected
-    by a boolean mask, remainder dropped. Both map each column to one column, so the width is
-    the number of selected columns. Anything else is rejected: its width can't be known without
-    running it on the input, and an overestimate would let a split read past `X`'s columns.
+    The output width of the `_preprocessor` HistGradientBoosting and (from scikit-learn 1.10)
+    trees and forests build in `fit` with categorical features, and the mask of the columns its
+    `OrdinalEncoder` encodes. It's a `ColumnTransformer` of an `OrdinalEncoder` on the
+    categorical columns and a `FunctionTransformer` of `check_array` on the rest,
+    each selected by a boolean mask, remainder dropped. Both map each column to one column, so
+    the width is the number of selected columns. Anything else is rejected: its width can't be
+    known without running it on the input, and an overestimate would let a split read past
+    `X`'s columns.
     """
     name = type(model).__name__
 
     def fail() -> None:
         _fail(
-            f"{name}._preprocessor isn't the ColumnTransformer HistGradientBoosting builds "
-            f"for categorical features"
+            f"{name}._preprocessor isn't the ColumnTransformer scikit-learn builds for "
+            f"categorical features"
         )
 
     if not isinstance(preprocessor, ColumnTransformer):
@@ -296,6 +371,7 @@ def _hgb_preprocessor_width(model: Any, preprocessor: Any) -> int:
         getattr(preprocessor, "n_features_in_", None), f"{name}._preprocessor width"
     )
     width = 0
+    encoded = np.zeros(n_input, dtype=bool)
     for entry in getattr(preprocessor, "transformers_", None) or []:
         # Loaded entries are lists; scikit-learn accepts either.
         if not (isinstance(entry, (tuple, list)) and len(entry) == 3):
@@ -303,17 +379,25 @@ def _hgb_preprocessor_width(model: Any, preprocessor: Any) -> int:
         _, transformer, columns = entry
         if isinstance(transformer, str) and transformer == "drop":
             continue
-        one_to_one = isinstance(transformer, OrdinalEncoder) or (
+        is_encoder = isinstance(transformer, OrdinalEncoder)
+        # HistGradientBoosting passes check_array's arguments in a partial, trees and
+        # forests as kw_args.
+        one_to_one = is_encoder or (
             isinstance(transformer, FunctionTransformer)
-            and _is_check_array_partial(transformer.func)
+            and (
+                transformer.func is check_array
+                or _is_check_array_partial(transformer.func)
+            )
         )
         mask = np.asarray(columns)
         if not one_to_one or mask.dtype != bool or mask.shape != (n_input,):
             fail()
         width += int(mask.sum())
+        if is_encoder:
+            encoded |= mask
     if width < 1:
         fail()
-    return width
+    return width, encoded
 
 
 def _validate_hist_gradient_boosting(model: Any) -> None:
@@ -331,7 +415,7 @@ def _validate_hist_gradient_boosting(model: Any) -> None:
     width = _n_features_in(model)
     preprocessor = getattr(model, "_preprocessor", None)
     if preprocessor is not None:
-        width = _hgb_preprocessor_width(model, preprocessor)
+        width, _ = _categorical_preprocessor(model, preprocessor)
 
     is_categorical = None
     bin_mapper = getattr(model, "_bin_mapper", None)
@@ -423,6 +507,95 @@ def _validate_ensemble(model: BaseEnsemble) -> None:
                     f"{type(model).__name__} has {width} input features, but one of its "
                     f"trees has {sub_width}"
                 )
+    if isinstance(model, BaseForest):
+        trees = [e.tree_ for e in flat if isinstance(getattr(e, "tree_", None), Tree)]
+        _validate_categorical_state(model, trees, width)
+
+
+def _is_nan(value: Any) -> bool:
+    """scikit-learn's private `is_scalar_nan`: a real number that is NaN."""
+    return (
+        isinstance(value, numbers.Real)
+        and not isinstance(value, (bool, np.bool_))
+        and bool(np.isnan(value))
+    )
+
+
+def _validate_categorical_state(model: Any, trees: List[Tree], width: int) -> None:
+    """
+    scikit-learn 1.10+: a tree estimator's or forest's categorical state describes the
+    categorical features its trees were built with (their `n_categories`):
+
+    - `is_categorical_`: None when no feature is categorical, else a boolean mask over the
+      input, true exactly where the trees have categories;
+    - `_categorical_counts`: the trees' `n_categories` (None when nothing is categorical);
+    - `_preprocessor` (a forest's trees have none: the forest encodes `X` for them): the
+      `ColumnTransformer` scikit-learn builds, whose `OrdinalEncoder` encodes the columns of
+      `is_categorical_` into as many categories as the counts say.
+
+    Consistency, as `_validate_categorical_nodes`: scikit-learn checks the encoded `X` against
+    `n_features_in_` before the trees read it. A file that broke these would encode categories
+    the trees don't route, or route by the wrong columns.
+    """
+    if not trees or not hasattr(trees[0], "_n_categories"):
+        return
+    name = type(model).__name__
+    is_categorical = getattr(model, "is_categorical_", None)
+    if is_categorical is None:
+        expected = np.full(width, -1)
+    else:
+        is_categorical = np.asarray(is_categorical)
+        if (
+            is_categorical.dtype != bool
+            or is_categorical.shape != (width,)
+            or not is_categorical.any()
+        ):
+            _fail(
+                f"{name}.is_categorical_ must be None or a boolean mask of its {width} "
+                f"features with a True"
+            )
+        expected = getattr(model, "_categorical_counts", None)
+        if expected is None:
+            expected = np.asarray(trees[0]._n_categories)
+        expected = np.asarray(expected)
+        if expected.shape != (width,) or not np.array_equal(
+            expected >= 0, is_categorical
+        ):
+            _fail(
+                f"{name}._categorical_counts doesn't give categories exactly to the "
+                f"features of is_categorical_"
+            )
+    for tree in trees:
+        if not np.array_equal(np.asarray(tree._n_categories), expected):
+            _fail(
+                f"{name} has a tree whose n_categories don't match the estimator's "
+                f"categorical features"
+            )
+
+    preprocessor = getattr(model, "_preprocessor", None)
+    if preprocessor is None:
+        return
+    if is_categorical is None:
+        _fail(f"{name} has a _preprocessor but no categorical features")
+    preprocessor_width, encoded = _categorical_preprocessor(model, preprocessor)
+    if preprocessor_width != width or not np.array_equal(encoded, is_categorical):
+        _fail(
+            f"{name}._preprocessor doesn't encode exactly the columns of is_categorical_ "
+            f"out of {width}"
+        )
+    encoder = next(
+        t for _, t, _ in preprocessor.transformers_ if isinstance(t, OrdinalEncoder)
+    )
+    # As `fit` counts them: a NaN category (missing values seen in fit) is last and not counted.
+    counts = [
+        len(c) - 1 if len(c) and _is_nan(c[-1]) else len(c)
+        for c in getattr(encoder, "categories_", [])
+    ]
+    if counts != [int(n) for n in expected[is_categorical]]:
+        _fail(
+            f"{name}._preprocessor encodes {counts} categories, but its trees have "
+            f"{[int(n) for n in expected[is_categorical]]}"
+        )
 
 
 def validate_feature_widths(model: Any) -> None:
@@ -439,6 +612,7 @@ def validate_feature_widths(model: Any) -> None:
                 f"{type(model).__name__} has {width} input features, but its tree has "
                 f"{tree.n_features}"
             )
+        _validate_categorical_state(model, [tree], width)
     if isinstance(
         model, (HistGradientBoostingClassifier, HistGradientBoostingRegressor)
     ):

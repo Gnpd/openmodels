@@ -172,7 +172,9 @@ def test_categorical_files_have_their_split_kind():
         ("decision_tree_categorical", 1),
         ("extra_tree_categorical", 2),
     ]:
-        tree = json.loads(_path(name, "1.10").read_text())["model"]["attributes"]["tree_"]
+        tree = json.loads(_path(name, "1.10").read_text())["model"]["attributes"][
+            "tree_"
+        ]
         field = [f[0] for f in tree["nodes_dtype"]].index("split_kind")
         assert max(row[field] for row in tree["state"]["nodes"]) == kind, name
 

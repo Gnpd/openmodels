@@ -371,7 +371,8 @@ def test_option_roundtrip(name: str, format_name: str):
 
 def test_categorical_tree_cases_have_categorical_splits():
     """Otherwise the categorical tree cases above test nothing: every one has a categorical
-    split (1: bitset, from splitter="best"; 2: hash, from the random splitter of ExtraTree*)."""
+    split (1: bitset, from splitter="best"; 2: hash, from the random splitter of ExtraTree*).
+    """
     names = [n for n in CASES if "_categorical_" in n and not n.startswith("hgb")]
     for name in names:
         model = _fitted(name)
