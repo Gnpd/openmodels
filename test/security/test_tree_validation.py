@@ -11,6 +11,7 @@ child process, so a regression that crashes or hangs (at load or at `predict`) f
 instead of taking the pytest process down.
 """
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
@@ -31,6 +32,9 @@ from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.format_registry import FormatRegistry
+from openmodels.serializers.sklearn._tree_validation import (
+    MAX_N_FEATURES_WITHOUT_CATEGORIES,
+)
 from test._crafted_subprocess import (
     SAFE_FORMATS,
     Crafted,
@@ -513,3 +517,20 @@ def test_crafted_cases_do_not_crash_the_interpreter(tmp_path: Path):
         mutate(d)
         crafted.append(Crafted(case, d, _predict_method(name), MODELS[name][1]))
     assert_rejected_in_subprocess(tmp_path, crafted)
+
+
+@pytest.mark.skipif(
+    "categorical_features" not in DecisionTreeClassifier().get_params(),
+    reason="the cap applies on scikit-learn >= 1.10, which allocates per feature",
+)
+def test_old_tree_states_capped_width_on_categorical_versions():
+    """A tree saved before 1.10 has no `n_categories`, so on 1.10 it's built with one per
+    stated feature: a file stating 10**9 would take minutes and gigabytes before the width check
+    against the estimator runs. Refused above `MAX_N_FEATURES_WITHOUT_CATEGORIES`."""
+    path = Path(__file__).parents[1] / "unit" / "cross_version"
+    d = json.loads((path / "decision_tree-sklearn-1.9.json").read_text())["model"]
+    tree = _tree(d)
+    assert "n_categories" not in tree
+    tree["n_features"] = MAX_N_FEATURES_WITHOUT_CATEGORIES + 1
+    with pytest.raises(DeserializationError, match="only up to 16777216 features"):
+        SklearnSerializer().deserialize(d)

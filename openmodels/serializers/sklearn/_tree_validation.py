@@ -129,6 +129,26 @@ def validate_tree_header(
             )
 
 
+# The most features a tree saved before scikit-learn 1.10 may state when loaded on 1.10+.
+MAX_N_FEATURES_WITHOUT_CATEGORIES = 2**24
+
+
+def validate_tree_width_without_categories(n_features: int) -> None:
+    """A tree saved before scikit-learn 1.10 has no `n_categories`, so on 1.10+ it's built with
+    one (-1) per stated feature. `Tree.__cinit__` allocates and fills that per feature (~90 ns
+    and 8 bytes each), and unlike a 1.10 file, whose `n_categories` lists every feature, the old
+    file doesn't pay for the width it states: 10**9 would take minutes and gigabytes. Capped at
+    `MAX_N_FEATURES_WITHOUT_CATEGORIES` (2**24, ~1.5 s and 134 MB; HashingVectorizer's default
+    is 2**20). The width is checked against the estimator only after its trees are built."""
+    if n_features > MAX_N_FEATURES_WITHOUT_CATEGORIES:
+        raise DeserializationError(
+            f"This tree was saved with scikit-learn < 1.10 and states {n_features} features. "
+            f"scikit-learn >= 1.10 allocates per feature to build it, so trees from older "
+            f"versions load on it only up to {MAX_N_FEATURES_WITHOUT_CATEGORIES} features. "
+            f"Load this file with scikit-learn < 1.10."
+        )
+
+
 def validate_tree_node_count(state: dict, nodes: np.ndarray) -> None:
     """
     Before `Tree.__setstate__`: the stated node count and the values array must match the node

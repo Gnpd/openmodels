@@ -4,10 +4,11 @@ import functools
 from typing import Any, Dict, Type, Union
 
 import numpy as np
+import sklearn
 from sklearn.cluster._bisect_k_means import _BisectingTree
 from sklearn.ensemble._hist_gradient_boosting.predictor import TreePredictor
 from sklearn.neighbors import BallTree, KDTree
-from sklearn.tree._tree import Tree
+from sklearn.tree._tree import NODE_DTYPE, TREE_LEAF, Tree
 
 from openmodels.exceptions import DeserializationError
 from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
@@ -16,6 +17,7 @@ from openmodels.serializers.sklearn._tree_validation import (
     validate_tree_header,
     validate_tree_node_count,
     validate_tree_predictor,
+    validate_tree_width_without_categories,
 )
 
 
@@ -41,6 +43,47 @@ def _node_rows(nodes: np.ndarray) -> list:
             for row in rows
         ]
     return rows
+
+
+# Node fields scikit-learn 1.10 added for categorical splits: `left_cat_bitset` (the categories
+# going left, or a hash seed) and `split_kind` (-1 leaf, 0 numerical, 1 bitset, 2 hash).
+_CATEGORICAL_NODE_FIELDS = {"left_cat_bitset", "split_kind"}
+
+
+def _refuse_categorical_tree() -> None:
+    raise DeserializationError(
+        "This tree has categorical splits, which need scikit-learn >= 1.10 (it was saved "
+        f"with one); running {sklearn.__version__}."
+    )
+
+
+def _to_running_layout(nodes: np.ndarray) -> np.ndarray:
+    """Convert a file's node array, by field name, between the layouts before and after
+    scikit-learn 1.10 (which added `_CATEGORICAL_NODE_FIELDS`), to the running one:
+
+    - old to new: no category goes left, `split_kind` is -1 on leaves and 0 elsewhere;
+    - new to old: the fields are dropped, and a tree with a categorical split is refused.
+
+    Any other difference is left to scikit-learn's own layout check in `Tree.__setstate__`,
+    as is a field whose dtype isn't the running one (no casting here)."""
+    names = set(nodes.dtype.names)
+    running = [name for name in NODE_DTYPE.names if name]
+    added, dropped = set(running) - names, names - set(running)
+    if (added, dropped) not in (
+        (_CATEGORICAL_NODE_FIELDS, set()),
+        (set(), _CATEGORICAL_NODE_FIELDS),
+    ) or any(nodes.dtype[name] != NODE_DTYPE[name] for name in names & set(running)):
+        return nodes
+    if dropped:
+        split_kind = nodes["split_kind"]
+        if not np.issubdtype(split_kind.dtype, np.integer) or (split_kind > 0).any():
+            _refuse_categorical_tree()
+    converted = np.zeros(nodes.shape, dtype=NODE_DTYPE)
+    for name in names & set(running):
+        converted[name] = nodes[name]
+    if added:
+        converted["split_kind"] = np.where(nodes["left_child"] == TREE_LEAF, -1, 0)
+    return converted
 
 
 def _dtype_descr(dtype: np.dtype) -> list:
@@ -121,18 +164,19 @@ class TreeSerializerMixin(SklearnTypeMixin):
             tree_data["n_classes"],
             n_categories,
         )
+        n_features = tree_data["n_features"]
         args = [
-            tree_data["n_features"],
+            n_features,
             np.array(tree_data["n_classes"], dtype=np.intp),
             tree_data["n_outputs"],
         ]
         if _tree_takes_n_categories():
-            if n_categories is None:
-                raise DeserializationError(
-                    "This tree was saved with scikit-learn < 1.10, whose tree layout "
-                    "scikit-learn >= 1.10 can't load yet."
-                )
-            args.append(np.array(n_categories, dtype=np.intp))
+            if n_categories is None:  # saved before scikit-learn 1.10: all numerical
+                validate_tree_width_without_categories(n_features)
+                n_categories = np.broadcast_to(np.intp(-1), (n_features,))
+            args.append(np.asarray(n_categories, dtype=np.intp))
+        elif n_categories is not None and (np.asarray(n_categories) >= 0).any():
+            _refuse_categorical_tree()
         tree = Tree(*args)
 
         state = {}
@@ -147,7 +191,7 @@ class TreeSerializerMixin(SklearnTypeMixin):
                 # (a sub-array field, like 1.10's left_cat_bitset, stays a list inside it).
                 if isinstance(value, list) and value and isinstance(value[0], list):
                     value = [tuple(row) for row in value]
-                state["nodes"] = np.array(value, dtype=nodes_dtype)
+                state["nodes"] = _to_running_layout(np.array(value, dtype=nodes_dtype))
             else:
                 state[key] = np.array(value)
 

@@ -42,6 +42,7 @@ from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptr
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
 from sklearn.svm._base import BaseLibSVM
+from sklearn.tree._classes import BaseDecisionTree
 
 from openmodels.serializers.sklearn._state_validation import validate_fitted_state
 from openmodels.serializers.sklearn._tree_validation import validate_feature_widths
@@ -130,6 +131,29 @@ def check_feature_widths(
 ) -> None:
     """Before anything below reads the loaded state (e.g. n_features_in_)."""
     validate_feature_widths(model)
+
+
+# ==== scikit-learn version migrations ====
+# State a newer scikit-learn reads that files from older versions lack, given the value the
+# older fit means.
+
+
+def default_tree_categorical_state(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    A decision tree saved before scikit-learn 1.10 is numerical. 1.10 added categorical
+    splits, and its trees' `predict` reads `is_categorical_`, which a numerical fit sets to
+    `None`: so set that. (Forests and their trees' node layout are handled elsewhere: forests
+    read it with a default, and `TreeSerializerMixin._deserialize_tree` converts the nodes.)
+    """
+    if (
+        isinstance(model, BaseDecisionTree)
+        and hasattr(model, "tree_")
+        and not hasattr(model, "is_categorical_")
+        and "categorical_features" in model.get_params(deep=False)
+    ):
+        model.is_categorical_ = None
 
 
 # ==== Derived attributes ====
@@ -401,6 +425,7 @@ POST_LOAD_HOOKS: Tuple[LoadHook, ...] = (
     rebuild_neighbors_tree,
     rebuild_kernel_density_tree,
     check_feature_widths,  # before anything reads n_features_in_
+    default_tree_categorical_state,
     *DERIVED_ATTRIBUTE_REBUILDS,
     check_fitted_state,  # needs _loss from the rebuilds
     check_mlp_optimizer,
