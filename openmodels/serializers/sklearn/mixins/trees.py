@@ -19,6 +19,36 @@ from openmodels.serializers.sklearn._tree_validation import (
 )
 
 
+@functools.lru_cache(maxsize=None)
+def _tree_takes_n_categories() -> bool:
+    """Whether the running `Tree` takes a 4th constructor argument, `n_categories` (scikit-learn
+    1.10, categorical splits). Detected from the constructor itself, not the version string."""
+    try:
+        Tree(1, np.ones(1, dtype=np.intp), 1)
+    except TypeError:
+        return True
+    return False
+
+
+def _node_rows(nodes: np.ndarray) -> list:
+    """`nodes.tolist()`, with sub-array fields (1.10's `left_cat_bitset`, 8 x uint32) as lists:
+    `tolist()` leaves them as arrays, which no format encodes. Rows stay tuples otherwise, so
+    files from older layouts are written as before."""
+    rows = nodes.tolist()
+    if any(nodes.dtype[name].shape for name in nodes.dtype.names):
+        rows = [
+            [v.tolist() if isinstance(v, np.ndarray) else v for v in row]
+            for row in rows
+        ]
+    return rows
+
+
+def _dtype_descr(dtype: np.dtype) -> list:
+    """`dtype.descr` as lists, sub-array shapes included (`["left_cat_bitset", "<u4", [8]]`),
+    so it reads back the same from every format."""
+    return [[name, fmt, *(list(s) for s in shape)] for name, fmt, *shape in dtype.descr]
+
+
 class TreeSerializerMixin(SklearnTypeMixin):
     """Decision trees (`Tree`), histogram gradient boosting's `TreePredictor`, search trees
     (`KDTree`, `BallTree`) and BisectingKMeans' `_BisectingTree`. Tree arrays are validated on
@@ -57,17 +87,25 @@ class TreeSerializerMixin(SklearnTypeMixin):
         Returns:
             dict: Serialized tree attributes
         """
-        state = tree.__getstate__()
+        # The pickle protocol: (n_features, n_classes, n_outputs), plus n_categories (one per
+        # feature, -1 when numerical) from scikit-learn 1.10.
+        _, args, state = tree.__reduce__()
 
-        return {
+        data = {
             "n_features": tree.n_features,
             "n_outputs": tree.n_outputs,
             "n_classes": tree.n_classes.tolist(),
             "state": {
-                k: (v.tolist() if hasattr(v, "tolist") else v) for k, v in state.items()
+                k: (_node_rows(v) if k == "nodes" else v.tolist())
+                if hasattr(v, "tolist")
+                else v
+                for k, v in state.items()
             },
-            "nodes_dtype": [list(t) for t in state["nodes"].dtype.descr],  # for JSON
+            "nodes_dtype": _dtype_descr(state["nodes"].dtype),
         }
+        if len(args) > 3:
+            data["n_categories"] = args[3].tolist()
+        return data
 
     def _deserialize_tree(self, tree_data: Dict[str, Any]) -> Tree:
         """
@@ -76,14 +114,26 @@ class TreeSerializerMixin(SklearnTypeMixin):
         The node arrays are validated (see `_tree_validation`): scikit-learn walks them without
         bounds checks, so a crafted file could otherwise crash or hang `predict`.
         """
+        n_categories = tree_data.get("n_categories")
         validate_tree_header(
-            tree_data["n_features"], tree_data["n_outputs"], tree_data["n_classes"]
+            tree_data["n_features"],
+            tree_data["n_outputs"],
+            tree_data["n_classes"],
+            n_categories,
         )
-        tree = Tree(
+        args = [
             tree_data["n_features"],
             np.array(tree_data["n_classes"], dtype=np.intp),
             tree_data["n_outputs"],
-        )
+        ]
+        if _tree_takes_n_categories():
+            if n_categories is None:
+                raise DeserializationError(
+                    "This tree was saved with scikit-learn < 1.10, whose tree layout "
+                    "scikit-learn >= 1.10 can't load yet."
+                )
+            args.append(np.array(n_categories, dtype=np.intp))
+        tree = Tree(*args)
 
         state = {}
         for key, value in tree_data["state"].items():
@@ -93,6 +143,8 @@ class TreeSerializerMixin(SklearnTypeMixin):
                     tuple(field) for field in tree_data["nodes_dtype"] if field[0] != ""
                 ]
                 nodes_dtype = np.dtype(nodes_dtype_descr)
+                # Rows come back as lists; NumPy reads a structured row only from a tuple
+                # (a sub-array field, like 1.10's left_cat_bitset, stays a list inside it).
                 if isinstance(value, list) and value and isinstance(value[0], list):
                     value = [tuple(row) for row in value]
                 state["nodes"] = np.array(value, dtype=nodes_dtype)

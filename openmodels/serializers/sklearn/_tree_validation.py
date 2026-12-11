@@ -91,9 +91,13 @@ def _check_children(
         )
 
 
-def validate_tree_header(n_features: Any, n_outputs: Any, n_classes: Any) -> None:
-    """Check the `Tree(n_features, n_classes, n_outputs)` constructor arguments, which
-    `Tree.__cinit__` copies without bounds checks (it reads `n_classes[k]` for each output).
+def validate_tree_header(
+    n_features: Any, n_outputs: Any, n_classes: Any, n_categories: Any = None
+) -> None:
+    """Check the `Tree(n_features, n_classes, n_outputs[, n_categories])` constructor
+    arguments, which `Tree.__cinit__` copies without bounds checks (it reads `n_classes[k]`
+    for each output). `n_categories` (scikit-learn 1.10+, one entry per feature) is checked
+    for shape only; what its values allow is checked with the nodes.
     """
     n_features = _as_int(n_features, "Tree n_features")
     n_outputs = _as_int(n_outputs, "Tree n_outputs")
@@ -112,6 +116,17 @@ def validate_tree_header(n_features: Any, n_outputs: Any, n_classes: Any) -> Non
             f"Tree n_classes must be {n_outputs} positive integer(s) (one per output), got "
             f"{n_classes!r}"
         )
+    if n_categories is not None:
+        categories = np.asarray(n_categories)
+        if (
+            categories.ndim != 1
+            or categories.shape[0] != n_features
+            or not np.issubdtype(categories.dtype, np.integer)
+        ):
+            _fail(
+                f"Tree n_categories must be {n_features} integer(s) (one per feature), got "
+                f"{n_categories!r}"
+            )
 
 
 def validate_tree_node_count(state: dict, nodes: np.ndarray) -> None:

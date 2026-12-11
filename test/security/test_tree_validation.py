@@ -181,6 +181,19 @@ def _set_tree(d: dict, node: int, **fields: int) -> None:
         nodes[node][_tree_field(d, name)] = value
 
 
+def _widen_tree(d: dict) -> None:
+    """Say the tree has far more features than the estimator, and split on the last one. From
+    scikit-learn 1.10 a tree also has `n_categories`, one entry per feature (checked against
+    `n_features`), so there it's widened by one feature only: a file pays for its width."""
+    tree = _tree(d)
+    width = 10**7
+    if "n_categories" in tree:
+        width = tree["n_features"] + 1
+        tree["n_categories"] = list(tree["n_categories"]) + [-1]
+    tree["n_features"] = width
+    _set_tree(d, 0, feature=width - 1)
+
+
 def _first_leaf(d: dict) -> int:
     left = _tree_field(d, "left_child")
     return next(i for i, n in enumerate(_tree_nodes(d)) if n[left] == -1)
@@ -326,11 +339,8 @@ CASES: Dict[str, tuple] = {
     # --- Tree width vs the estimator's input ---
     "dt_tree_wider_than_estimator": (
         "dt",
-        lambda d: (
-            _tree(d).__setitem__("n_features", 10**7),
-            _set_tree(d, 0, feature=10**7 - 1),
-        ),
-        "has 4 input features, but its tree has 10000000",
+        _widen_tree,
+        "has 4 input features, but its tree has ",
     ),
     "dt_no_n_features_in": (
         "dt",
