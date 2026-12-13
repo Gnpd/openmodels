@@ -214,8 +214,11 @@ def validate_tree(tree: Tree) -> None:
 # splitter's; the seed is in word 0 of the bitset).
 _SPLIT_LEAF, _SPLIT_BITSET = -1, 1
 _SPLIT_KINDS = (-1, 0, 1, 2)
-# Categories a node's `left_cat_bitset` (8 x uint32) can name.
+# Categories a node's `left_cat_bitset` (8 x uint32) can name: the most a feature split by
+# bitset (splitter="best") can have. Features split by hash (splitter="random") never use the
+# bitset; scikit-learn caps them at 2**24 categories (`MAX_NUM_CATEGORIES_RANDOM`).
 _MAX_CATEGORIES = 256
+_MAX_CATEGORIES_RANDOM = 2**24
 
 
 def _validate_categorical_nodes(
@@ -223,7 +226,8 @@ def _validate_categorical_nodes(
 ) -> None:
     """
     The categorical splits of scikit-learn 1.10+ agree with the tree's `n_categories` (one
-    entry per feature: -1 numerical, else its number of categories).
+    entry per feature: -1 numerical, else its number of categories, 0 when it was all missing
+    in fit).
 
     Not a memory-safety check: `goes_left` casts the value to `uint8` before reading the
     256-bit bitset, an unknown `split_kind` sends samples right, and `n_categories` is only
@@ -241,17 +245,17 @@ def _validate_categorical_nodes(
             f"split (-1 only on a leaf)"
         )
     n_categories = np.asarray(tree._n_categories)
-    bad = (n_categories != -1) & ((n_categories < 1) | (n_categories > _MAX_CATEGORIES))
+    bad = (n_categories < -1) | (n_categories > _MAX_CATEGORIES_RANDOM)
     if bad.any():
         j = int(np.argmax(bad))
         _fail(
             f"Tree n_categories is {int(n_categories[j])} for feature {j}, but it must be -1 "
-            f"(numerical) or 1 to {_MAX_CATEGORIES}"
+            f"(numerical) or 0 to {_MAX_CATEGORIES_RANDOM}"
         )
     categorical = internal & (kind > 0)
     counts = n_categories[feature[categorical]]
-    if (counts < 1).any():
-        i = int(np.flatnonzero(categorical)[np.argmax(counts < 1)])
+    if (counts < 0).any():
+        i = int(np.flatnonzero(categorical)[np.argmax(counts < 0)])
         _fail(
             f"Tree node {i} splits feature {int(feature[i])} by category, but the tree has it "
             f"as numerical"
@@ -259,10 +263,17 @@ def _validate_categorical_nodes(
     # Category c goes left when bit c % 32 of word c // 32 is set (`in_bitset`).
     bitset = np.flatnonzero(internal & (kind == _SPLIT_BITSET))
     if bitset.size:
+        counts = n_categories[feature[bitset]]
+        if (counts > _MAX_CATEGORIES).any():
+            i = int(bitset[np.argmax(counts > _MAX_CATEGORIES)])
+            _fail(
+                f"Tree node {i} splits feature {int(feature[i])} by bitset, which holds "
+                f"{_MAX_CATEGORIES} categories, but the feature has {int(counts.max())}"
+            )
         words = np.asarray(tree._left_cat_bitset)[bitset].astype(np.uint32)
         bits = (words[:, :, None] >> np.arange(32, dtype=np.uint32)) & 1
         named = bits.reshape(bitset.size, _MAX_CATEGORIES).astype(bool)
-        too_high = np.arange(_MAX_CATEGORIES) >= n_categories[feature[bitset]][:, None]
+        too_high = np.arange(_MAX_CATEGORIES) >= counts[:, None]
         bad = (named & too_high).any(axis=1)
         if bad.any():
             i = int(bitset[np.argmax(bad)])

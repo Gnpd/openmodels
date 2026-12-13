@@ -126,6 +126,11 @@ MODELS: Dict[str, tuple] = {
 # scikit-learn 1.10+: trees and forests with categorical splits, by bitset (splitter="best",
 # binary classification only) and by hash (the random splitter of ExtraTree*).
 HAS_CATEGORICAL_TREES = "categorical_features" in DecisionTreeClassifier().get_params()
+# 300 categories in column 0 (above the 256 a bitset split holds), and a column 0 all missing.
+X_MANY_CATS = np.column_stack([np.arange(600) % 300, np.tile(X[:, 1], 4)])
+Y_MANY_CATS = (np.arange(600) % 300 % 2 == 0).astype(int)
+X_CAT_MISSING = X.copy()
+X_CAT_MISSING[:, 0] = np.nan
 if HAS_CATEGORICAL_TREES:
     MODELS.update(
         {
@@ -140,6 +145,20 @@ if HAS_CATEGORICAL_TREES:
                 lambda: ExtraTreeClassifier(categorical_features=[0], random_state=0),
                 X_CAT,
                 Y_CAT,
+            ),
+            # Hash splits aren't bound by the bitset: up to 2**24 categories.
+            "et_categorical_many_categories": (
+                lambda: ExtraTreeClassifier(categorical_features=[0], random_state=0),
+                X_MANY_CATS,
+                Y_MANY_CATS,
+            ),
+            # A categorical feature all missing in fit has 0 categories.
+            "dt_categorical_all_missing": (
+                lambda: DecisionTreeClassifier(
+                    categorical_features=[0], random_state=0
+                ),
+                X_CAT_MISSING,
+                y % 2,
             ),
             "rf_categorical": (
                 lambda: RandomForestClassifier(
@@ -534,15 +553,25 @@ if HAS_CATEGORICAL_TREES:
                 lambda d: _set_categorical_node(d, split_kind=7),
                 "must be 0, 1 or 2 on a split",
             ),
-            "dt_categorical_count_above_bitset": (
+            "dt_categorical_bitset_feature_above_256": (
                 "dt_categorical",
                 lambda d: _tree(d)["n_categories"].__setitem__(0, 300),
-                "must be -1 (numerical) or 1 to 256",
+                "by bitset, which holds 256 categories, but the feature has 300",
             ),
-            "dt_categorical_count_zero": (
+            "dt_categorical_bitset_feature_without_categories": (
                 "dt_categorical",
                 lambda d: _tree(d)["n_categories"].__setitem__(0, 0),
-                "must be -1 (numerical) or 1 to 256",
+                "above its 0 categories",
+            ),
+            "dt_categorical_count_above_random_cap": (
+                "dt_categorical",
+                lambda d: _tree(d)["n_categories"].__setitem__(1, 2**24 + 1),
+                "must be -1 (numerical) or 0 to 16777216",
+            ),
+            "dt_categorical_count_below_numerical": (
+                "dt_categorical",
+                lambda d: _tree(d)["n_categories"].__setitem__(1, -2),
+                "must be -1 (numerical) or 0 to 16777216",
             ),
             "dt_categorical_split_on_numerical_feature": (
                 "dt_categorical",
@@ -662,6 +691,10 @@ def test_categorical_controls_have_categorical_splits():
         ("dt_categorical", 1),
         ("et_categorical", 2),
         ("rf_categorical", 1),
+        ("et_categorical_many_categories", 2),
     ]:
         d = SklearnSerializer().serialize(_fitted(name))
         _categorical_node(d, kind)  # raises StopIteration if there's none
+    counts = _fitted("et_categorical_many_categories").tree_._n_categories
+    assert counts[0] > 256
+    assert _fitted("dt_categorical_all_missing").tree_._n_categories[0] == 0
