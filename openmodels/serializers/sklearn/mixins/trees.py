@@ -65,15 +65,19 @@ def _to_running_layout(nodes: np.ndarray) -> np.ndarray:
     - old to new: no category goes left, `split_kind` is -1 on leaves and 0 elsewhere;
     - new to old: the fields are dropped, and a tree with a categorical split is refused.
 
-    Any other difference is left to scikit-learn's own layout check in `Tree.__setstate__`,
-    as is a field whose dtype isn't the running one (no casting here)."""
+    Shared fields are cast as scikit-learn casts a compatible layout (`same_kind`: another
+    bitness or byte order). Any other difference, or a field that doesn't cast so, is left to
+    scikit-learn's own layout check in `Tree.__setstate__`."""
     names = set(nodes.dtype.names)
     running = [name for name in NODE_DTYPE.names if name]
     added, dropped = set(running) - names, names - set(running)
     if (added, dropped) not in (
         (_CATEGORICAL_NODE_FIELDS, set()),
         (set(), _CATEGORICAL_NODE_FIELDS),
-    ) or any(nodes.dtype[name] != NODE_DTYPE[name] for name in names & set(running)):
+    ) or not all(
+        np.can_cast(nodes.dtype[name], NODE_DTYPE[name], casting="same_kind")
+        for name in names & set(running)
+    ):
         return nodes
     if dropped:
         split_kind = nodes["split_kind"]

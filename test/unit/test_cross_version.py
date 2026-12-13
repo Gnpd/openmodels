@@ -198,3 +198,41 @@ def test_categorical_split_is_refused_before_1_10():
     tree["n_categories"][0] = 5
     with pytest.raises(DeserializationError, match="categorical splits"):
         SklearnSerializer().deserialize(model)
+
+
+# A tree's node dtype as another platform writes it: 32-bit (the intp index fields as `<i4`, the
+# only `<i8` fields) or big-endian (every field).
+PLATFORMS = {
+    "32-bit": lambda fmt: fmt.replace("<i8", "<i4"),
+    "big-endian": lambda fmt: fmt.replace("<", ">"),
+}
+
+
+@pytest.mark.parametrize("platform_name", sorted(PLATFORMS))
+@pytest.mark.parametrize("name", ["decision_tree", "random_forest"])
+@pytest.mark.parametrize("minor", WRITTEN_WITH)
+def test_tree_from_another_platform_loads(name: str, minor: str, platform_name: str):
+    """scikit-learn loads a tree's nodes written on another bitness or byte order, casting them
+    `same_kind`. So does openmodels, across the 1.10 layout change too."""
+    stored = json.loads(_path(name, minor).read_text())
+    for tree in _dicts_with_key(stored["model"], "nodes_dtype"):
+        for field in tree["nodes_dtype"]:
+            field[1] = PLATFORMS[platform_name](field[1])
+    if RUNNING < _minor(stored["min_sklearn"]):
+        pytest.skip("refused below its version")
+    model = _load(stored)
+    result = getattr(model, stored["method"])(np.array(stored["input"]))
+    np.testing.assert_allclose(
+        result, np.array(stored["expected"]), rtol=1e-7, atol=1e-10
+    )
+
+
+def _dicts_with_key(obj, key: str):
+    if isinstance(obj, dict):
+        if key in obj:
+            yield obj
+        for value in obj.values():
+            yield from _dicts_with_key(value, key)
+    elif isinstance(obj, list):
+        for value in obj:
+            yield from _dicts_with_key(value, key)
