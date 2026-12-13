@@ -117,6 +117,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   experimental, its files load whether or not `enable_iterative_imputer` was imported first.
 - `SplineTransformer` works after loading on scikit-learn 1.10, files saved with older versions
   included: the `_unique_knot_mask` its `transform` reads is rebuilt from the knots.
+- `LogisticRegressionCV` files load across scikit-learn 1.10, which made `C_` and `Cs_` read-only
+  properties: a file saved before it failed to load there (`property 'C_' ... has no setter`).
+  `alpha_` and `alphas_` are derived from them, and back for a 1.10 file loaded on an older
+  version. `C_` and `Cs_` also survive saving and loading on 1.10, and the `l1_ratios=None`
+  default of scikit-learn 1.7 and earlier, with which 1.10 can't predict, is converted.
 - A `SplineTransformer` fitted on data with a constant feature can be loaded. It failed with
   `Invalid BSpline in the model file: Need at least two internal knots`.
 

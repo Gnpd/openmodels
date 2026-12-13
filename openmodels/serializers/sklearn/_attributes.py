@@ -98,6 +98,8 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
         "_feature_subsample_rng",
     ],
     "GradientBoostingClassifier": ["_loss", "_rng"],
+    # scikit-learn 1.10+: what its deprecated C_ and Cs_ properties read (absent before).
+    "LogisticRegressionCV": ["_C_", "_Cs_"],
     # _no_improvement_count is training state (stopping and the adaptive learning rate), small,
     # so always saved; the large part is in large_training_state.
     "MLPClassifier": ["_label_binarizer", "_no_improvement_count"],

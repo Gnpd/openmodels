@@ -24,6 +24,7 @@ def test_post_load_order():
         "rebuild_kernel_density_tree",
         "check_feature_widths",
         "default_tree_categorical_state",
+        "migrate_logistic_regression_cv",
         "rebuild_hist_gradient_boosting_state",
         "rebuild_mlp_best_weights",
         "rebuild_gradient_boosting_state",

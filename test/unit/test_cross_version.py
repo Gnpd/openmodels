@@ -36,6 +36,7 @@ from sklearn.ensemble import GradientBoostingClassifier, RandomForestRegressor
 
 # From the private module: sklearn.impute only has it behind an experimental flag before 1.10.
 from sklearn.impute._iterative import IterativeImputer
+from sklearn.linear_model import LogisticRegressionCV
 from sklearn.preprocessing import SplineTransformer
 from sklearn.tree import DecisionTreeClassifier, ExtraTreeClassifier
 
@@ -87,6 +88,12 @@ CASES = {
     "spline_transformer": (
         lambda: SplineTransformer(n_knots=4),
         "transform",
+        (1, 6),
+    ),
+    # C_ and Cs_ became read-only properties in 1.10, next to new alpha_ and alphas_.
+    "logistic_regression_cv": (
+        lambda: LogisticRegressionCV(Cs=[0.1, 1.0, 10.0], cv=3),
+        "predict_proba",
         (1, 6),
     ),
     "iterative_imputer": (

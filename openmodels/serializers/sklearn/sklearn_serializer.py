@@ -64,6 +64,7 @@ from openmodels.serializers.sklearn._estimators import (  # noqa: F401 (re-expor
 from openmodels.serializers.sklearn._load_hooks import (
     NEIGHBORS_TREE_INPUTS,
     POST_LOAD_HOOKS,
+    running_attribute_name,
 )
 from openmodels.protocols import ModelSerializer
 from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see below)
@@ -823,7 +824,7 @@ class SklearnSerializer(
             # trees' owners rebuild them after the loop).
             setattr(
                 model,
-                attribute,
+                running_attribute_name(model, attribute),
                 self.convert_from_serializable(value, attr_type, attr_dtype),
             )
 

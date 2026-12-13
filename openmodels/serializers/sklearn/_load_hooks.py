@@ -30,6 +30,7 @@ from sklearn.ensemble._gb import BaseGradientBoosting
 # class's _validate_limit is identical across TESTED_VERSIONS; see
 # rebuild_iterative_imputer_state.
 from sklearn.impute._iterative import IterativeImputer, _ImputerTriplet
+from sklearn.linear_model import LogisticRegressionCV
 from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
 from sklearn.metrics import check_scoring
 from sklearn.metrics._scorer import _MultimetricScorer
@@ -160,6 +161,62 @@ def default_tree_categorical_state(
         and "categorical_features" in model.get_params(deep=False)
     ):
         model.is_categorical_ = None
+
+
+def _uses_alphas(model: LogisticRegressionCV) -> bool:
+    """Whether the running scikit-learn is 1.10 or later, where `alphas` replaced `Cs`."""
+    return "alphas" in model.get_params(deep=False)
+
+
+def running_attribute_name(model: BaseEstimator, name: str) -> str:
+    """
+    What the running scikit-learn calls the attribute a file calls `name`. Used while the
+    attributes are set, before the hooks.
+
+    `LogisticRegressionCV`'s `C_` and `Cs_` became read-only properties over `_C_` and `_Cs_`
+    in scikit-learn 1.10: setting them fails there, and before it the private ones are unknown.
+    """
+    if isinstance(model, LogisticRegressionCV) and name in ("C_", "Cs_", "_C_", "_Cs_"):
+        public = name.lstrip("_")
+        return f"_{public}" if _uses_alphas(model) else public
+    return name
+
+
+def _reciprocal(value: Any) -> Any:
+    """`C` from `alpha` or back (0 and infinity swap), a float for a scalar as `fit` gives."""
+    with np.errstate(divide="ignore"):
+        result = 1 / np.asarray(value, dtype=np.float64)
+    return result if result.ndim else float(result)
+
+
+def migrate_logistic_regression_cv(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    `LogisticRegressionCV` across scikit-learn 1.10:
+
+    - Its best and candidate penalties, as the running version names them: `alpha_`/`alphas_`
+      (with `_C_`/`_Cs_`, see `running_attribute_name`) from 1.10, `C_`/`Cs_` before.
+      `alpha = 1 / C`, so the ones the file lacks come from the others: a file from before 1.10
+      has no alphas, and one openmodels saved on 1.10 before 0.4.0 has no `_C_`.
+    - The `l1_ratios` param: None (the default before 1.8) and "warn" (1.8 and 1.9) meant the
+      removed `penalty` decides. 1.10 can't predict with None, so it gets the ratio meant.
+    - The `use_legacy_attributes` param: "warn" (1.8 and 1.9) meant True; 1.10's fit refuses it.
+    """
+    if not isinstance(model, LogisticRegressionCV):
+        return
+    if _uses_alphas(model):
+        if model.l1_ratios is None or isinstance(model.l1_ratios, str):
+            penalty = node.get("params", {}).get("penalty")
+            model.l1_ratios = (1.0,) if penalty == "l1" else (0.0,)
+        if model.use_legacy_attributes == "warn":
+            model.use_legacy_attributes = True
+    for alpha, c in (("alpha_", "C_"), ("alphas_", "Cs_")):
+        c = running_attribute_name(model, c)
+        if not hasattr(model, c) and hasattr(model, alpha):
+            setattr(model, c, _reciprocal(getattr(model, alpha)))
+        elif _uses_alphas(model) and hasattr(model, c) and not hasattr(model, alpha):
+            setattr(model, alpha, _reciprocal(getattr(model, c)))
 
 
 # ==== Derived attributes ====
@@ -525,6 +582,7 @@ POST_LOAD_HOOKS: Tuple[LoadHook, ...] = (
     rebuild_kernel_density_tree,
     check_feature_widths,  # before anything reads n_features_in_
     default_tree_categorical_state,
+    migrate_logistic_regression_cv,
     *DERIVED_ATTRIBUTE_REBUILDS,
     check_fitted_state,  # needs _loss from the rebuilds
     check_mlp_optimizer,
