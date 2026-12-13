@@ -212,7 +212,7 @@ def validate_tree(tree: Tree) -> None:
 # A node's `split_kind` (scikit-learn 1.10+, sklearn.tree._utils): leaf, numerical, categorical
 # by the bitset of the categories going left, categorical by a hash of a seed (the random
 # splitter's; the seed is in word 0 of the bitset).
-_SPLIT_LEAF, _SPLIT_BITSET = -1, 1
+_SPLIT_LEAF, _SPLIT_NUMERICAL, _SPLIT_BITSET = -1, 0, 1
 _SPLIT_KINDS = (-1, 0, 1, 2)
 # Categories a node's `left_cat_bitset` (8 x uint32) can name: the most a feature split by
 # bitset (splitter="best") can have. Features split by hash (splitter="random") never use the
@@ -232,7 +232,8 @@ def _validate_categorical_nodes(
     Not a memory-safety check: `goes_left` casts the value to `uint8` before reading the
     256-bit bitset, an unknown `split_kind` sends samples right, and `n_categories` is only
     read by `fit`. Without it, though, a file could route samples by categories a feature
-    doesn't have, or split a numerical feature by category, and predict silently.
+    doesn't have, or split a numerical feature by category or a categorical one by threshold,
+    and predict silently.
     """
     kind = np.asarray(tree.split_kind)
     # Leaves are never read for their split; the best-first builder leaves the frontier's
@@ -259,6 +260,15 @@ def _validate_categorical_nodes(
         _fail(
             f"Tree node {i} splits feature {int(feature[i])} by category, but the tree has it "
             f"as numerical"
+        )
+    # scikit-learn's splitters never split a feature with categories by threshold.
+    by_threshold = np.flatnonzero(internal & (kind == _SPLIT_NUMERICAL))
+    bad = n_categories[feature[by_threshold]] >= 0
+    if bad.any():
+        i = int(by_threshold[np.argmax(bad)])
+        _fail(
+            f"Tree node {i} splits feature {int(feature[i])} by threshold, but the tree has "
+            f"it as categorical"
         )
     # Category c goes left when bit c % 32 of word c // 32 is set (`in_bitset`).
     bitset = np.flatnonzero(internal & (kind == _SPLIT_BITSET))
@@ -532,6 +542,48 @@ def _is_nan(value: Any) -> bool:
     )
 
 
+def _check_output_indices(
+    name: str, preprocessor: ColumnTransformer, is_categorical: np.ndarray
+) -> None:
+    """
+    `predict` puts the preprocessor's output back in the input's column order with
+    `output_indices_["categorical"]` and `["numerical"]`: each must be the slice its
+    transformer's columns take in the output, where the transformers follow each other.
+    """
+    masks = {"categorical": is_categorical, "numerical": ~is_categorical}
+    expected = {key: range(0) for key in masks}
+    start = 0
+    for key, transformer, columns in preprocessor.transformers_:
+        if isinstance(
+            transformer, str
+        ):  # "drop", the only one _categorical_preprocessor allows
+            continue
+        if key not in masks or not np.array_equal(np.asarray(columns), masks[key]):
+            _fail(
+                f"{name}._preprocessor has a transformer {key!r} that doesn't take the "
+                f"categorical or the numerical columns of is_categorical_"
+            )
+        stop = start + int(masks[key].sum())
+        expected[key] = range(start, stop)
+        start = stop
+    indices = getattr(preprocessor, "output_indices_", None)
+    for key, columns in expected.items():
+        where = indices.get(key) if isinstance(indices, dict) else None
+        # Empty ranges are equal wherever they start.
+        if (
+            not isinstance(where, slice)
+            or not all(
+                v is None or isinstance(v, numbers.Integral)
+                for v in (where.start, where.stop, where.step)
+            )
+            or where.step == 0
+            or range(is_categorical.size)[where] != columns
+        ):
+            _fail(
+                f"{name}._preprocessor's output_indices_ don't say where its {key} columns are"
+            )
+
+
 def _validate_categorical_state(model: Any, trees: List[Tree], width: int) -> None:
     """
     scikit-learn 1.10+: a tree estimator's or forest's categorical state describes the
@@ -542,7 +594,8 @@ def _validate_categorical_state(model: Any, trees: List[Tree], width: int) -> No
     - `_categorical_counts`: the trees' `n_categories` (None when nothing is categorical);
     - `_preprocessor` (a forest's trees have none: the forest encodes `X` for them): the
       `ColumnTransformer` scikit-learn builds, whose `OrdinalEncoder` encodes the columns of
-      `is_categorical_` into as many categories as the counts say.
+      `is_categorical_` into as many categories as the counts say, unknown and missing ones
+      into NaN, and whose `output_indices_` say where each column went.
 
     Consistency, as `_validate_categorical_nodes`: scikit-learn checks the encoded `X` against
     `n_features_in_` before the trees read it. A file that broke these would encode categories
@@ -594,9 +647,14 @@ def _validate_categorical_state(model: Any, trees: List[Tree], width: int) -> No
             f"{name}._preprocessor doesn't encode exactly the columns of is_categorical_ "
             f"out of {width}"
         )
+    _check_output_indices(name, preprocessor, is_categorical)
     encoder = next(
         t for _, t, _ in preprocessor.transformers_ if isinstance(t, OrdinalEncoder)
     )
+    # Any other value would be routed as if it were a category.
+    for param in ("unknown_value", "encoded_missing_value"):
+        if not _is_nan(getattr(encoder, param, None)):
+            _fail(f"{name}._preprocessor's encoder has an {param} that isn't NaN")
     # As `fit` counts them: a NaN category (missing values seen in fit) is last and not counted.
     counts = [
         len(c) - 1 if len(c) and _is_nan(c[-1]) else len(c)

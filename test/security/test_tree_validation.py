@@ -141,6 +141,14 @@ if HAS_CATEGORICAL_TREES:
                 X_CAT,
                 Y_CAT,
             ),
+            # No numerical column: the preprocessor's "numerical" output is empty.
+            "dt_categorical_only": (
+                lambda: DecisionTreeClassifier(
+                    categorical_features=[0], random_state=0
+                ),
+                X_CAT[:, :1],
+                Y_CAT,
+            ),
             "et_categorical": (
                 lambda: ExtraTreeClassifier(categorical_features=[0], random_state=0),
                 X_CAT,
@@ -540,6 +548,14 @@ def _attributes(d: dict) -> dict:
     return d["attributes"]
 
 
+def _preprocessor(d: dict) -> dict:
+    return d["attributes"]["_preprocessor"]
+
+
+def _fitted_encoder(d: dict) -> dict:
+    return _preprocessor(d)["attributes"]["transformers_"][0][1]
+
+
 if HAS_CATEGORICAL_TREES:
     CASES.update(
         {
@@ -604,6 +620,45 @@ if HAS_CATEGORICAL_TREES:
                 "dt_categorical",
                 lambda d: _attributes(d).pop("is_categorical_"),
                 "whose n_categories don't match",
+            ),
+            "dt_categorical_split_by_threshold": (
+                "dt_categorical",
+                lambda d: _set_categorical_node(d, split_kind=0, threshold=2.5),
+                "by threshold, but the tree has it as categorical",
+            ),
+            "dt_categorical_output_indices_swapped": (
+                "dt_categorical",
+                lambda d: _preprocessor(d)["attributes"]["output_indices_"].update(
+                    categorical={"start": 3, "stop": 4, "step": None},
+                    numerical={"start": 0, "stop": 3, "step": None},
+                ),
+                "output_indices_ don't say where its categorical columns are",
+            ),
+            "rf_categorical_output_indices_missing": (
+                "rf_categorical",
+                lambda d: [
+                    _preprocessor(d)[key].pop("output_indices_", None)
+                    for key in ("attributes", "attribute_types")
+                ],
+                "output_indices_ don't say where its categorical columns are",
+            ),
+            "dt_categorical_numerical_columns_wrong": (
+                "dt_categorical",
+                # As many columns as before, but the categorical one instead of column 1.
+                lambda d: _preprocessor(d)["attributes"]["transformers_"][
+                    1
+                ].__setitem__(2, [True, False, True, True]),
+                "doesn't take the categorical or the numerical columns",
+            ),
+            "dt_categorical_unknown_value_is_a_category": (
+                "dt_categorical",
+                lambda d: _fitted_encoder(d)["params"].update(unknown_value=300),
+                "has an unknown_value that isn't NaN",
+            ),
+            "dt_categorical_missing_value_is_a_category": (
+                "dt_categorical",
+                lambda d: _fitted_encoder(d)["params"].update(encoded_missing_value=2),
+                "has an encoded_missing_value that isn't NaN",
             ),
             "rf_categorical_tree_counts_disagree": (
                 "rf_categorical",

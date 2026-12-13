@@ -112,7 +112,7 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `make_column_selector` | `{"pattern", "dtype_include", "dtype_exclude"}` | `make_column_selector` |
 | a kernel name, e.g. `"RBF"` | `{"kernel_type", "params"}` | Gaussian-process kernel |
 | a loss name, e.g. `"HalfSquaredError"` | `{"params"}` | the loss |
-| `Tree` | `{"n_features", "n_outputs", "n_classes", "state", "nodes_dtype"}` | a tree's `tree_` |
+| `Tree` | `{"n_features", "n_outputs", "n_classes", "state", "nodes_dtype"}`, plus `"n_categories"` in files saved with scikit-learn 1.10 or later: one integer per feature, -1 for a numerical one, else its number of categories. `"nodes_dtype"` lists the node fields as `[name, format]`, or `[name, format, shape]` for an array field, e.g. `["left_cat_bitset", "<u4", [8]]` (1.10 or later), whose value in each node is a list | a tree's `tree_`; it loads on versions before and after 1.10, except a tree with categorical splits, which needs 1.10 or later |
 | `KDTree`, `BallTree` | `{"data", "data_dtype", "sample_weight"}` | the search tree |
 | `TreePredictor`, `_BisectingTree`, `_CFNode`, `_CalibratedClassifier`, `_CurveScorer`, `BSpline`, `interp1d` | the object's fields | the internal object |
 
