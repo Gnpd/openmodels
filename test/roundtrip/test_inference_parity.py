@@ -133,6 +133,11 @@ def _data_for(name: str, estimator: Any) -> SimpleNamespace:
     elif name in ("KNNImputer", "SimpleImputer", "MissingIndicator"):
         data.X = X.copy()
         data.X[::5, 1] = np.nan  # without NaNs, transform never reads the fitted data
+    elif name == "IterativeImputer":
+        data.X = X.copy()
+        data.X[::5, 1] = np.nan
+        data.X[1::7, 3] = np.nan
+        data.X[:, 2] = np.nan  # all missing in fit: transform drops it
     elif name == "ColumnTransformer":
         data.X = np.c_[X[:, :2], (X[:, 2] * 3).astype(int)]
     data.fit_args = (data.X, data.y)

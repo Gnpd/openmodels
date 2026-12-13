@@ -107,6 +107,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and reads itself: they raise `SerializationError` naming the argument to use (`input_example`
   / `feature_names`, `verify`). A non-dict `metadata` raises it too
 
+### Fixed
+
+- `IterativeImputer` works after loading, on every supported scikit-learn version: `transform`
+  failed with `AttributeError`. Its empty-feature mask and value limits are now saved, and its
+  imputation sequence is restored. In files saved by older openmodels versions the mask and
+  limits are rebuilt; with `keep_empty_features=True` or `initial_strategy="constant"` they
+  sometimes can't be, and loading warns to fit again. Below scikit-learn 1.10, where it's
+  experimental, its files load whether or not `enable_iterative_imputer` was imported first.
+- `SplineTransformer` works after loading on scikit-learn 1.10, files saved with older versions
+  included: the `_unique_knot_mask` its `transform` reads is rebuilt from the knots.
+- A `SplineTransformer` fitted on data with a constant feature can be loaded. It failed with
+  `Invalid BSpline in the model file: Need at least two internal knots`.
+
 ## [0.3.1] - 2026-12-10
 
 ### Added

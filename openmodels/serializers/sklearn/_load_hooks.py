@@ -14,7 +14,7 @@ hide the order again, the thing the MRO test makes visible for handlers.
 """
 
 import warnings
-from typing import TYPE_CHECKING, Any, Callable, Dict, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
 
 import numpy as np
 from sklearn.base import BaseEstimator
@@ -25,6 +25,11 @@ from sklearn.ensemble import (
     HistGradientBoostingRegressor,
 )
 from sklearn.ensemble._gb import BaseGradientBoosting
+
+# Private module: importing from sklearn.impute needs the experimental flag before 1.10. The
+# class's _validate_limit is identical across TESTED_VERSIONS; see
+# rebuild_iterative_imputer_state.
+from sklearn.impute._iterative import IterativeImputer, _ImputerTriplet
 from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
 from sklearn.metrics import check_scoring
 from sklearn.metrics._scorer import _MultimetricScorer
@@ -39,11 +44,12 @@ from sklearn.neighbors import BallTree, KDTree, KernelDensity
 # see rebuild_neighbors_tree.
 from sklearn.neighbors._base import NeighborsBase
 from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptron
-from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
+from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, SplineTransformer
 from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
 from sklearn.svm._base import BaseLibSVM
 from sklearn.tree._classes import BaseDecisionTree
 
+from openmodels.exceptions import DeserializationError
 from openmodels.serializers.sklearn._state_validation import validate_fitted_state
 from openmodels.serializers.sklearn._tree_validation import validate_feature_widths
 
@@ -338,6 +344,86 @@ def rebuild_tuned_threshold_curve_scorer(
         model._curve_scorer = model._get_curve_scorer()
 
 
+def rebuild_spline_knot_mask(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    `SplineTransformer._unique_knot_mask`, which `transform` reads from scikit-learn 1.10:
+    the features whose knots are all the same value (constant in fit), encoded as zeros. Each
+    spline's `t` is the knot vector `fit` counts them in. Never saved, so files from older
+    versions work too.
+    """
+    if isinstance(model, SplineTransformer) and hasattr(model, "bsplines_"):
+        model._unique_knot_mask = np.array(
+            [len(np.unique(spline.t)) == 1 for spline in model.bsplines_], dtype=bool
+        )
+
+
+def _iterative_imputer_empty_features(model: IterativeImputer) -> Optional[np.ndarray]:
+    """
+    Which features were all missing in fit, from the initial imputer's `statistics_`, or None
+    if they don't tell:
+
+    - dropped empty features (`keep_empty_features=False`) have a NaN statistic, except with
+      the "constant" strategy before scikit-learn 1.8, where every feature has the fill value;
+    - kept ones have statistic 0, which an observed feature can have too, and with "constant"
+      every feature has the fill value.
+    """
+    imputer = model.initial_imputer_
+    statistics = np.asarray(imputer.statistics_, dtype=np.float64)
+    is_nan = np.isnan(statistics)
+    constant = imputer.strategy == "constant"
+    if not imputer.keep_empty_features and (not constant or is_nan.any()):
+        return is_nan
+    if imputer.keep_empty_features and not constant and np.all(statistics != 0):
+        return np.zeros(len(statistics), dtype=bool)
+    return None
+
+
+def rebuild_iterative_imputer_state(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    `IterativeImputer`:
+
+    - `imputation_sequence_`, always: `transform` reads its (feature, neighbors, estimator)
+      entries by name, and a file holds them as plain lists.
+    - `_is_empty_feature`, `_min_value` and `_max_value`, in files from before openmodels 0.4,
+      which didn't store them: the first from `statistics_` when it tells (else see
+      `warn_unrecoverable_state`), the limits from the params, by `_validate_limit`, as `fit`
+      does.
+    """
+    if not isinstance(model, IterativeImputer) or not hasattr(
+        model, "imputation_sequence_"
+    ):
+        return
+    try:
+        model.imputation_sequence_ = [
+            _ImputerTriplet(*entry) for entry in model.imputation_sequence_
+        ]
+    except TypeError as e:
+        raise DeserializationError(
+            "IterativeImputer.imputation_sequence_ must be a list of "
+            "(feature, neighbor features, estimator) entries"
+        ) from e
+
+    if hasattr(model, "_is_empty_feature"):
+        return
+    is_empty = _iterative_imputer_empty_features(model)
+    if is_empty is None:
+        return
+    model._is_empty_feature = is_empty
+    if model.n_iter_ > 0:  # fit sets no limits when it has nothing to iterate on
+        keep = model.initial_imputer_.keep_empty_features
+        n_features = len(is_empty) if keep else int(np.sum(~is_empty))
+        model._min_value = model._validate_limit(
+            model.min_value, "min", n_features, is_empty, keep
+        )
+        model._max_value = model._validate_limit(
+            model.max_value, "max", n_features, is_empty, keep
+        )
+
+
 DERIVED_ATTRIBUTE_REBUILDS: Tuple[LoadHook, ...] = (
     rebuild_hist_gradient_boosting_state,
     rebuild_mlp_best_weights,
@@ -348,6 +434,8 @@ DERIVED_ATTRIBUTE_REBUILDS: Tuple[LoadHook, ...] = (
     rebuild_lda_max_components,
     rebuild_search_scorer,
     rebuild_tuned_threshold_curve_scorer,
+    rebuild_spline_knot_mask,
+    rebuild_iterative_imputer_state,
 )
 
 
@@ -389,6 +477,17 @@ def warn_unrecoverable_state(
             "max_categories) and was saved before openmodels 0.3.0, which didn't store "
             "which categories are infrequent, so transform and inverse_transform will "
             "fail. Fit it again and save it with this version.",
+            UserWarning,
+        )
+    if (
+        isinstance(model, IterativeImputer)
+        and "imputation_sequence_" in attributes
+        and not hasattr(model, "_is_empty_feature")
+    ):
+        warnings.warn(
+            "This IterativeImputer was saved before openmodels 0.4.0, which didn't store "
+            "which features were all missing in fit, and its other state doesn't tell, so "
+            "transform will fail. Fit it again and save it with this version.",
             UserWarning,
         )
     tree = attributes.get("tree_")

@@ -33,6 +33,10 @@ import scipy
 import sklearn
 from sklearn.base import is_regressor
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestRegressor
+
+# From the private module: sklearn.impute only has it behind an experimental flag before 1.10.
+from sklearn.impute._iterative import IterativeImputer
+from sklearn.preprocessing import SplineTransformer
 from sklearn.tree import DecisionTreeClassifier, ExtraTreeClassifier
 
 from openmodels.exceptions import DeserializationError
@@ -79,6 +83,17 @@ CASES = {
         "predict_proba",
         (1, 6),
     ),
+    # 1.10's transform reads _unique_knot_mask, which no older version has.
+    "spline_transformer": (
+        lambda: SplineTransformer(n_knots=4),
+        "transform",
+        (1, 6),
+    ),
+    "iterative_imputer": (
+        lambda: IterativeImputer(max_iter=3, random_state=0),
+        "transform",
+        (1, 6),
+    ),
     # split_kind 1: the categories going left, as a bitset.
     "decision_tree_categorical": (
         lambda: DecisionTreeClassifier(
@@ -115,6 +130,9 @@ def _expected_files():
 def _write(name: str, path: Path) -> None:
     factory, method, min_sklearn = CASES[name]
     X, y = _data()
+    if name == "iterative_imputer":
+        X[::5, 1] = np.nan
+        X[:, 2] = np.nan  # all missing: transform drops it
     model = factory()
     model.fit(X, y + X[:, 1] if is_regressor(model) else y)
     stored = {

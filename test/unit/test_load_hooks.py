@@ -33,6 +33,8 @@ def test_post_load_order():
         "rebuild_lda_max_components",
         "rebuild_search_scorer",
         "rebuild_tuned_threshold_curve_scorer",
+        "rebuild_spline_knot_mask",
+        "rebuild_iterative_imputer_state",
         "check_fitted_state",
         "check_mlp_optimizer",
         "warn_unrecoverable_state",

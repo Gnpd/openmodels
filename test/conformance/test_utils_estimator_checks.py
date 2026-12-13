@@ -27,7 +27,7 @@ from sklearn.frozen import FrozenEstimator
 from sklearn.linear_model import LinearRegression
 from sklearn.naive_bayes import MultinomialNB
 from sklearn.pipeline import make_pipeline
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import SplineTransformer, StandardScaler
 from sklearn.utils.discovery import all_estimators
 from sklearn.utils.validation import check_is_fitted
 
@@ -260,6 +260,10 @@ def test_custom_estimators_argument_is_used():
 def test_restored_on_load_entries_are_needed():
     """Each RESTORED_ON_LOAD entry is still needed: without it, the estimator fails."""
     for name, attributes in RESTORED_ON_LOAD.items():
+        if name == "SplineTransformer" and not hasattr(
+            SplineTransformer().fit([[0.0], [1.0]]), "_unique_knot_mask"
+        ):
+            continue  # transform reads its _unique_knot_mask from 1.10
         cls = dict(SKLEARN_ESTIMATORS)[name]
         allowed = [a for a in _openmodels_allowed_private(cls) if a not in attributes]
         with pytest.raises(AssertionError, match=attributes[0]):

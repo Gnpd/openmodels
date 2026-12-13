@@ -143,6 +143,9 @@ ATTRIBUTE_EXCEPTIONS: Dict[str, List] = {
         "_infrequent_indices",
         "_default_to_infrequent_mappings",
     ],
+    # The features that were all missing in fit (transform drops them, or keeps their fill value),
+    # and the limits imputed values are clipped to.
+    "IterativeImputer": ["_is_empty_feature", "_min_value", "_max_value"],
     "KBinsDiscretizer": ["_encoder"],
     "KernelPCA": ["_centerer"],
     "KNNImputer": ["_fit_X", "_mask_fit_X", "_valid_mask"],
@@ -241,8 +244,8 @@ def attribute_exceptions(cls: type) -> List[str]:
 # projections, ...) tell in get_feature_names_out that they're fitted.
 GENERIC_PRIVATE_ATTRIBUTES: List[str] = ["_n_features_out"]
 
-# Private state inference needs that isn't saved but rebuilt on load, by
-# `_load_hooks.rebuild_neighbors_tree`. Not used by loading itself: it tells
+# Private state inference needs that isn't saved but rebuilt on load, by the `_load_hooks`
+# rebuilds. Not used by loading itself: it tells
 # `openmodels.utils.estimator_checks.check_inference_state_is_public` which private state
 # survives a round trip, besides `ATTRIBUTE_EXCEPTIONS` and `GENERIC_PRIVATE_ATTRIBUTES`. Keyed
 # like `ATTRIBUTE_EXCEPTIONS` (see `restored_on_load`); a test checks every entry is needed.
@@ -251,6 +254,7 @@ RESTORED_ON_LOAD: Dict[str, List[str]] = {
     "KNeighborsRegressor": ["_tree"],
     "LinearDiscriminantAnalysis": ["_max_components"],
     "RadiusNeighborsRegressor": ["_tree"],
+    "SplineTransformer": ["_unique_knot_mask"],  # read from scikit-learn 1.10
 }
 
 
