@@ -269,6 +269,9 @@ class SklearnSerializer(
         )
         # Bare names already warned about as ambiguous during the current deserialize() call.
         self._ambiguity_warned: Set[str] = set()
+        # The scikit-learn version of the file being loaded, for the load hooks: only the root
+        # of a file records it.
+        self._file_sklearn_version: Optional[str] = None
 
     # --- Helpers ---
     def _allowed_function_roots(self) -> Set[str]:
@@ -749,6 +752,7 @@ class SklearnSerializer(
         else:
             sklearn_version = None
         self._check_version(sklearn_version)
+        self._file_sklearn_version = sklearn_version
         # v2 files called this map "producers".
         check_package_versions(
             metadata.get("packages", metadata.get("producers")),
@@ -822,9 +826,12 @@ class SklearnSerializer(
                 continue
             # Every attribute, trees included (their tags are TreeSerializerMixin's; search
             # trees' owners rebuild them after the loop).
+            name = running_attribute_name(model, attribute)
+            if name is None:
+                continue
             setattr(
                 model,
-                running_attribute_name(model, attribute),
+                name,
                 self.convert_from_serializable(value, attr_type, attr_dtype),
             )
 

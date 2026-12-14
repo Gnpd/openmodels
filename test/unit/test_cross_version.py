@@ -32,12 +32,14 @@ import pytest
 import scipy
 import sklearn
 from sklearn.base import is_regressor
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.ensemble import GradientBoostingClassifier, RandomForestRegressor
 
 # From the private module: sklearn.impute only has it behind an experimental flag before 1.10.
 from sklearn.impute._iterative import IterativeImputer
-from sklearn.linear_model import LogisticRegressionCV
+from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
 from sklearn.preprocessing import SplineTransformer
+from sklearn.svm import LinearSVC
 from sklearn.tree import DecisionTreeClassifier, ExtraTreeClassifier
 
 from openmodels.exceptions import DeserializationError
@@ -93,6 +95,18 @@ CASES = {
     # C_ and Cs_ became read-only properties in 1.10, next to new alpha_ and alphas_.
     "logistic_regression_cv": (
         lambda: LogisticRegressionCV(Cs=[0.1, 1.0, 10.0], cv=3),
+        "predict_proba",
+        (1, 6),
+    ),
+    # 1.10 changed what calibrators read; these two give the same either way (the others are
+    # refused, see test_calibration_versions.py).
+    "calibrated_linear_svc": (
+        lambda: CalibratedClassifierCV(LinearSVC(random_state=0), cv=2),
+        "predict_proba",
+        (1, 6),
+    ),
+    "calibrated_logistic_regression": (
+        lambda: CalibratedClassifierCV(LogisticRegression(), cv=2),
         "predict_proba",
         (1, 6),
     ),
