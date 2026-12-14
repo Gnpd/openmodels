@@ -28,7 +28,7 @@ from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder
 from sklearn.semi_supervised import LabelPropagation, LabelSpreading
 import sklearn.calibration
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
 from sklearn.svm import SVC, SVR, NuSVC, NuSVR, OneClassSVM
 from sklearn.tree import (
     DecisionTreeClassifier,
@@ -327,6 +327,73 @@ if "categorical_features" in DecisionTreeClassifier().get_params():
                 ("predict", "predict_proba") if _classifier else ("predict", "score"),
             )
 
+# --- Penalties of the linear models in scikit-learn 1.10+: numeric options, so the options sweep
+# (strings and booleans) doesn't try them. `solver_` is what "auto" chose for each. ---
+
+
+def _attribute(name: str) -> tuple:
+    return (name, lambda _case: lambda model: getattr(model, name))
+
+
+_PENALTIES = {
+    "l2": {"alpha": 0.1},
+    "elasticnet": {"alpha": 0.1, "l1_ratio": 0.5},
+    "l1": {"alpha": 0.1, "l1_ratio": 1.0},
+    "no_penalty": {"alpha": 0.0},
+}
+if "alpha" in LogisticRegression().get_params():
+    for _penalty, _params in _PENALTIES.items():
+        for _name, _y in {"binary": y_BIN, "multiclass": y_IRIS}.items():
+            CASES[f"logistic_{_name}_{_penalty}"] = (
+                functools.partial(LogisticRegression, **_params),
+                X_BIN if _name == "binary" else X_IRIS,
+                _y,
+                (
+                    "predict",
+                    "predict_proba",
+                    *map(_attribute, ("alpha", "l1_ratio", "coef_", "solver_")),
+                ),
+            )
+        # Scaled so that L1 drops some of each model's coefficients, not none or all of them.
+        for _cls, _scale in (
+            (PoissonRegressor, 100),
+            (GammaRegressor, 1),
+            (TweedieRegressor, 100),
+        ):
+            CASES[f"{_cls.__name__}_{_penalty}"] = (
+                functools.partial(
+                    _cls, **{**_params, "alpha": _scale * _params["alpha"]}
+                ),
+                X_POS,
+                y_POS,
+                (
+                    "predict",
+                    "score",
+                    *map(_attribute, ("alpha", "l1_ratio", "coef_", "solver_")),
+                ),
+            )
+    CASES["logistic_cv_alphas"] = (
+        lambda: LogisticRegressionCV(
+            alphas=[0.01, 0.1],
+            l1_ratios=(0.5, 1.0),
+            solver="saga",  # the default one doesn't converge here
+            max_iter=5000,
+            random_state=0,
+            scoring="neg_log_loss",
+            use_legacy_attributes=False,
+        ),
+        X_IRIS,
+        y_IRIS,
+        (
+            "predict",
+            "predict_proba",
+            *map(
+                _attribute,
+                ("alphas", "alpha_", "alphas_", "l1_ratio_", "coef_", "scores_"),
+            ),
+        ),
+    )
+
 _FITTED: Dict[str, Any] = {}
 
 
@@ -379,6 +446,14 @@ def test_categorical_tree_cases_have_categorical_splits():
         trees = getattr(model, "estimators_", [model])
         kinds = {int(k) for tree in trees for k in tree.tree_.split_kind}
         assert kinds & {1, 2}, name
+
+
+def test_l1_penalty_cases_have_zero_coefficients():
+    """Otherwise the L1 cases above test the same solution as the L2 ones."""
+    names = [n for n in CASES if n.endswith("_l1") or n == "logistic_cv_alphas"]
+    for name in names:
+        zero = _fitted(name).coef_ == 0
+        assert zero.any() and not zero.all(), name
 
 
 @pytest.mark.skipif(
