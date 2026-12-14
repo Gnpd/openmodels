@@ -131,6 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `alpha_` and `alphas_` are derived from them, and back for a 1.10 file loaded on an older
   version. `C_` and `Cs_` also survive saving and loading on 1.10, and the `l1_ratios=None`
   default of scikit-learn 1.7 and earlier, with which 1.10 can't predict, is converted.
+- `LogisticRegression` and `LogisticRegressionCV` files from before scikit-learn 1.10 fit again on
+  1.10 as they did: 1.10 removed `penalty`, so a model with `penalty="l1"` silently became an L2
+  one, one with `penalty=None` gained a penalty, and scikit-learn 1.7's `l1_ratio=None` default
+  was refused. Unfitted ones (e.g. inside a `GridSearchCV`) are converted too.
 - `RidgeClassifier` and `RidgeClassifierCV` files load and predict across scikit-learn 1.8, which
   made `classes_` a plain attribute: older files failed on `predict` from 1.8 on, and newer ones
   failed to load before it, as `SparseCoder` files did. `openmodels.signature` also reports the

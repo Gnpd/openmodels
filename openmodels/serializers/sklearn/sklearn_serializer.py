@@ -64,6 +64,7 @@ from openmodels.serializers.sklearn._estimators import (  # noqa: F401 (re-expor
 from openmodels.serializers.sklearn._load_hooks import (
     NEIGHBORS_TREE_INPUTS,
     POST_LOAD_HOOKS,
+    migrate_logistic_regression_params,
     running_attribute_name,
 )
 from openmodels.protocols import ModelSerializer
@@ -808,6 +809,7 @@ class SklearnSerializer(
                 param_name,
                 self.convert_from_serializable(param_value, param_type, param_dtype),
             )
+        migrate_logistic_regression_params(estimator_cls, params, reconstructed_params)
         model = estimator_cls(**reconstructed_params)
 
         if "attributes" not in data:

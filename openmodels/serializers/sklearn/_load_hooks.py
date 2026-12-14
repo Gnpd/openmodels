@@ -11,8 +11,12 @@ and the estimator's dict from the file. Most check `isinstance(model, ...)` and 
 Why a tuple and not mixin methods: these hooks are keyed on the estimator being loaded, not on
 a value type, and they form one sequence. A cooperative `super()._after_load()` chain would
 hide the order again, the thing the MRO test makes visible for handlers.
+
+`migrate_logistic_regression_params` is the exception: it runs before the estimator is built,
+since hooks only run on fitted ones and params matter to an unfitted one too.
 """
 
+import inspect
 import re
 import warnings
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
@@ -82,6 +86,46 @@ NEIGHBORS_TREE_INPUTS = (
     "effective_metric_",
     "effective_metric_params_",
 )
+
+
+# ==== Params, before the estimator is built ====
+
+
+def migrate_logistic_regression_params(
+    cls: type, stored: Dict[str, Any], params: Dict[str, Any]
+) -> None:
+    """
+    Change `params`, the constructor params of a `LogisticRegression` or `LogisticRegressionCV`
+    from before scikit-learn 1.10, so that fitting again on 1.10 gives the same model. `stored`
+    are the file's, with the `penalty` 1.10 removed: without it an L1 model became an L2 one.
+
+    - `penalty` "l1" and "l2" (which ignored the L1 ratio) are an `l1_ratio` of 1 and 0,
+      "elasticnet" the one saved, and None is `C=inf`.
+    - Where no `penalty` was given, an `l1_ratio` of None, or `l1_ratios` of None or "warn" (all
+      defaults once), meant L2. 1.10 refuses them, `LogisticRegressionCV` even to predict.
+    - `use_legacy_attributes="warn"` (the default in 1.8 and 1.9) meant True.
+    """
+    if not issubclass(cls, LogisticRegression):
+        return
+    names = inspect.signature(cls).parameters
+    if "alpha" not in names and "alphas" not in names:  # scikit-learn < 1.10
+        return
+    is_cv = issubclass(cls, LogisticRegressionCV)
+    ratio_name = "l1_ratios" if is_cv else "l1_ratio"
+    penalty = stored.get("penalty", "deprecated")
+    ratio = params.get(ratio_name, 0.0)
+    if penalty == "l1":
+        new_ratio: Optional[float] = 1.0
+    elif penalty in ("l2", None) or ratio is None or isinstance(ratio, str):
+        new_ratio = 0.0
+    else:
+        new_ratio = None  # the saved one is right
+    if new_ratio is not None and ratio_name in params:
+        params[ratio_name] = (new_ratio,) if is_cv else new_ratio
+    if penalty is None and "C" in params:
+        params["C"] = np.inf
+    if params.get("use_legacy_attributes") == "warn":
+        params["use_legacy_attributes"] = True
 
 
 # ==== Linked structures and search trees ====
@@ -216,24 +260,14 @@ def migrate_logistic_regression_cv(
     serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
 ) -> None:
     """
-    `LogisticRegressionCV` across scikit-learn 1.10:
-
-    - Its best and candidate penalties, as the running version names them: `alpha_`/`alphas_`
-      (with `_C_`/`_Cs_`, see `running_attribute_name`) from 1.10, `C_`/`Cs_` before.
-      `alpha = 1 / C`, so the ones the file lacks come from the others: a file from before 1.10
-      has no alphas, and one openmodels saved on 1.10 before 0.4.0 has no `_C_`.
-    - The `l1_ratios` param: None (the default before 1.8) and "warn" (1.8 and 1.9) meant the
-      removed `penalty` decides. 1.10 can't predict with None, so it gets the ratio meant.
-    - The `use_legacy_attributes` param: "warn" (1.8 and 1.9) meant True; 1.10's fit refuses it.
+    `LogisticRegressionCV`'s best and candidate penalties, as the running version names them:
+    `alpha_`/`alphas_` (with `_C_`/`_Cs_`, see `running_attribute_name`) from scikit-learn 1.10,
+    `C_`/`Cs_` before. `alpha = 1 / C`, so the ones the file lacks come from the others: a file
+    from before 1.10 has no alphas, and one openmodels saved on 1.10 before 0.4.0 has no `_C_`.
+    Its params are `migrate_logistic_regression_params`'s.
     """
     if not isinstance(model, LogisticRegressionCV):
         return
-    if _uses_alphas(model):
-        if model.l1_ratios is None or isinstance(model.l1_ratios, str):
-            penalty = node.get("params", {}).get("penalty")
-            model.l1_ratios = (1.0,) if penalty == "l1" else (0.0,)
-        if model.use_legacy_attributes == "warn":
-            model.use_legacy_attributes = True
     for alpha, c in (("alpha_", "C_"), ("alphas_", "Cs_")):
         c = running_attribute_name(model, c) or c
         if not hasattr(model, c) and hasattr(model, alpha):
