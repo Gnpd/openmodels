@@ -13,14 +13,23 @@ a value type, and they form one sequence. A cooperative `super()._after_load()` 
 hide the order again, the thing the MRO test makes visible for handlers.
 """
 
+import re
 import warnings
 from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
 
 import numpy as np
+import sklearn
+from scipy.special import expit  # type: ignore
 from sklearn.base import BaseEstimator
+from sklearn.calibration import CalibratedClassifierCV
 from sklearn.compose import ColumnTransformer
-from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
+from sklearn.decomposition import SparseCoder
+from sklearn.discriminant_analysis import (
+    LinearDiscriminantAnalysis,
+    QuadraticDiscriminantAnalysis,
+)
 from sklearn.ensemble import (
+    GradientBoostingClassifier,
     HistGradientBoostingClassifier,
     HistGradientBoostingRegressor,
 )
@@ -30,7 +39,13 @@ from sklearn.ensemble._gb import BaseGradientBoosting
 # class's _validate_limit is identical across TESTED_VERSIONS; see
 # rebuild_iterative_imputer_state.
 from sklearn.impute._iterative import IterativeImputer, _ImputerTriplet
-from sklearn.linear_model import LogisticRegressionCV
+from sklearn.frozen import FrozenEstimator
+from sklearn.linear_model import (
+    LogisticRegression,
+    LogisticRegressionCV,
+    RidgeClassifier,
+    RidgeClassifierCV,
+)
 from sklearn.linear_model._glm.glm import _GeneralizedLinearRegressor
 from sklearn.metrics import check_scoring
 from sklearn.metrics._scorer import _MultimetricScorer
@@ -45,6 +60,7 @@ from sklearn.neighbors import BallTree, KDTree, KernelDensity
 # see rebuild_neighbors_tree.
 from sklearn.neighbors._base import NeighborsBase
 from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptron
+from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, SplineTransformer
 from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
 from sklearn.svm._base import BaseLibSVM
@@ -168,17 +184,24 @@ def _uses_alphas(model: LogisticRegressionCV) -> bool:
     return "alphas" in model.get_params(deep=False)
 
 
-def running_attribute_name(model: BaseEstimator, name: str) -> str:
+def running_attribute_name(model: BaseEstimator, name: str) -> Optional[str]:
     """
-    What the running scikit-learn calls the attribute a file calls `name`. Used while the
-    attributes are set, before the hooks.
+    What the running scikit-learn calls the attribute a file calls `name`, or None if it
+    computes it instead. Used while the attributes are set, before the hooks.
 
     `LogisticRegressionCV`'s `C_` and `Cs_` became read-only properties over `_C_` and `_Cs_`
     in scikit-learn 1.10: setting them fails there, and before it the private ones are unknown.
+
+    `RidgeClassifier`'s and `RidgeClassifierCV`'s `classes_` and `SparseCoder`'s `n_components_`
+    and `n_features_in_` were read-only properties before 1.8 and are set by `fit` from it on.
     """
     if isinstance(model, LogisticRegressionCV) and name in ("C_", "Cs_", "_C_", "_Cs_"):
         public = name.lstrip("_")
         return f"_{public}" if _uses_alphas(model) else public
+    if isinstance(
+        model, (RidgeClassifier, RidgeClassifierCV, SparseCoder)
+    ) and isinstance(getattr(type(model), name, None), property):
+        return None
     return name
 
 
@@ -212,11 +235,185 @@ def migrate_logistic_regression_cv(
         if model.use_legacy_attributes == "warn":
             model.use_legacy_attributes = True
     for alpha, c in (("alpha_", "C_"), ("alphas_", "Cs_")):
-        c = running_attribute_name(model, c)
+        c = running_attribute_name(model, c) or c
         if not hasattr(model, c) and hasattr(model, alpha):
             setattr(model, c, _reciprocal(getattr(model, alpha)))
         elif _uses_alphas(model) and hasattr(model, c) and not hasattr(model, alpha):
             setattr(model, alpha, _reciprocal(getattr(model, c)))
+
+
+def default_ridge_classifier_classes(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    `RidgeClassifier*.classes_`, which `predict` reads, in files from before scikit-learn 1.8:
+    it was a property over the label binarizer's, so it wasn't saved. From 1.8 `fit` sets it
+    to that very array.
+    """
+    if (
+        isinstance(model, (RidgeClassifier, RidgeClassifierCV))
+        and hasattr(model, "_label_binarizer")
+        and not hasattr(model, "classes_")
+    ):
+        model.classes_ = model._label_binarizer.classes_
+
+
+def refuse_removed_multi_class(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    scikit-learn 1.8 removed `LogisticRegression`'s (and `LogisticRegressionCV`'s) `multi_class`
+    param: `predict_proba` is now always the sigmoid for 2 classes and the softmax for more.
+    A model fitted the other way, one-vs-rest on more than 2 classes ("ovr", or liblinear by
+    default) or "multinomial" on 2, would silently give other probabilities, so it's refused.
+    """
+    if (
+        not isinstance(model, LogisticRegression)
+        or not hasattr(model, "classes_")
+        or "multi_class" in model.get_params(deep=False)
+    ):
+        return
+    multi_class = node.get("params", {}).get("multi_class")
+    if multi_class is None:  # saved with scikit-learn 1.8 or later
+        return
+    two_classes = len(model.classes_) <= 2
+    one_vs_rest = multi_class in ("ovr", "warn") or (
+        multi_class in ("auto", "deprecated")
+        and (two_classes or model.solver == "liblinear")
+    )
+    if one_vs_rest == two_classes:
+        return
+    fitted = (
+        "one-vs-rest on more than 2 classes"
+        if one_vs_rest
+        else "with multi_class='multinomial' on 2 classes"
+    )
+    raise DeserializationError(
+        f"This {type(model).__name__} was fitted {fitted}, with a scikit-learn version older "
+        f"than 1.8. scikit-learn {sklearn.__version__} removed multi_class and would compute "
+        "other probabilities from it. Load it with scikit-learn < 1.8, or fit it again (for "
+        "one-vs-rest, with OneVsRestClassifier(LogisticRegression()))."
+    )
+
+
+# Classifiers whose decision_function is exactly the logit of predict_proba (2 classes) or its
+# multinomial logit (more). GradientBoostingClassifier only with its default loss.
+_DECISION_IS_LOGIT = (
+    GradientBoostingClassifier,
+    HistGradientBoostingClassifier,
+    LinearDiscriminantAnalysis,
+    LogisticRegression,
+    LogisticRegressionCV,
+    QuadraticDiscriminantAnalysis,
+)
+
+
+def _decision_is_logit(estimator: Any) -> bool:
+    """Whether `estimator`, or the one it delegates to, is one of `_DECISION_IS_LOGIT`."""
+    while True:
+        if isinstance(estimator, Pipeline):
+            estimator = estimator.steps[-1][1]
+        elif isinstance(estimator, BaseSearchCV):
+            estimator = estimator.best_estimator_
+        elif isinstance(estimator, FrozenEstimator):
+            estimator = estimator.estimator
+        else:
+            break
+    return type(estimator) in _DECISION_IS_LOGIT and (
+        not isinstance(estimator, GradientBoostingClassifier)
+        or estimator.loss == "log_loss"
+    )
+
+
+def _saturates_before_clipping(calibrator: Any) -> bool:
+    """
+    Whether a sigmoid or temperature calibrator gives 0 or 1 (within 1e-4) at the largest logit
+    scikit-learn 1.10 feeds it. 1.10 clips probabilities to [eps, 1 - eps] before taking logits;
+    a decision function isn't clipped. With a very overconfident base estimator the calibrator's
+    slope is small, and the clipping itself changes the result.
+    """
+    largest = -np.log(np.finfo(np.float64).eps)
+    if hasattr(calibrator, "beta_"):  # _TemperatureScaling
+        slope, intercept = calibrator.beta_, 0.0
+    else:  # _SigmoidCalibration
+        slope, intercept = calibrator.a_, calibrator.b_
+    ends = expit(np.array([-largest, largest]) * slope + intercept)
+    return bool(np.all(np.minimum(ends, 1 - ends) <= 1e-4))
+
+
+def _same_calibration_scale(calibrated: Any) -> bool:
+    """
+    Whether a fitted classifier and calibrator pair (`_CalibratedClassifier`) gives the same
+    probabilities before and from scikit-learn 1.10, clipping aside (see
+    `_saturates_before_clipping`). Before, calibrators read `decision_function`
+    if the classifier has it, else `predict_proba`, as is. From 1.10 they read `predict_proba`
+    first, turned into logits unless the method is isotonic.
+    """
+    estimator, method = calibrated.estimator, calibrated.method
+    if not hasattr(estimator, "predict_proba"):
+        return True  # both read decision_function
+    has_decision = hasattr(estimator, "decision_function")
+    if method == "isotonic":
+        return not has_decision  # else another scale
+    two_classes = len(calibrated.classes) <= 2
+    if method == "sigmoid":
+        # Per-class logits: a decision function is that only for 2 classes.
+        return has_decision and two_classes and _decision_is_logit(estimator)
+    # Temperature. Both take multinomial logits of probabilities; a 2-class decision function
+    # is scaled differently.
+    return not has_decision or (not two_classes and _decision_is_logit(estimator))
+
+
+def _clipping_may_change(calibrated: Any) -> bool:
+    """Whether 1.10's clipping can change a pair that `_same_calibration_scale` accepts."""
+    return (
+        hasattr(calibrated.estimator, "predict_proba")
+        and calibrated.method != "isotonic"
+        and not all(map(_saturates_before_clipping, calibrated.calibrators))
+    )
+
+
+def _is_from_1_10(version: Optional[str]) -> Optional[bool]:
+    """Whether a scikit-learn version is 1.10 or later; None if it isn't a version."""
+    match = re.match(r"(\d+)\.(\d+)", version or "")
+    return None if match is None else (int(match[1]), int(match[2])) >= (1, 10)
+
+
+def refuse_changed_calibration(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    scikit-learn 1.10 changed what `CalibratedClassifierCV`'s calibrators read (see
+    `_same_calibration_scale`). A calibrator only works on the scale it was fitted on, so a
+    model from the other side of 1.10 that would silently give other probabilities is refused.
+    One that could only differ where its classifier is certain (a probability within 2e-16 of 0
+    or 1) loads with a warning.
+    """
+    if not isinstance(model, CalibratedClassifierCV) or not hasattr(
+        model, "calibrated_classifiers_"
+    ):
+        return
+    file_version = serializer._file_sklearn_version
+    from_1_10 = _is_from_1_10(file_version)
+    if from_1_10 is None or from_1_10 == _is_from_1_10(sklearn.__version__):
+        return
+    if all(map(_same_calibration_scale, model.calibrated_classifiers_)):
+        if any(map(_clipping_may_change, model.calibrated_classifiers_)):
+            warnings.warn(
+                f"This CalibratedClassifierCV was saved with scikit-learn {file_version}. "
+                "scikit-learn 1.10 changed how extreme scores are calibrated: where its "
+                "classifier is certain (probabilities of 0 or 1), the calibrated "
+                f"probabilities can differ with scikit-learn {sklearn.__version__}. Fit it "
+                "again to avoid this.",
+                UserWarning,
+            )
+        return
+    raise DeserializationError(
+        f"This CalibratedClassifierCV was saved with scikit-learn {file_version} and would give "
+        f"other probabilities with scikit-learn {sklearn.__version__}: 1.10 changed what its "
+        "calibrators read from the classifier. Load it with scikit-learn "
+        f"{'>=' if from_1_10 else '<'} 1.10, or fit it again."
+    )
 
 
 # ==== Derived attributes ====
@@ -583,6 +780,9 @@ POST_LOAD_HOOKS: Tuple[LoadHook, ...] = (
     check_feature_widths,  # before anything reads n_features_in_
     default_tree_categorical_state,
     migrate_logistic_regression_cv,
+    default_ridge_classifier_classes,
+    refuse_removed_multi_class,
+    refuse_changed_calibration,
     *DERIVED_ATTRIBUTE_REBUILDS,
     check_fitted_state,  # needs _loss from the rebuilds
     check_mlp_optimizer,

@@ -106,6 +106,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User `metadata` can't set `inputs`, `verification` or `fingerprint`, which openmodels writes
   and reads itself: they raise `SerializationError` naming the argument to use (`input_example`
   / `feature_names`, `verify`). A non-dict `metadata` raises it too
+- Two kinds of model that another scikit-learn version silently gives other probabilities now
+  raise `DeserializationError` on load, saying which version to use:
+  - a `CalibratedClassifierCV` from the other side of scikit-learn 1.10, which changed what its
+    calibrators read, unless its classifier and method give the same result either way
+    (classifiers without `predict_proba`, and others). Where only extreme scores can differ, it
+    loads with a warning;
+  - a `LogisticRegression` or `LogisticRegressionCV` from before scikit-learn 1.8, which removed
+    `multi_class`, fitted one-vs-rest on more than 2 classes (`multi_class="ovr"`, or
+    `solver="liblinear"`), or with `multi_class="multinomial"` on 2.
 
 ### Fixed
 
@@ -122,6 +131,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `alpha_` and `alphas_` are derived from them, and back for a 1.10 file loaded on an older
   version. `C_` and `Cs_` also survive saving and loading on 1.10, and the `l1_ratios=None`
   default of scikit-learn 1.7 and earlier, with which 1.10 can't predict, is converted.
+- `RidgeClassifier` and `RidgeClassifierCV` files load and predict across scikit-learn 1.8, which
+  made `classes_` a plain attribute: older files failed on `predict` from 1.8 on, and newer ones
+  failed to load before it, as `SparseCoder` files did. `openmodels.signature` also reports the
+  classes of files saved before 1.8.
 - A `SplineTransformer` fitted on data with a constant feature can be loaded. It failed with
   `Invalid BSpline in the model file: Need at least two internal knots`.
 

@@ -194,6 +194,12 @@ def _outputs(doc: Dict[str, Any], serializer: Any) -> Dict[str, Any]:
         outputs["task"] = task
     for node in chain:
         attributes = node.get("attributes")
+        if isinstance(attributes, dict) and "classes_" not in attributes:
+            # RidgeClassifier before scikit-learn 1.8: a property over its label binarizer's.
+            binarizer = attributes.get("_label_binarizer")
+            attributes = (
+                binarizer.get("attributes") if isinstance(binarizer, dict) else None
+            )
         if isinstance(attributes, dict) and "classes_" in attributes:
             labels = _labels(attributes["classes_"])
             if labels is not None:
