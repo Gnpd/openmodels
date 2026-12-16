@@ -153,6 +153,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   made `classes_` a plain attribute: older files failed on `predict` from 1.8 on, and newer ones
   failed to load before it, as `SparseCoder` files did. `openmodels.signature` also reports the
   classes of files saved before 1.8.
+- `openmodels.signature` reports the input width (`n_features`) of a `SparseCoder` file saved
+  before scikit-learn 1.8, alone or as a pipeline's first step: it's read from the `dictionary`
+  param, since `n_features_in_` was a property then and isn't stored.
 - More files load and predict on a scikit-learn version other than the one that saved them:
   - `SimpleImputer` and `IterativeImputer` from before 1.8 failed on `transform` from 1.8 on, and
     ones with a constant fill value from 1.8 on failed before it. An `IterativeImputer` with

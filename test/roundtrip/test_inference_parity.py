@@ -30,8 +30,10 @@ import numpy as np
 import pytest
 from scipy import sparse  # type: ignore
 from sklearn.base import is_classifier, is_regressor
+from sklearn.exceptions import NotFittedError
 from sklearn.linear_model import LogisticRegression
 from sklearn.utils import get_tags
+from sklearn.utils.validation import check_is_fitted
 
 import openmodels
 from openmodels.exceptions import SerializationError
@@ -317,7 +319,14 @@ def test_signature_derived_from_the_file_matches_the_model(name):
     pristine, data = _fitted(name, "dense")
     text = SerializationManager(SklearnSerializer()).serialize(pristine)
     sig = openmodels.signature(text)
-    assert sig["fitted"] is True, name
+    # As scikit-learn sees it: below 1.7 a stateless estimator (HashingVectorizer,
+    # FeatureHasher) isn't fitted after fit, so its file stores no fitted state.
+    try:
+        check_is_fitted(pristine)
+        fitted = True
+    except NotFittedError:
+        fitted = False
+    assert sig["fitted"] is fitted, name
     inputs, outputs = sig.get("inputs", {}), sig.get("outputs", {})
 
     n_features = getattr(pristine, "n_features_in_", None)
