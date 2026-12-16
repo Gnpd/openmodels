@@ -21,8 +21,6 @@ import numpy as np
 import pytest
 
 from test.third_party._harness import (
-    CHECKS,
-    CONVENTION_CHECKS,
     FORMATS,
     Gap,
     PackageSpec,
@@ -31,6 +29,7 @@ from test.third_party._harness import (
     discover_strict,
     estimator_cases,
     unclassified_methods,
+    unknown_gap_keys,
 )
 
 pytestmark = pytest.mark.filterwarnings("ignore")
@@ -113,9 +112,7 @@ def test_every_public_method_is_classified():
 
 @pytest.mark.parametrize("spec", SPECS, ids=lambda s: s.name)
 def test_known_gaps_are_real_cases(spec):
-    ids = {case.id for case in estimator_cases(spec)}
-    checks = set(CHECKS) | set(CONVENTION_CHECKS) | set(spec.calls)
-    bad = [key for key in spec.known_gaps if key[0] not in ids or key[1] not in checks]
+    bad = unknown_gap_keys(spec)
     assert not bad, f"known_gaps entries that match no case/check: {bad}"
 
 

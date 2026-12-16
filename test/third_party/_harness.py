@@ -14,8 +14,12 @@ Each failure is meant to be triaged into ``spec.known_gaps`` with an owner:
 - ``"openmodels"``: openmodels lacks support for a value type the package legitimately uses - add a
   handler in openmodels, with a regression test in the core suite.
 
-Known gaps are strict: once one passes, the test asks for the entry to be removed. A gap with a
-``match`` also fails the test when the check fails differently (e.g. a raw ``TypeError`` instead of
+Known gaps are strict where openmodels owns them: once one passes, the test asks for the entry to
+be removed. An upstream gap that passes (the package fixed it, e.g. in an unreleased version) skips
+the test instead, naming it, so the same list works with the package's release and its development
+version: remove the entry once a release has the fix. A gap may also name an estimator the
+installed version doesn't have yet, if ``spec.newer_estimators`` lists it. A gap with a ``match``
+also fails the test when the check fails differently (e.g. a raw ``TypeError`` instead of
 openmodels' ``SerializationError``).
 
 The first check, ``"roundtrip"``, saves and loads the fitted estimator. When it fails, nothing
@@ -115,6 +119,9 @@ class PackageSpec:
     # (estimator name, method) -> call, for estimators whose method needs other arguments.
     call_overrides: Dict[GapKey, Call] = field(default_factory=dict)
     known_gaps: Dict[GapKey, Gap] = field(default_factory=dict)
+    # Estimators known gaps may name although the installed version doesn't have them (added
+    # after the package's latest release): name -> when it was added, for the reader.
+    newer_estimators: Dict[str, str] = field(default_factory=dict)
     # A warning from `discover` matching this means part of the package was skipped (e.g. an
     # optional dependency is missing), so coverage would drop silently.
     skipped_warning: Optional[str] = None
@@ -178,6 +185,36 @@ def estimator_cases(spec: PackageSpec) -> List[Case]:
         for variant, factory in variants.items():
             cases.append(Case(name, cls, variant, factory))
     return cases
+
+
+def unknown_gap_keys(spec: PackageSpec) -> List[GapKey]:
+    """Known gaps that name no check, or no case of the installed version (an estimator listed
+    in ``spec.newer_estimators`` may be missing)."""
+    ids = {case.id for case in estimator_cases(spec)}
+    checks = set(CHECKS) | set(CONVENTION_CHECKS) | set(spec.calls)
+    return [
+        (name, check)
+        for name, check in spec.known_gaps
+        if check not in checks
+        or (name not in ids and name.split("-", 1)[0] not in spec.newer_estimators)
+    ]
+
+
+def _report_stale(case_id: str, stale: List[Tuple[str, Gap]]) -> None:
+    """Fail for known gaps openmodels owns that now pass."""
+    ours = [f"{check} ({gap})" for check, gap in stale if gap.owner == "openmodels"]
+    assert not ours, f"{case_id}: known_gaps entries now pass, remove them: {ours}"
+
+
+def _skip_if_fixed_upstream(case_id: str, stale: List[Tuple[str, Gap]]) -> None:
+    """Skip, naming them, when upstream gaps now pass: the installed version fixed them (a
+    development version, or a release the list doesn't know yet)."""
+    theirs = [f"{check} ({gap})" for check, gap in stale if gap.owner == "upstream"]
+    if theirs:
+        pytest.skip(
+            f"{case_id}: known gaps fixed upstream, remove them once a release has the "
+            f"fix: {theirs}"
+        )
 
 
 def unclassified_methods(spec: PackageSpec) -> Dict[str, List[str]]:
@@ -295,7 +332,7 @@ def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> N
     }
 
     failures: List[str] = []
-    stale: List[str] = []
+    stale: List[Tuple[str, Gap]] = []
     compared = 0
 
     def run(check: str, fn: Callable[[], Any]) -> Any:
@@ -316,7 +353,7 @@ def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> N
                 )
             return None
         if check in gaps:
-            stale.append(f"{check} ({gaps[check]})")
+            stale.append((check, gaps[check]))
         return result
 
     def report() -> None:
@@ -325,13 +362,12 @@ def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> N
         ), f"{case.id} [{format_name}] differs after loading:\n  " + "\n  ".join(
             failures
         )
-        assert (
-            not stale
-        ), f"{case.id}: known_gaps entries now pass, remove them: {stale}"
+        _report_stale(case.id, stale)
 
     loaded_pristine = run("roundtrip", lambda: roundtrip(spec, pristine, format_name))
     if loaded_pristine is None:  # Saving or loading failed: nothing to compare.
         report()
+        _skip_if_fixed_upstream(case.id, stale)
         return
 
     run("params", lambda: _assert_same_params(loaded_pristine, pristine))
@@ -351,6 +387,7 @@ def check_roundtrip_parity(spec: PackageSpec, case: Case, format_name: str) -> N
     assert (
         compared or not has_any
     ), f"{case.id}: no inference method returned a result to compare"
+    _skip_if_fixed_upstream(case.id, stale)
 
 
 # ==== the public checks (openmodels.utils.estimator_checks) ====
@@ -481,8 +518,9 @@ def check_conventions(spec: PackageSpec, case: Case) -> None:
             failures.append(
                 f"{check}: known gap {gap} is owned by {owner}, judging by: {detail[:300]}"
             )
-    stale = [f"{check} ({gap})" for check, gap in gaps.items() if check not in failed]
+    stale = [(check, gap) for check, gap in gaps.items() if check not in failed]
     assert (
         not failures
     ), f"{case.id} fails openmodels' public checks:\n  " + "\n  ".join(failures)
-    assert not stale, f"{case.id}: known_gaps entries now pass, remove them: {stale}"
+    _report_stale(case.id, stale)
+    _skip_if_fixed_upstream(case.id, stale)
