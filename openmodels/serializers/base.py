@@ -47,6 +47,10 @@ _BUILTIN_TYPES: Dict[str, type] = {
 }
 
 
+# The C type of functools.lru_cache wrappers (their pure-Python fallback is a function).
+_LRU_CACHE_WRAPPER: type = getattr(functools, "_lru_cache_wrapper", type(None))
+
+
 def _set_items(value: Union[set, frozenset]) -> List[Any]:
     """A set's elements in the order they're written: sorted, so the same set always gives
     the same file, or sorted by repr when the elements can't be compared (e.g. 1 and "x").
@@ -246,7 +250,17 @@ class SerializerMixin:
                     return handler(value, value_dtype)
                 return handler(value)
 
-        return value
+        # No type entry ("none", or a value with no types map): plain JSON data, as written.
+        if value_type is None or value_type == "none":
+            return value
+        if value_type == "NoneType" and value is None:
+            return None
+        # A tag no loader reads (a type this version doesn't know, a newer openmodels', or a
+        # crafted one): refused, not handed back as the raw data a model would then use.
+        raise DeserializationError(
+            f"Can't load a value of type {value_type!r}: no loader for it in this version "
+            f"of openmodels (got {type(value).__name__})"
+        )
 
     # --- Dict keys ---
     def _plain_key(self, key: Any) -> Any:
@@ -354,9 +368,14 @@ class SerializerMixin:
         return False
 
     def _is_function_object(self, obj: Any) -> bool:
-        """What a loaded function may be: a plain function, a builtin or a bound method
-        here; NumPy adds its ufuncs."""
-        return is_python_function(obj)
+        """What a loaded function may be: a plain function, a builtin or a bound method, a
+        `functools.lru_cache` wrapper, or a Cython function, here; NumPy adds its ufuncs,
+        SciPy its uarray and multi-ufunc functions."""
+        return (
+            is_python_function(obj)
+            or isinstance(obj, _LRU_CACHE_WRAPPER)
+            or type(obj).__name__ == "cython_function_or_method"
+        )
 
     def _function_module_candidates(self) -> Tuple[str, ...]:
         """Modules searched, in order, for a function without a `__module__` of its own:
@@ -385,7 +404,14 @@ class SerializerMixin:
 
     def _serialize_function(self, func: Callable) -> Dict[str, str]:
         """Serialize a Python function by its module and name. A function loading would
-        refuse (`_denied_functions`) is refused here already."""
+        refuse (`_denied_functions`) is refused here already, and so is a callable whose type
+        tag no loader reads back as a function (it would load as its reference dict)."""
+        tag = self._node_type(func) or type(func).__name__
+        if tag not in self._function_tags():
+            raise SerializationError(
+                f"Can't serialize {func!r}: callables of type {tag!r} can't be loaded back "
+                f"as functions"
+            )
         reference = function_reference(func, self._function_module_candidates())
         self._refuse_denied_at_save(func)
         return reference
@@ -448,7 +474,13 @@ class SerializerMixin:
         under the allowlist. A `partial`'s (or a scorer's) function must have one of them, so
         a file can't make it some other callable. NumPy adds its ufuncs and array functions.
         """
-        return {"function", "builtin_function_or_method", "method"}
+        return {
+            "function",
+            "builtin_function_or_method",
+            "method",
+            "_lru_cache_wrapper",
+            "cython_function_or_method",
+        }
 
     # --- Typed payloads: an object saved as a typed dict of its parts ---
     def _to_typed_payload(self, key: str, parts: Dict[str, Any]) -> Dict[str, Any]:
@@ -845,6 +877,10 @@ class SerializerMixin:
             # allowlist. NumPy adds "ufunc".
             ("builtin_function_or_method", self._deserialize_function),
             ("method", self._deserialize_function),
+            # functools.lru_cache wrappers (scipy.fft.next_fast_len) and Cython functions
+            # (scipy.special's): saved by name since 0.1, loaded as functions since 0.4.
+            ("_lru_cache_wrapper", self._deserialize_function),
+            ("cython_function_or_method", self._deserialize_function),
         ]
 
 

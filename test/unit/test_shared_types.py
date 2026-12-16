@@ -40,6 +40,8 @@ def test_function_tags_come_from_the_layers():
         "function",
         "builtin_function_or_method",
         "method",
+        "_lru_cache_wrapper",
+        "cython_function_or_method",
     }
     assert {"ufunc", "_ArrayFunctionDispatcher"} <= Shared()._function_tags()
 

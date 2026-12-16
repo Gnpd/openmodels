@@ -56,9 +56,8 @@ def test_legacy_scipy_dist_tag_calls_nothing(monkeypatch):
     calls = []
     monkeypatch.setattr(st, "describe", lambda *a, **k: calls.append(a))
     crafted = {"dist_name": "describe", "args": [[1, 2, 3]], "kwargs": {}}
-    assert (
-        SklearnSerializer().convert_from_serializable(crafted, "scipy_dist") == crafted
-    )
+    with pytest.raises(DeserializationError, match="'scipy_dist'"):
+        SklearnSerializer().convert_from_serializable(crafted, "scipy_dist")
     assert calls == []
 
 
