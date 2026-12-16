@@ -38,7 +38,7 @@ def _node_rows(nodes: np.ndarray) -> list:
     `tolist()` leaves them as arrays, which no format encodes. Rows stay tuples otherwise, so
     files from older layouts are written as before."""
     rows = nodes.tolist()
-    if any(nodes.dtype[name].shape for name in nodes.dtype.names):
+    if any(nodes.dtype[name].shape for name in nodes.dtype.names or ()):
         rows = [
             [v.tolist() if isinstance(v, np.ndarray) else v for v in row]
             for row in rows
@@ -68,7 +68,7 @@ def _to_running_layout(nodes: np.ndarray) -> np.ndarray:
     Shared fields are cast as scikit-learn casts a compatible layout (`same_kind`: another
     bitness or byte order). Any other difference, or a field that doesn't cast so, is left to
     scikit-learn's own layout check in `Tree.__setstate__`."""
-    names = set(nodes.dtype.names)
+    names = set(nodes.dtype.names or ())
     running = [name for name in NODE_DTYPE.names if name]
     added, dropped = set(running) - names, names - set(running)
     if (added, dropped) not in (

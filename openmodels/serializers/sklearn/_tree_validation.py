@@ -30,8 +30,9 @@ All checks are vectorized: loading a large forest stays fast.
 """
 
 import functools
+import math
 import numbers
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, NoReturn, Optional, Tuple
 
 import numpy as np
 from sklearn.compose import ColumnTransformer
@@ -57,7 +58,7 @@ _TREE_LEAF = -1
 _CORRUPT = "the file is corrupt or was crafted"
 
 
-def _fail(message: str) -> None:
+def _fail(message: str) -> NoReturn:
     raise DeserializationError(f"{message}; {_CORRUPT}.")
 
 
@@ -484,40 +485,10 @@ def _validate_ensemble(model: BaseEnsemble) -> None:
     width = _n_features_in(model)
 
     if isinstance(model, IsolationForest):
-        # Each tree sees X[:, features], or all of X when _max_features equals X's width.
-        max_features = _as_int(
-            getattr(model, "_max_features", None), "IsolationForest._max_features"
-        )
-        if not 1 <= max_features <= width:
-            _fail(
-                f"IsolationForest._max_features is {max_features}, must be in [1, {width}]"
-            )
-        for est in flat:
-            if _sub_estimator_width(est, model) != max_features:
-                _fail(
-                    f"IsolationForest has a tree with {getattr(est, 'n_features_in_', None)} "
-                    f"features, but _max_features is {max_features}"
-                )
+        _validate_isolation_forest_width(model, flat, width)
 
     if isinstance(model, BaseBagging):
-        features_list = getattr(model, "estimators_features_", None)
-        for est, features in zip(flat, [] if features_list is None else features_list):
-            features = np.asarray(features)
-            if features.ndim != 1 or not np.issubdtype(features.dtype, np.integer):
-                _fail(
-                    f"{type(model).__name__}.estimators_features_ must be 1-D int arrays"
-                )
-            if ((features < 0) | (features >= width)).any():
-                _fail(
-                    f"{type(model).__name__}.estimators_features_ indexes features outside "
-                    f"[0, {width})"
-                )
-            sub_width = _sub_estimator_width(est, model)
-            if sub_width is not None and sub_width != features.shape[0]:
-                _fail(
-                    f"{type(model).__name__} has a sub-estimator with {sub_width} features "
-                    f"trained on {features.shape[0]} selected features"
-                )
+        _validate_bagging_features(model, flat, width)
     elif isinstance(model, (BaseForest, BaseGradientBoosting)):
         # These validate X against their own n_features_in_ and call the trees with
         # check_input=False (or read tree_ directly, in gradient boosting's predict_stages).
@@ -533,12 +504,50 @@ def _validate_ensemble(model: BaseEnsemble) -> None:
         _validate_categorical_state(model, trees, width)
 
 
+def _validate_isolation_forest_width(
+    model: IsolationForest, flat: List[Any], width: int
+) -> None:
+    # Each tree sees X[:, features], or all of X when _max_features equals X's width.
+    max_features = _as_int(
+        getattr(model, "_max_features", None), "IsolationForest._max_features"
+    )
+    if not 1 <= max_features <= width:
+        _fail(
+            f"IsolationForest._max_features is {max_features}, must be in [1, {width}]"
+        )
+    for est in flat:
+        if _sub_estimator_width(est, model) != max_features:
+            _fail(
+                f"IsolationForest has a tree with {getattr(est, 'n_features_in_', None)} "
+                f"features, but _max_features is {max_features}"
+            )
+
+
+def _validate_bagging_features(model: BaseBagging, flat: List[Any], width: int) -> None:
+    features_list = getattr(model, "estimators_features_", None)
+    for est, features in zip(flat, [] if features_list is None else features_list):
+        features = np.asarray(features)
+        if features.ndim != 1 or not np.issubdtype(features.dtype, np.integer):
+            _fail(f"{type(model).__name__}.estimators_features_ must be 1-D int arrays")
+        if ((features < 0) | (features >= width)).any():
+            _fail(
+                f"{type(model).__name__}.estimators_features_ indexes features outside "
+                f"[0, {width})"
+            )
+        sub_width = _sub_estimator_width(est, model)
+        if sub_width is not None and sub_width != features.shape[0]:
+            _fail(
+                f"{type(model).__name__} has a sub-estimator with {sub_width} features "
+                f"trained on {features.shape[0]} selected features"
+            )
+
+
 def _is_nan(value: Any) -> bool:
     """scikit-learn's private `is_scalar_nan`: a real number that is NaN."""
     return (
         isinstance(value, numbers.Real)
         and not isinstance(value, (bool, np.bool_))
-        and bool(np.isnan(value))
+        and math.isnan(value)
     )
 
 
@@ -618,10 +627,8 @@ def _validate_categorical_state(model: Any, trees: List[Tree], width: int) -> No
                 f"{name}.is_categorical_ must be None or a boolean mask of its {width} "
                 f"features with a True"
             )
-        expected = getattr(model, "_categorical_counts", None)
-        if expected is None:
-            expected = np.asarray(trees[0]._n_categories)
-        expected = np.asarray(expected)
+        counts = getattr(model, "_categorical_counts", None)
+        expected = np.asarray(trees[0]._n_categories if counts is None else counts)
         if expected.shape != (width,) or not np.array_equal(
             expected >= 0, is_categorical
         ):
