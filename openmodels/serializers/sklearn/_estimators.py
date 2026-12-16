@@ -38,7 +38,7 @@ try:  # CalibratedClassifierCV(method="temperature"), scikit-learn >= 1.8
 except ImportError:
     pass
 
-TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
+TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1", "1.10.0"]
 
 NOT_SUPPORTED_ESTIMATORS: list[str] = [
     # Regressors: all regressors work!! Hurray!

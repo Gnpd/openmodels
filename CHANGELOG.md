@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **scikit-learn 1.10 support**: tested on 1.6.1, 1.7.2, 1.8.0, 1.9.1 and 1.10.0. openmodels
+  now requires `scikit-learn>=1.6.0,<1.11` (was `<1.10` in 0.3.1): each new minor version is
+  allowed once it's tested. Trees with categorical splits (`categorical_features` on
+  decision trees, extra trees, random and extra-trees forests) save and load in every format,
+  with their encoder state; their categorical state is validated on load like the rest of a
+  tree. Files from before 1.10 load on 1.10, and numerical-only trees from 1.10 load on older
+  versions; a tree with categorical splits needs 1.10 or later. See `docs/format.md` for the
+  `Tree` fields and "Loading across scikit-learn versions" (`docs/supported_models.md`) for
+  what loads where
 - **`openmodels predict MODEL DATA`**: runs a model on a data file from the shell. Loads it as
   `verify` does (fingerprint checked, verification rows rerun; `--no-verify` skips the rows),
   checks the data against its signature first (`--no-check` skips it; columns only in another

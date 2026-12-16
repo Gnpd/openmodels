@@ -12,7 +12,7 @@ import numpy as np
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
-# An MLP optimizer's fields, by class: what `vars()` holds on scikit-learn 1.6.1-1.9.1. "number"
+# An MLP optimizer's fields, by class: what `vars()` holds on scikit-learn 1.6.1-1.10.0. "number"
 # is a finite real number, "count" an integer >= 0, "arrays" a list of float arrays (one per
 # weight and bias, checked against the model in `_check_mlp_optimizer`). `init` are the
 # constructor's arguments; the rest are set after construction.

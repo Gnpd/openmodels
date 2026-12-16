@@ -248,10 +248,15 @@ OpenModels is tested against the following scikit-learn versions via the on-dema
 | 1.7.2 | ✅ Tested |
 | 1.8.0 | ✅ Tested |
 | 1.9.1 | ✅ Tested |
-| 1.10 | ❌ Not supported yet: installing OpenModels keeps scikit-learn below 1.10 |
+| 1.10.0 | ✅ Tested |
 
 Each version is tested with the newest NumPy and SciPy it allows. The oldest supported
 combination is also tested: Python 3.11, scikit-learn 1.6.1, NumPy 1.23.2 and SciPy 1.9.3.
+
+Files load on the scikit-learn version they were saved with and on any newer one: files saved
+with 1.6, 1.9 and 1.10 are loaded on every tested version. Loading on an older version than the
+file's is best effort, as scikit-learn itself doesn't support it. See
+[Loading across scikit-learn versions](https://gnpd.github.io/openmodels/supported_models.html#loading-across-scikit-learn-versions).
 
 Avoid SciPy 1.9.2: its `scipy.linalg.eigh` can corrupt memory and crash Python, which affects
 scikit-learn's `KernelPCA` itself, with or without OpenModels. 1.9.3 fixes it.

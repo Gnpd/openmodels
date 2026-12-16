@@ -8,7 +8,7 @@ from sklearn.metrics._scorer import _CurveScorer, _Scorer
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.serializers.sklearn.mixins._base import SklearnTypeMixin
 
-# What a scorer (make_scorer(...), get_scorer(name)) holds on scikit-learn 1.6.1-1.9.1. The
+# What a scorer (make_scorer(...), get_scorer(name)) holds on scikit-learn 1.6.1-1.10.0. The
 # first four are saved; 1.6/1.7's _deprecation_msg is only the text of a warning for deprecated
 # scorer names, so it isn't. Anything else (e.g. _metadata_request from set_score_request) would
 # be lost, so such a scorer is refused at save.

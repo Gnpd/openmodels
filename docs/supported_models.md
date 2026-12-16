@@ -1,8 +1,30 @@
 # Supported Models
 
 OpenModels supports **every** scikit-learn estimator, out of the box. The library has been
-tested against scikit-learn versions **1.6.1**, **1.7.2**, **1.8.0**, and **1.9.1**.
-scikit-learn 1.10 isn't supported yet, so installing OpenModels keeps scikit-learn below 1.10.
+tested against scikit-learn versions **1.6.1**, **1.7.2**, **1.8.0**, **1.9.1**, and **1.10.0**.
+
+## Loading across scikit-learn versions
+
+A file records the scikit-learn version it was saved with, and loading it on another version
+warns. What to expect:
+
+- **On a newer version** (a file from 1.6 loaded on 1.10): supported. openmodels follows
+  scikit-learn's renames and removals (`LogisticRegressionCV.C_` to `alpha_`, the 1.10 tree
+  node layout, ...), and its tests load files saved with 1.6, 1.9 and 1.10 on every tested
+  version and compare their outputs with those recorded at save time.
+- **On an older version** (a file from 1.10 loaded on 1.9): best effort, as in scikit-learn
+  itself. What the older version can represent loads; a param it doesn't take (1.10's
+  `LogisticRegression(alpha=...)`) is dropped with a warning: the model may predict as saved,
+  but `get_params()` doesn't show the param and fitting it again can fail or differ.
+- **Refused**, with a `DeserializationError` naming the reason, where the model would silently
+  give other results:
+  - a tree with categorical splits (`categorical_features`, scikit-learn 1.10) below 1.10;
+  - a `LogisticRegression` or `LogisticRegressionCV` from 1.7 or earlier whose probabilities
+    1.8 changed (one-vs-rest on 3+ classes, multinomial on 2), on 1.8 or later;
+  - a `CalibratedClassifierCV` whose probabilities 1.10's calibration change would alter, across
+    1.10 in either direction.
+
+Load such files with the version they were saved with, or fit the model again.
 
 ## scikit-learn
 
