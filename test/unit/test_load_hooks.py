@@ -4,10 +4,16 @@ The order is one tuple in `_load_hooks.py`; these tests pin it, the way `test_ha
 pins the save order, and check that each hook leaves estimators it isn't about alone.
 """
 
+import inspect
+import warnings
+
 import numpy as np
 import pytest
+from scipy.sparse import csr_matrix
 from sklearn.ensemble import GradientBoostingRegressor
-from sklearn.linear_model import LinearRegression
+from sklearn.linear_model import LinearRegression, LogisticRegressionCV
+from sklearn.multioutput import RegressorChain
+from sklearn.svm import SVC, SVR
 
 from openmodels.serializers.sklearn import _load_hooks
 from openmodels.serializers.sklearn._load_hooks import (
@@ -26,6 +32,9 @@ def test_post_load_order():
         "default_tree_categorical_state",
         "migrate_logistic_regression_cv",
         "default_ridge_classifier_classes",
+        "default_simple_imputer_fill_dtype",
+        "default_svm_effective_probability",
+        "default_sparse_coder_shape",
         "refuse_removed_multi_class",
         "refuse_changed_calibration",
         "rebuild_hist_gradient_boosting_state",
@@ -75,3 +84,82 @@ def test_gradient_boosting_rng_is_the_global_one_again():
     del model._rng
     _load_hooks.rebuild_gradient_boosting_state(SklearnSerializer(), model, {})
     assert model._rng is np.random.mtrand._rand
+
+
+@pytest.mark.parametrize(
+    "cls, name, placeholder, meaning",
+    [
+        (SVC, "probability", "deprecated", False),
+        (LogisticRegressionCV, "scoring", "warn", None),
+    ],
+)
+def test_placeholder_default_of_a_newer_version(cls, name, placeholder, meaning):
+    """scikit-learn's "this param is deprecated" defaults mean nothing to an older version: it
+    would take "deprecated" as a true `probability`."""
+    params = {name: placeholder}
+    _load_hooks.migrate_params(cls, dict(params), params)
+    default = inspect.signature(cls).parameters[name].default
+    assert params[name] == (placeholder if default == placeholder else meaning)
+
+
+@pytest.mark.parametrize(
+    "stored, name, valid_names, expected",
+    [
+        # Up to 1.6 only base_estimator, in 1.7 and 1.8 both, from 1.9 only estimator.
+        ({"base_estimator": {}}, "base_estimator", ["estimator"], "estimator"),
+        ({"estimator": {}}, "estimator", ["base_estimator"], "base_estimator"),
+        (
+            {"base_estimator": {}, "estimator": None},
+            "base_estimator",
+            ["estimator"],
+            "estimator",
+        ),
+        # Not set: "deprecated" mustn't replace the one that is.
+        (
+            {"base_estimator": "deprecated", "estimator": {}},
+            "base_estimator",
+            ["estimator"],
+            "base_estimator",
+        ),
+        (
+            {"base_estimator": {}},
+            "base_estimator",
+            ["base_estimator"],
+            "base_estimator",
+        ),
+        ({"alpha": 1.0}, "alpha", ["estimator"], "alpha"),
+    ],
+)
+def test_chain_base_estimator_is_renamed(stored, name, valid_names, expected):
+    assert _load_hooks.running_param_name(valid_names, stored, name) == expected
+
+
+def test_older_regressor_chain_loads():
+    model = RegressorChain(LinearRegression()).fit(np.eye(3), np.eye(3)[:, :2])
+    data = SklearnSerializer().serialize(model)
+    names = inspect.signature(RegressorChain.__init__).parameters
+    if "estimator" in names:  # as 1.6 saved it
+        for part in ("params", "param_types", "param_dtypes"):
+            saved = data[part]
+            saved.pop("base_estimator", None)
+            if "estimator" in saved:
+                saved["base_estimator"] = saved.pop("estimator")
+    loaded = SklearnSerializer().deserialize(data)
+    np.testing.assert_allclose(loaded.predict(np.eye(3)), model.predict(np.eye(3)))
+
+
+@pytest.mark.parametrize("probability", [True, False])
+def test_older_sparse_svm_predicts(probability):
+    """Files from before 1.9 have no `_effective_probability`."""
+    X = csr_matrix(np.random.RandomState(0).rand(30, 3))
+    y = np.arange(30) % 2
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # probability is deprecated from 1.9
+        svc = SVC(probability=probability, random_state=0).fit(X, y)
+    for model in (svc, SVR().fit(X, y)):
+        data = SklearnSerializer().serialize(model)
+        data["attributes"].pop("_effective_probability", None)
+        loaded = SklearnSerializer().deserialize(data)
+        np.testing.assert_allclose(loaded.predict(X), model.predict(X))
+        if model is svc and probability:
+            np.testing.assert_allclose(loaded.predict_proba(X), svc.predict_proba(X))

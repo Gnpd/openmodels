@@ -64,8 +64,9 @@ from openmodels.serializers.sklearn._estimators import (  # noqa: F401 (re-expor
 from openmodels.serializers.sklearn._load_hooks import (
     NEIGHBORS_TREE_INPUTS,
     POST_LOAD_HOOKS,
-    migrate_logistic_regression_params,
+    migrate_params,
     running_attribute_name,
+    running_param_name,
 )
 from openmodels.protocols import ModelSerializer
 from openmodels.serializers._metadata import (  # noqa: F401 (re-export, see below)
@@ -800,16 +801,17 @@ class SklearnSerializer(
         reconstructed_params = {}
         for param_name, param_value in params.items():
             # Only include params that are valid constructor arguments
-            if param_name not in valid_args:
+            running_name = running_param_name(valid_args, params, param_name)
+            if running_name not in valid_args:
                 continue
             param_type = param_types.get(param_name)
             param_dtype = param_dtypes.get(param_name) or None
-            reconstructed_params[param_name] = _restore_tuple_param(
+            reconstructed_params[running_name] = _restore_tuple_param(
                 estimator_cls,
-                param_name,
+                running_name,
                 self.convert_from_serializable(param_value, param_type, param_dtype),
             )
-        migrate_logistic_regression_params(estimator_cls, params, reconstructed_params)
+        migrate_params(estimator_cls, params, reconstructed_params)
         model = estimator_cls(**reconstructed_params)
 
         if "attributes" not in data:

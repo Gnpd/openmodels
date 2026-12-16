@@ -12,14 +12,14 @@ Why a tuple and not mixin methods: these hooks are keyed on the estimator being 
 a value type, and they form one sequence. A cooperative `super()._after_load()` chain would
 hide the order again, the thing the MRO test makes visible for handlers.
 
-`migrate_logistic_regression_params` is the exception: it runs before the estimator is built,
-since hooks only run on fitted ones and params matter to an unfitted one too.
+`running_param_name` and `migrate_params` are the exception: they run before the estimator is
+built, since hooks only run on fitted ones and params matter to an unfitted one too.
 """
 
 import inspect
 import re
 import warnings
-from typing import TYPE_CHECKING, Any, Callable, Dict, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Callable, Container, Dict, Optional, Tuple
 
 import numpy as np
 import sklearn
@@ -38,6 +38,8 @@ from sklearn.ensemble import (
     HistGradientBoostingRegressor,
 )
 from sklearn.ensemble._gb import BaseGradientBoosting
+
+from sklearn.impute import SimpleImputer
 
 # Private module: importing from sklearn.impute needs the experimental flag before 1.10. The
 # class's _validate_limit is identical across TESTED_VERSIONS; see
@@ -67,6 +69,7 @@ from sklearn.neural_network._multilayer_perceptron import BaseMultilayerPerceptr
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, OrdinalEncoder, SplineTransformer
 from sklearn.semi_supervised._label_propagation import BaseLabelPropagation
+from sklearn.svm import SVC, NuSVC
 from sklearn.svm._base import BaseLibSVM
 from sklearn.tree._classes import BaseDecisionTree
 
@@ -76,6 +79,17 @@ from openmodels.serializers.sklearn._tree_validation import validate_feature_wid
 
 if TYPE_CHECKING:  # only for annotations: the serializer module imports this one
     from openmodels.serializers.sklearn.sklearn_serializer import SklearnSerializer
+
+
+def _version_is_from(version: Optional[str], major: int, minor: int) -> Optional[bool]:
+    """Whether a scikit-learn version is `major.minor` or later; None if it isn't a version."""
+    match = re.match(r"(\d+)\.(\d+)", version or "")
+    return None if match is None else (int(match[1]), int(match[2])) >= (major, minor)
+
+
+def _running_is_from(major: int, minor: int) -> bool:
+    return bool(_version_is_from(sklearn.__version__, major, minor))
+
 
 LoadHook = Callable[["SklearnSerializer", BaseEstimator, Dict[str, Any]], None]
 
@@ -91,13 +105,58 @@ NEIGHBORS_TREE_INPUTS = (
 # ==== Params, before the estimator is built ====
 
 
+def running_param_name(
+    valid_names: Container[str], stored: Dict[str, Any], name: str
+) -> str:
+    """
+    What the running scikit-learn calls the param a file calls `name`, for a class that takes
+    `valid_names`.
+
+    `ClassifierChain`'s and `RegressorChain`'s `base_estimator` (up to 1.8) is `estimator` (from
+    1.7). 1.7 and 1.8 have both, one of them unset: then only the one that's set moves.
+    """
+    other = {"base_estimator": "estimator", "estimator": "base_estimator"}.get(name)
+    if other is None or name in valid_names or other not in valid_names:
+        return name
+    if stored[name] is None or stored[name] == "deprecated":
+        return name
+    return other
+
+
+def migrate_params(cls: type, stored: Dict[str, Any], params: Dict[str, Any]) -> None:
+    """Change `params`, the constructor params read from a file (`stored`) another scikit-learn
+    version may have written, to what they mean to the running one."""
+    migrate_logistic_regression_params(cls, stored, params)
+    defaults = {
+        name: p.default for name, p in inspect.signature(cls).parameters.items()
+    }
+    for classes, name, placeholder, meaning in _PLACEHOLDER_DEFAULTS:
+        if (
+            issubclass(cls, classes)
+            and name in defaults
+            and isinstance(params.get(name), str)
+            and params[name] == placeholder
+            and defaults[name] != placeholder
+        ):
+            params[name] = meaning
+
+
+# Defaults that only announce a deprecation: (classes, param, default, what it meant). A version
+# without the deprecation would take them literally ("deprecated" is a true `probability`).
+_PLACEHOLDER_DEFAULTS: Tuple[Tuple[Tuple[type, ...], str, str, Any], ...] = (
+    ((SVC, NuSVC), "probability", "deprecated", False),
+    ((LogisticRegressionCV,), "scoring", "warn", None),
+)
+
+
 def migrate_logistic_regression_params(
     cls: type, stored: Dict[str, Any], params: Dict[str, Any]
 ) -> None:
     """
-    Change `params`, the constructor params of a `LogisticRegression` or `LogisticRegressionCV`
-    from before scikit-learn 1.10, so that fitting again on 1.10 gives the same model. `stored`
-    are the file's, with the `penalty` 1.10 removed: without it an L1 model became an L2 one.
+    `migrate_params` for `LogisticRegression` and `LogisticRegressionCV`. The kind of penalty was
+    `penalty` (with `l1_ratio` only for "elasticnet") up to scikit-learn 1.7, either in 1.8 and
+    1.9, and is `l1_ratio` alone from 1.10. Fitting again needs the right one, and so does
+    `SelectFromModel`, whose default threshold depends on it.
 
     - `penalty` "l1" and "l2" (which ignored the L1 ratio) are an `l1_ratio` of 1 and 0,
       "elasticnet" the one saved, and None is `C=inf`.
@@ -108,12 +167,19 @@ def migrate_logistic_regression_params(
     if not issubclass(cls, LogisticRegression):
         return
     names = inspect.signature(cls).parameters
-    if "alpha" not in names and "alphas" not in names:  # scikit-learn < 1.10
-        return
     is_cv = issubclass(cls, LogisticRegressionCV)
     ratio_name = "l1_ratios" if is_cv else "l1_ratio"
+    if ratio_name not in names:  # a subclass with other params
+        return
     penalty = stored.get("penalty", "deprecated")
-    ratio = params.get(ratio_name, 0.0)
+    ratio = params.get(ratio_name)
+    if "multi_class" in names:  # up to 1.7: `penalty` decides
+        if penalty == "deprecated":
+            params["penalty"] = _penalty_of(ratio)
+        return
+    if "penalty" in names and (is_cv or "multi_class" not in stored):
+        return  # 1.8 and 1.9 take both: only 1.7's l1_ratio=None misleads SelectFromModel
+
     if penalty == "l1":
         new_ratio: Optional[float] = 1.0
     elif penalty in ("l2", None) or ratio is None or isinstance(ratio, str):
@@ -122,10 +188,17 @@ def migrate_logistic_regression_params(
         new_ratio = None  # the saved one is right
     if new_ratio is not None and ratio_name in params:
         params[ratio_name] = (new_ratio,) if is_cv else new_ratio
-    if penalty is None and "C" in params:
+    if penalty is None and "penalty" not in names and "C" in params:
         params["C"] = np.inf
     if params.get("use_legacy_attributes") == "warn":
         params["use_legacy_attributes"] = True
+
+
+def _penalty_of(l1_ratio: Any) -> str:
+    """The `penalty` an `l1_ratio` (or `l1_ratios`) of scikit-learn 1.8 or later stands for."""
+    if l1_ratio is None or isinstance(l1_ratio, str) or np.all(np.equal(l1_ratio, 0)):
+        return "l2"
+    return "l1" if np.all(np.equal(l1_ratio, 1)) else "elasticnet"
 
 
 # ==== Linked structures and search trees ====
@@ -264,10 +337,24 @@ def migrate_logistic_regression_cv(
     `alpha_`/`alphas_` (with `_C_`/`_Cs_`, see `running_attribute_name`) from scikit-learn 1.10,
     `C_`/`Cs_` before. `alpha = 1 / C`, so the ones the file lacks come from the others: a file
     from before 1.10 has no alphas, and one openmodels saved on 1.10 before 0.4.0 has no `_C_`.
+
+    Also its chosen L1 ratios, which were None without an Elastic-Net penalty: scikit-learn 1.10
+    gives the ratio, and from 1.8 `SelectFromModel` compares it with 1. (In 1.8 and 1.9 `fit`
+    still leaves None, so only older files are changed there.)
+
     Its params are `migrate_logistic_regression_params`'s.
     """
     if not isinstance(model, LogisticRegressionCV):
         return
+    stored = node.get("params", {})
+    if _uses_alphas(model) or (
+        "multi_class" in stored and "multi_class" not in model.get_params(deep=False)
+    ):
+        for name in ("l1_ratio_", "l1_ratios_"):
+            value = np.asarray(getattr(model, name, 0.0))
+            if value.dtype == object and all(v is None for v in value.ravel()):
+                ratio = 1.0 if stored.get("penalty") == "l1" else 0.0
+                setattr(model, name, np.full(value.shape, ratio))
     for alpha, c in (("alpha_", "C_"), ("alphas_", "Cs_")):
         c = running_attribute_name(model, c) or c
         if not hasattr(model, c) and hasattr(model, alpha):
@@ -290,6 +377,55 @@ def default_ridge_classifier_classes(
         and not hasattr(model, "classes_")
     ):
         model.classes_ = model._label_binarizer.classes_
+
+
+def default_simple_imputer_fill_dtype(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """
+    `SimpleImputer` (`IterativeImputer`'s `initial_imputer_` too) across scikit-learn 1.8:
+
+    - `_fill_dtype`, which `transform` reads from 1.8 on. `fit` sets it to the dtype of its
+      data, as `_fit_dtype`, which every version saves.
+    - With `strategy="constant"`, `statistics_` has dtype object from 1.8 on. Before, it had
+      the data's dtype, and `transform` refuses any other.
+    """
+    if not isinstance(model, SimpleImputer) or not hasattr(model, "_fit_dtype"):
+        return
+    if _running_is_from(1, 8):
+        if not hasattr(model, "_fill_dtype"):
+            model._fill_dtype = model._fit_dtype
+    elif model.strategy == "constant" and hasattr(model, "statistics_"):
+        model.statistics_ = model.statistics_.astype(model._fit_dtype, copy=False)
+
+
+def default_svm_effective_probability(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """The libsvm estimators' `_effective_probability`, new in scikit-learn 1.9 and read when
+    predicting with a model fitted on sparse data: `probability`, or False when not given.
+    """
+    if (
+        isinstance(model, BaseLibSVM)
+        and _running_is_from(1, 9)
+        and not hasattr(model, "_effective_probability")
+    ):
+        model._effective_probability = (
+            model.probability != "deprecated" and model.probability
+        )
+
+
+def default_sparse_coder_shape(
+    serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
+) -> None:
+    """`SparseCoder`'s `n_components_` and `n_features_in_`, set by `fit` from scikit-learn 1.8.
+    They were properties over `dictionary` before, when it needed no `fit`."""
+    if (
+        isinstance(model, SparseCoder)
+        and _running_is_from(1, 8)
+        and _version_is_from(serializer._file_sklearn_version, 1, 8) is False
+    ):
+        model.n_components_, model.n_features_in_ = model.dictionary.shape
 
 
 def refuse_removed_multi_class(
@@ -407,12 +543,6 @@ def _clipping_may_change(calibrated: Any) -> bool:
     )
 
 
-def _is_from_1_10(version: Optional[str]) -> Optional[bool]:
-    """Whether a scikit-learn version is 1.10 or later; None if it isn't a version."""
-    match = re.match(r"(\d+)\.(\d+)", version or "")
-    return None if match is None else (int(match[1]), int(match[2])) >= (1, 10)
-
-
 def refuse_changed_calibration(
     serializer: "SklearnSerializer", model: BaseEstimator, node: Dict[str, Any]
 ) -> None:
@@ -428,8 +558,8 @@ def refuse_changed_calibration(
     ):
         return
     file_version = serializer._file_sklearn_version
-    from_1_10 = _is_from_1_10(file_version)
-    if from_1_10 is None or from_1_10 == _is_from_1_10(sklearn.__version__):
+    from_1_10 = _version_is_from(file_version, 1, 10)
+    if from_1_10 is None or from_1_10 == _version_is_from(sklearn.__version__, 1, 10):
         return
     if all(map(_same_calibration_scale, model.calibrated_classifiers_)):
         if any(map(_clipping_may_change, model.calibrated_classifiers_)):
@@ -695,8 +825,13 @@ def rebuild_iterative_imputer_state(
             "(feature, neighbor features, estimator) entries"
         ) from e
 
+    if not hasattr(model, "_is_empty_feature"):
+        _rebuild_iterative_imputer_limits(model)
     if hasattr(model, "_is_empty_feature"):
-        return
+        _align_initial_constant_fill(model)
+
+
+def _rebuild_iterative_imputer_limits(model: IterativeImputer) -> None:
     is_empty = _iterative_imputer_empty_features(model)
     if is_empty is None:
         return
@@ -710,6 +845,30 @@ def rebuild_iterative_imputer_state(
         model._max_value = model._validate_limit(
             model.max_value, "max", n_features, is_empty, keep
         )
+
+
+def _align_initial_constant_fill(model: IterativeImputer) -> None:
+    """
+    With `initial_strategy="constant"`, which features the initial imputer drops changed in
+    scikit-learn 1.8: before, it filled every feature, and `IterativeImputer` dropped the empty
+    ones itself; from 1.8 it drops them, marked by a NaN statistic, and `IterativeImputer`
+    expects that. The statistics are changed to the running version's way. (A `SimpleImputer`
+    on its own keeps the way of the version that saved it, as its output width depends on it.)
+    """
+    imputer = model.initial_imputer_
+    if imputer.strategy != "constant" or imputer.keep_empty_features:
+        return
+    empty = np.asarray(model._is_empty_feature, dtype=bool)
+    statistics = imputer.statistics_
+    if _running_is_from(1, 8):
+        statistics = statistics.astype(object)
+        statistics[empty] = np.nan
+    else:
+        fill = 0 if imputer.fill_value is None else imputer.fill_value
+        statistics = statistics.copy()
+        statistics[empty] = fill
+        statistics = statistics.astype(imputer._fit_dtype)
+    imputer.statistics_ = statistics
 
 
 DERIVED_ATTRIBUTE_REBUILDS: Tuple[LoadHook, ...] = (
@@ -815,6 +974,9 @@ POST_LOAD_HOOKS: Tuple[LoadHook, ...] = (
     default_tree_categorical_state,
     migrate_logistic_regression_cv,
     default_ridge_classifier_classes,
+    default_simple_imputer_fill_dtype,
+    default_svm_effective_probability,
+    default_sparse_coder_shape,
     refuse_removed_multi_class,
     refuse_changed_calibration,
     *DERIVED_ATTRIBUTE_REBUILDS,

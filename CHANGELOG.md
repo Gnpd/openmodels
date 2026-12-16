@@ -139,6 +139,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   made `classes_` a plain attribute: older files failed on `predict` from 1.8 on, and newer ones
   failed to load before it, as `SparseCoder` files did. `openmodels.signature` also reports the
   classes of files saved before 1.8.
+- More files load and predict on a scikit-learn version other than the one that saved them:
+  - `SimpleImputer` and `IterativeImputer` from before 1.8 failed on `transform` from 1.8 on, and
+    ones with a constant fill value from 1.8 on failed before it. An `IterativeImputer` with
+    `initial_strategy="constant"` and an empty feature also failed across 1.8;
+  - `SVC`, `NuSVC`, `SVR`, `NuSVR` and `OneClassSVM` fitted on sparse data failed to predict across
+    1.9;
+  - `ClassifierChain` and `RegressorChain` failed to load between 1.6 and 1.9 or later, which
+    renamed `base_estimator` to `estimator`;
+  - `SelectFromModel` over a `LogisticRegression` or `LogisticRegressionCV` from before 1.8 failed
+    from 1.8 on. One from 1.8 or later with an L1 penalty could select other features before it;
+  - `SparseCoder` from before 1.8 failed on `get_feature_names_out` from 1.8 on;
+  - `LogisticRegressionCV.score` failed before 1.9 for a file from 1.9 or later.
 - A `SplineTransformer` fitted on data with a constant feature can be loaded. It failed with
   `Invalid BSpline in the model file: Need at least two internal knots`.
 

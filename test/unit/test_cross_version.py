@@ -19,6 +19,9 @@ To add a file, add a case to CASES and run, once per scikit-learn version (minor
 
 which writes the missing files for the running version only; existing ones are never
 overwritten. Then list the minor in WRITTEN_WITH if it's new.
+
+WRITTEN_WITH holds the oldest supported minor, whose files cross every later change, and both
+sides of 1.10. test_serializer_snapshot.py's files (1.9) are loaded on every version too.
 """
 
 import json
@@ -30,16 +33,29 @@ from pathlib import Path
 import numpy as np
 import pytest
 import scipy
+import scipy.sparse
 import sklearn
 from sklearn.base import is_regressor
 from sklearn.calibration import CalibratedClassifierCV
-from sklearn.ensemble import GradientBoostingClassifier, RandomForestRegressor
+from sklearn.decomposition import SparseCoder
+from sklearn.ensemble import (
+    GradientBoostingClassifier,
+    HistGradientBoostingClassifier,
+    RandomForestRegressor,
+)
+from sklearn.feature_selection import SelectFromModel
+from sklearn.impute import SimpleImputer
 
 # From the private module: sklearn.impute only has it behind an experimental flag before 1.10.
 from sklearn.impute._iterative import IterativeImputer
-from sklearn.linear_model import LogisticRegression, LogisticRegressionCV
-from sklearn.preprocessing import SplineTransformer
-from sklearn.svm import LinearSVC
+from sklearn.linear_model import (
+    LogisticRegression,
+    LogisticRegressionCV,
+    RidgeClassifier,
+)
+from sklearn.multioutput import ClassifierChain
+from sklearn.preprocessing import QuantileTransformer, SplineTransformer
+from sklearn.svm import SVC, LinearSVC
 from sklearn.tree import DecisionTreeClassifier, ExtraTreeClassifier
 
 from openmodels.exceptions import DeserializationError
@@ -49,7 +65,7 @@ FILES = Path(__file__).parent / "cross_version"
 WRITE = os.environ.get("OPENMODELS_WRITE_CROSS_VERSION") == "1"
 
 # The scikit-learn minors the committed files were written with.
-WRITTEN_WITH = ["1.9", "1.10"]
+WRITTEN_WITH = ["1.6", "1.9", "1.10"]
 
 
 def _minor(version: str) -> tuple:
@@ -115,6 +131,55 @@ CASES = {
         "transform",
         (1, 6),
     ),
+    # 1.8 moved dropping empty features into the initial imputer.
+    "iterative_imputer_constant": (
+        lambda: IterativeImputer(
+            initial_strategy="constant", max_iter=3, random_state=0
+        ),
+        "transform",
+        (1, 6),
+    ),
+    "hist_gradient_boosting": (
+        lambda: HistGradientBoostingClassifier(max_iter=3, random_state=0),
+        "predict_proba",
+        (1, 6),
+    ),
+    # 1.10 fits other quantiles, but transforms with the saved ones as before.
+    "quantile_transformer": (
+        lambda: QuantileTransformer(n_quantiles=10),
+        "transform",
+        (1, 6),
+    ),
+    # 1.8 made classes_ a plain attribute.
+    "ridge_classifier": (lambda: RidgeClassifier(), "predict", (1, 6)),
+    # 1.8's transform reads _fill_dtype (the iterative imputer's initial_imputer_ has it too),
+    # and keeps a constant fill value as an object.
+    "simple_imputer": (lambda: SimpleImputer(), "transform", (1, 6)),
+    "simple_imputer_constant": (
+        lambda: SimpleImputer(strategy="constant", fill_value=0.5),
+        "transform",
+        (1, 6),
+    ),
+    # Fitted on sparse data, it reads _effective_probability from 1.9 on.
+    "svc_sparse": (lambda: SVC(random_state=0), "decision_function", (1, 6)),
+    # 1.8 replaced its n_components_ property by an attribute set in fit.
+    "sparse_coder": (
+        lambda: SparseCoder(dictionary=np.eye(4)[:3]),
+        "get_feature_names_out",
+        (1, 6),
+    ),
+    # 1.7 renamed base_estimator, and 1.9 removed the old name.
+    "classifier_chain": (
+        lambda: ClassifierChain(LogisticRegression()),
+        "predict_proba",
+        (1, 6),
+    ),
+    # From 1.8 the default threshold is read from l1_ratio (None before), not from penalty.
+    "select_from_model": (
+        lambda: SelectFromModel(LogisticRegression()),
+        "transform",
+        (1, 6),
+    ),
     # split_kind 1: the categories going left, as a bitset.
     "decision_tree_categorical": (
         lambda: DecisionTreeClassifier(
@@ -148,14 +213,25 @@ def _expected_files():
     ]
 
 
+def _call(model, method: str, X):
+    if method == "get_feature_names_out":
+        return model.get_feature_names_out()
+    return getattr(model, method)(X)
+
+
 def _write(name: str, path: Path) -> None:
     factory, method, min_sklearn = CASES[name]
     X, y = _data()
-    if name == "iterative_imputer":
+    if "imputer" in name:
         X[::5, 1] = np.nan
+    if name.startswith("iterative_imputer"):
         X[:, 2] = np.nan  # all missing: transform drops it
     model = factory()
-    model.fit(X, y + X[:, 1] if is_regressor(model) else y)
+    if name == "classifier_chain":
+        y = np.c_[y, 1 - y]
+    elif is_regressor(model):
+        y = y + X[:, 1]
+    model.fit(scipy.sparse.csr_matrix(X) if name == "svc_sparse" else X, y)
     stored = {
         "environment": {
             "sklearn": sklearn.__version__,
@@ -166,7 +242,7 @@ def _write(name: str, path: Path) -> None:
         "min_sklearn": ".".join(map(str, min_sklearn)),
         "method": method,
         "input": X.tolist(),
-        "expected": getattr(model, method)(X).tolist(),
+        "expected": _call(model, method, X).tolist(),
         "model": SklearnSerializer().serialize(model),
     }
     path.write_text(json.dumps(stored, sort_keys=True, indent=1) + "\n")
@@ -197,10 +273,22 @@ def test_file_loads_on_running_version(name: str, minor: str):
             _load(stored)
         return
     model = _load(stored)
-    result = getattr(model, stored["method"])(np.array(stored["input"]))
-    np.testing.assert_allclose(
-        result, np.array(stored["expected"]), rtol=1e-7, atol=1e-10
-    )
+    result = _call(model, stored["method"], np.array(stored["input"]))
+    expected = np.array(stored["expected"])
+    if expected.dtype.kind == "U":
+        np.testing.assert_array_equal(result, expected)
+    else:
+        np.testing.assert_allclose(result, expected, rtol=1e-7, atol=1e-10)
+
+
+def test_files_come_from_the_version_in_their_name():
+    """And there are no files left from a case or a version that's gone."""
+    expected = {_path(name, minor).name for name, minor in _expected_files()}
+    for path in FILES.glob("*.json"):
+        assert path.name in expected, path.name
+        stored = json.loads(path.read_text())
+        minor = path.stem.rsplit("-", 1)[1]
+        assert _minor(stored["environment"]["sklearn"]) == _minor(minor), path.name
 
 
 def test_categorical_files_have_their_split_kind():
