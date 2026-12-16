@@ -59,6 +59,21 @@ class YAMLConverter(FormatConverter):
         return yaml.safe_dump(data, sort_keys=False)
 
     @staticmethod
+    def serialize_to_canonical_format(data: Dict[str, Any]) -> str:
+        """
+        Convert a dictionary to YAML with sorted keys, so the same document always gives the
+        same text.
+        """
+        try:
+            import yaml
+        except ImportError as e:
+            raise ImportError(_INSTALL_HINT) from e
+
+        if not isinstance(data, dict):
+            raise TypeError("Data must be a dictionary.")
+        return yaml.safe_dump(data, sort_keys=True)
+
+    @staticmethod
     def deserialize_from_format(formatted_data: str) -> Dict[str, Any]:
         """
         Convert a YAML string to a dictionary.

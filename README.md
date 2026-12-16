@@ -64,6 +64,52 @@ manager.save(model, "model.json", format_name="json")
 loaded_model = manager.load("model.json", format_name="json")
 ```
 
+Every saved file records a content fingerprint (`metadata.fingerprint`), the same in every format
+and independent of when the file was written, and loading refuses a file whose content no longer
+matches it. `save(..., canonical=True)` writes identical bytes for the same model, so files can be
+compared and diffed in git:
+
+```python
+import openmodels
+
+manager.save(model, "model.json", canonical=True)
+openmodels.fingerprint(model)  # the value stored in metadata.fingerprint
+```
+
+See "Canonical form and fingerprint" in the [format documentation](https://openmodels-dev.github.io/openmodels/format.html).
+
+To see what a file holds and whether it will load, without loading it (nothing it names is
+imported, nothing is built), inspect it:
+
+```python
+report = openmodels.inspect("model.json")
+print(report)  # estimator tree, packages, functions, sizes, problems
+report.ok      # False if a class or function would be refused
+```
+
+See [Inspecting a Model File](https://openmodels-dev.github.io/openmodels/inspect.html).
+
+`openmodels.signature("model.json")` tells what a model takes and returns (number and names of
+features, task, classes, methods), read from the file without loading it. Check new data against
+it before predicting:
+
+```python
+# A model fitted on an array doesn't keep column names: declare a spectral model's axis.
+manager.save(model, "model.json", feature_names=wavenumbers)
+openmodels.check_input("model.json", X_new)  # InputMismatchError if X_new doesn't fit
+```
+
+A file can also carry its own test, so a model that loads but no longer predicts the same (after
+an upgrade, on another machine) is caught on load:
+
+```python
+manager.save(model, "model.json", verify=X_val[:5])  # stores 5 rows and the outputs
+manager.load("model.json")  # reruns them; VerificationError if the outputs differ
+```
+
+The rows are stored in the file: use synthetic or anonymized rows for a model you share. See
+[Self-verifying files](https://openmodels-dev.github.io/openmodels/verification.html).
+
 ## Extensibility
 
 OpenModels is designed to be easily extended with new serialization formats and model types.
@@ -122,15 +168,15 @@ OpenModels supports every scikit-learn estimator, including:
 - Clustering: KMeans
 - Dimensionality Reduction: PCA
 
-See the [Supported Models](https://gnpd.github.io/openmodels/supported_models.html) docs page
+See the [Supported Models](https://openmodels-dev.github.io/openmodels/supported_models.html) docs page
 for the full breakdown by category, and the
-[serialized format reference](https://gnpd.github.io/openmodels/format.html) for what actually
+[serialized format reference](https://openmodels-dev.github.io/openmodels/format.html) for what actually
 gets written to disk.
 
 A loaded model can also continue training (`partial_fit`, `warm_start`) and ends up exactly like
 the original would. For MLP `partial_fit`, save with
 `SklearnSerializer(include_training_state=True)` to keep its optimizer state - see
-[Resuming Training](https://gnpd.github.io/openmodels/supported_models.html#resuming-training).
+[Resuming Training](https://openmodels-dev.github.io/openmodels/supported_models.html#resuming-training).
 
 You can also retrieve the list programmatically using the `SklearnSerializer.all_estimators()` method:
 
@@ -188,11 +234,13 @@ print(y_train_pred)
 
 You can pass any compatible `all_estimators` function, list, or dictionary to `SklearnSerializer(custom_estimators=...)` to extend support for custom or third-party estimators.
 
-A registered estimator saves and loads with no extra code when its fitted state is in public attributes ending in `_`, of supported types, and it needs no private state to predict. Anything else is refused at save with the attribute named. See [Custom & Third-Party Estimators](https://gnpd.github.io/openmodels/supported_models.html#custom-third-party-estimators) for the full contract.
+Packages can also register their estimators once for all their users, with an `openmodels.estimators` entry point; then their models load with no `custom_estimators` as soon as the package is installed, and the plugin is only imported when a file uses its classes. See [Estimator plugins](https://openmodels-dev.github.io/openmodels/plugins.html).
+
+A registered estimator saves and loads with no extra code when its fitted state is in public attributes ending in `_`, of supported types, and it needs no private state to predict. Anything else is refused at save with the attribute named. See [Custom & Third-Party Estimators](https://openmodels-dev.github.io/openmodels/supported_models.html#custom-third-party-estimators) for the full contract.
 
 ## scikit-learn Version Compatibility
 
-OpenModels is tested against the following scikit-learn versions via the on-demand [`scikit-learn compatibility`](https://github.com/Gnpd/openmodels/actions/workflows/sklearn-compat.yml) CI workflow:
+OpenModels is tested against the following scikit-learn versions via the on-demand [`scikit-learn compatibility`](https://github.com/openmodels-dev/openmodels/actions/workflows/sklearn-compat.yml) CI workflow:
 
 | scikit-learn | Status |
 |---|---|
@@ -200,21 +248,26 @@ OpenModels is tested against the following scikit-learn versions via the on-dema
 | 1.7.2 | ✅ Tested |
 | 1.8.0 | ✅ Tested |
 | 1.9.1 | ✅ Tested |
-| 1.10 | ❌ Not supported yet: installing OpenModels keeps scikit-learn below 1.10 |
+| 1.10.0 | ✅ Tested |
 
 Each version is tested with the newest NumPy and SciPy it allows. The oldest supported
 combination is also tested: Python 3.11, scikit-learn 1.6.1, NumPy 1.23.2 and SciPy 1.9.3.
 
+Files load on the scikit-learn version they were saved with and on any newer one: files saved
+with 1.6, 1.9 and 1.10 are loaded on every tested version. Loading on an older version than the
+file's is best effort, as scikit-learn itself doesn't support it. See
+[Loading across scikit-learn versions](https://openmodels-dev.github.io/openmodels/supported_models.html#loading-across-scikit-learn-versions).
+
 Avoid SciPy 1.9.2: its `scipy.linalg.eigh` can corrupt memory and crash Python, which affects
 scikit-learn's `KernelPCA` itself, with or without OpenModels. 1.9.3 fixes it.
 
-If you encounter any incompatibility or a use case where the library does not work correctly with your version of scikit-learn, please [open an issue](https://github.com/Gnpd/openmodels/issues/new) — we would greatly appreciate your feedback!
+If you encounter any incompatibility or a use case where the library does not work correctly with your version of scikit-learn, please [open an issue](https://github.com/openmodels-dev/openmodels/issues/new) — we would greatly appreciate your feedback!
 
 ## Contributing
 
 We welcome contributions to OpenModels! Whether you want to add support for new models, implement new serialization formats, or improve the existing codebase, your help is appreciated.
 
-Please refer to our [Contributing Guidelines](https://github.com/Gnpd/openmodels/blob/main/CONTRIBUTING.md) for more information on how to get started.
+Please refer to our [Contributing Guidelines](https://github.com/openmodels-dev/openmodels/blob/main/CONTRIBUTING.md) for more information on how to get started.
 
 ## Running Tests
 
@@ -225,7 +278,7 @@ To run the tests:
 1. Clone the repository:
 
    ```bash
-   git clone https://github.com/Gnpd/openmodels.git
+   git clone https://github.com/openmodels-dev/openmodels.git
    cd openmodels
    ```
 
@@ -241,26 +294,43 @@ To run the tests:
    task test
    ```
 
+## Command line
+
+Installing openmodels adds an `openmodels` command:
+
+```bash
+openmodels inspect model.json            # what the file holds, without loading it
+openmodels fingerprint --check model.json
+openmodels verify model.json             # rerun the stored verification rows
+openmodels predict model.json data.csv -o predictions.csv   # run it on a data file
+openmodels convert model.json model.yaml
+openmodels convert model.joblib model.json --trust-input   # import a joblib/pickle you trust
+```
+
+Third-party estimators are registered with `--estimators MODULE:ATTR` (e.g.
+`chemotools.utils.discovery:all_estimators`). Exit codes: 0 ok, 1 a check failed, 2 usage error.
+See the [command line docs](https://openmodels-dev.github.io/openmodels/cli.html).
+
 ## Security
 
 Loading a JSON, MessagePack or YAML file doesn't execute code from it, and the model's fitted
 state is checked before scikit-learn uses it. Still, a model from an untrusted source can
 predict whatever its author chose, so treat its outputs as untrusted. Pickle files can execute
 arbitrary code: only load them from sources you trust. See
-[SECURITY.md](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md) for details and how
+[SECURITY.md](https://github.com/openmodels-dev/openmodels/blob/main/SECURITY.md) for details and how
 to report a vulnerability.
 
 ## License
 
-This project is licensed under the MIT License. See the [LICENSE](https://github.com/Gnpd/openmodels/blob/main/LICENSE) file for details.
+This project is licensed under the MIT License. See the [LICENSE](https://github.com/openmodels-dev/openmodels/blob/main/LICENSE) file for details.
 
 ## Changelog
 
-For a detailed changelog, please see the [CHANGELOG.md](https://github.com/Gnpd/openmodels/blob/main/CHANGELOG.md) file.
+For a detailed changelog, please see the [CHANGELOG.md](https://github.com/openmodels-dev/openmodels/blob/main/CHANGELOG.md) file.
 
 ## Support
 
-If you encounter any issues or have questions, please [file an issue](https://github.com/Gnpd/openmodels/issues/new) on our GitHub repository.
+If you encounter any issues or have questions, please [file an issue](https://github.com/openmodels-dev/openmodels/issues/new) on our GitHub repository.
 
 We're always looking to improve OpenModels. If you have any suggestions or feature requests, please let us know!
 

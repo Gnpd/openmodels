@@ -1,5 +1,8 @@
 name: Publish to PyPI
 
+# Trusted publishing: PyPI trusts this workflow (openmodels-dev/openmodels, publish-pypi.yml,
+# environment "pypi") through OIDC, so no API token is stored in the repository.
+
 permissions:
   contents: read
 
@@ -11,8 +14,9 @@ on:
         required: true
 
 jobs:
-  publish-pypi:
+  build:
     runs-on: ubuntu-latest
+    timeout-minutes: 10
 
     steps:
       - uses: actions/checkout@v6
@@ -22,27 +26,48 @@ jobs:
         with:
           python-version: '3.11'
 
-      - name: Install dependencies
+      - name: Install Poetry
         run: |
           python -m pip install --upgrade pip
           pip install poetry
 
       - name: Verify version
+        env:
+          INPUT_VERSION: ${{ github.event.inputs.version }}
         run: |
           current_version=$(poetry version -s)
-          if [ "$current_version" != "${{ github.event.inputs.version }}" ]; then
-            echo "Version mismatch. pyproject.toml has $current_version, but workflow input is ${{ github.event.inputs.version }}"
+          if [ "$current_version" != "$INPUT_VERSION" ]; then
+            echo "Version mismatch. pyproject.toml has $current_version, but workflow input is $INPUT_VERSION"
             exit 1
           fi
-          
-      - name: Clean build artifacts
-        run: rm -rf build dist *.egg-info
-        
+
       - name: Build package
-        run: poetry build
-        
-      - name: Publish to PyPI
-        env:
-          PYPI_API_TOKEN: ${{ secrets.PYPI_API_TOKEN }}
         run: |
-          poetry publish --username __token__ --password $PYPI_API_TOKEN
+          rm -rf build dist *.egg-info
+          poetry build
+
+      - name: Upload distributions
+        uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  publish-pypi:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/openmodels/${{ github.event.inputs.version }}/
+    permissions:
+      id-token: write
+
+    steps:
+      - name: Download distributions
+        uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+      - name: Publish to PyPI
+        uses: pypa/gh-action-pypi-publish@release/v1

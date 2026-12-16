@@ -178,7 +178,7 @@ These are scikit-learn's own conventions
 so the changes also help inspection and other serializers.
 
 If the refused type is a general NumPy, SciPy or scikit-learn type, the gap is in OpenModels:
-please [open an issue](https://github.com/Gnpd/openmodels/issues).
+please [open an issue](https://github.com/openmodels-dev/openmodels/issues).
 
 ## Limitations
 

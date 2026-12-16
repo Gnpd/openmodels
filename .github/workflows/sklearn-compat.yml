@@ -30,6 +30,7 @@ jobs:
           - {sklearn-version: '1.7.2', python-version: '3.12', deps: newest, pins: ''}
           - {sklearn-version: '1.8.0', python-version: '3.12', deps: newest, pins: ''}
           - {sklearn-version: '1.9.1', python-version: '3.12', deps: newest, pins: ''}
+          - {sklearn-version: '1.10.0', python-version: '3.12', deps: newest, pins: ''}
           - sklearn-version: '1.6.1'
             python-version: '3.11'
             deps: oldest

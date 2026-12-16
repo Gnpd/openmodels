@@ -85,6 +85,7 @@ def resolve_function(
     is_function_object: Callable[[Any], bool],
     candidates: Sequence[str],
     is_denied: Callable[[Any, Optional[str]], bool] = lambda obj, module: False,
+    import_module: Callable[[str], ModuleType] = importlib.import_module,
 ) -> Callable:
     """
     The function a saved reference names, if the policy allows it.
@@ -101,6 +102,9 @@ def resolve_function(
 
     Last, `is_denied` refuses a function by its object or by its own module, whatever the user
     trusted. The module the file names doesn't matter: a re-export is the same function.
+
+    `import_module` is how a trusted module is imported; `openmodels.inspect` passes a lookup
+    in `sys.modules` so it never imports anything.
     """
     module_name, name = data.get("module"), data.get("name")
     obj: Any = None
@@ -112,7 +116,7 @@ def resolve_function(
     ):
         module: Optional[ModuleType] = None
         if is_trusted(module_name):
-            module = importlib.import_module(module_name)
+            module = import_module(module_name)
         elif module_name.split(".")[0] in roots:
             module = sys.modules.get(module_name)
         obj = getattr(module, name, None) if module is not None else None

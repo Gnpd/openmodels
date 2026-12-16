@@ -13,9 +13,21 @@ This module knows no library: it imports neither NumPy, SciPy nor scikit-learn
 
 import functools
 import importlib
+import sys
 import warnings
 from collections import UserList
-from typing import Any, Callable, Collection, Dict, List, Optional, Set, Tuple, Union
+from typing import (
+    AbstractSet,
+    Any,
+    Callable,
+    Collection,
+    Dict,
+    List,
+    Optional,
+    Set,
+    Tuple,
+    Union,
+)
 
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.serializers._function_allowlist import (
@@ -33,6 +45,10 @@ _BUILTIN_TYPES: Dict[str, type] = {
     t.__name__: t
     for t in (int, float, bool, str, bytes, complex, tuple, list, dict, object)
 }
+
+
+# The C type of functools.lru_cache wrappers (their pure-Python fallback is a function).
+_LRU_CACHE_WRAPPER: type = getattr(functools, "_lru_cache_wrapper", type(None))
 
 
 def _set_items(value: Union[set, frozenset]) -> List[Any]:
@@ -234,7 +250,17 @@ class SerializerMixin:
                     return handler(value, value_dtype)
                 return handler(value)
 
-        return value
+        # No type entry ("none", or a value with no types map): plain JSON data, as written.
+        if value_type is None or value_type == "none":
+            return value
+        if value_type == "NoneType" and value is None:
+            return None
+        # A tag no loader reads (a type this version doesn't know, a newer openmodels', or a
+        # crafted one): refused, not handed back as the raw data a model would then use.
+        raise DeserializationError(
+            f"Can't load a value of type {value_type!r}: no loader for it in this version "
+            f"of openmodels (got {type(value).__name__})"
+        )
 
     # --- Dict keys ---
     def _plain_key(self, key: Any) -> Any:
@@ -342,9 +368,14 @@ class SerializerMixin:
         return False
 
     def _is_function_object(self, obj: Any) -> bool:
-        """What a loaded function may be: a plain function, a builtin or a bound method
-        here; NumPy adds its ufuncs."""
-        return is_python_function(obj)
+        """What a loaded function may be: a plain function, a builtin or a bound method, a
+        `functools.lru_cache` wrapper, or a Cython function, here; NumPy adds its ufuncs,
+        SciPy its uarray and multi-ufunc functions."""
+        return (
+            is_python_function(obj)
+            or isinstance(obj, _LRU_CACHE_WRAPPER)
+            or type(obj).__name__ == "cython_function_or_method"
+        )
 
     def _function_module_candidates(self) -> Tuple[str, ...]:
         """Modules searched, in order, for a function without a `__module__` of its own:
@@ -373,7 +404,14 @@ class SerializerMixin:
 
     def _serialize_function(self, func: Callable) -> Dict[str, str]:
         """Serialize a Python function by its module and name. A function loading would
-        refuse (`_denied_functions`) is refused here already."""
+        refuse (`_denied_functions`) is refused here already, and so is a callable whose type
+        tag no loader reads back as a function (it would load as its reference dict)."""
+        tag = self._node_type(func) or type(func).__name__
+        if tag not in self._function_tags():
+            raise SerializationError(
+                f"Can't serialize {func!r}: callables of type {tag!r} can't be loaded back "
+                f"as functions"
+            )
         reference = function_reference(func, self._function_module_candidates())
         self._refuse_denied_at_save(func)
         return reference
@@ -396,12 +434,53 @@ class SerializerMixin:
             is_denied=self._is_denied_function,
         )
 
+    def _function_reference_status(
+        self, data: Any, pending_roots: AbstractSet[str] = frozenset()
+    ) -> Tuple[str, Optional[str]]:
+        """Whether a saved function reference would load, without loading or importing
+        anything: ``("allowed", None)``, ``("refused", reason)``, or ``("unchecked", reason)``
+        for a module that isn't imported yet but loading would import: one the user trusted,
+        or one of `pending_roots`, the packages whose plugins loading the file imports first
+        (their modules then provide functions as registered packages' do). Used by
+        `openmodels.inspect`."""
+        module_name = data.get("module") if isinstance(data, dict) else None
+        if isinstance(module_name, str) and module_name not in sys.modules:
+            if self._is_trusted_function_module(module_name):
+                return (
+                    "unchecked",
+                    f"'{module_name}' is trusted but not imported; loading imports it",
+                )
+            if module_name.split(".")[0] in pending_roots:
+                return (
+                    "unchecked",
+                    f"'{module_name}' isn't imported; loading imports its plugin first",
+                )
+        try:
+            resolve_function(
+                require_fields(data, "function", ("module", "name")),
+                roots=self._allowed_function_roots() | set(pending_roots),
+                is_trusted=self._is_trusted_function_module,
+                is_function_object=self._is_function_object,
+                candidates=self._function_module_candidates(),
+                is_denied=self._is_denied_function,
+                import_module=sys.modules.__getitem__,
+            )
+        except DeserializationError as e:
+            return "refused", str(e)
+        return "allowed", None
+
     def _function_tags(self) -> Set[str]:
         """Type tags a saved function may have: the tags whose loader is a function loader
         under the allowlist. A `partial`'s (or a scorer's) function must have one of them, so
         a file can't make it some other callable. NumPy adds its ufuncs and array functions.
         """
-        return {"function", "builtin_function_or_method", "method"}
+        return {
+            "function",
+            "builtin_function_or_method",
+            "method",
+            "_lru_cache_wrapper",
+            "cython_function_or_method",
+        }
 
     # --- Typed payloads: an object saved as a typed dict of its parts ---
     def _to_typed_payload(self, key: str, parts: Dict[str, Any]) -> Dict[str, Any]:
@@ -798,6 +877,10 @@ class SerializerMixin:
             # allowlist. NumPy adds "ufunc".
             ("builtin_function_or_method", self._deserialize_function),
             ("method", self._deserialize_function),
+            # functools.lru_cache wrappers (scipy.fft.next_fast_len) and Cython functions
+            # (scipy.special's): saved by name since 0.1, loaded as functions since 0.4.
+            ("_lru_cache_wrapper", self._deserialize_function),
+            ("cython_function_or_method", self._deserialize_function),
         ]
 
 

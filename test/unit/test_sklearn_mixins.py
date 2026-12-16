@@ -5,7 +5,10 @@ instantiated bare and round-trip its own types. That's what makes a family reada
 testable in one small module.
 """
 
+import json
+
 import numpy as np
+import pytest
 from sklearn._loss.loss import HalfPoissonLoss
 from sklearn.gaussian_process.kernels import RBF, ConstantKernel
 from sklearn.model_selection import KFold
@@ -65,3 +68,34 @@ def test_tree_mixin_with_numpy():
     search = KDTree(X)
     loaded_search = _round_trip(serializer, search)
     assert np.array_equal(loaded_search.query(X[:5])[1], search.query(X[:5])[1])
+
+
+@pytest.mark.skipif(
+    "categorical_features" not in DecisionTreeRegressor().get_params(),
+    reason="categorical splits are new in scikit-learn 1.10",
+)
+def test_tree_mixin_categorical_nodes():
+    """1.10 nodes hold a sub-array (`left_cat_bitset`) and the tree has `n_categories`: both
+    come out as plain lists, which every format encodes, and the tree splits the same.
+    """
+    rng = np.random.RandomState(0)
+    X = rng.rand(60, 3)
+    X[:, 0] = rng.randint(0, 5, 60)
+    y = np.where(np.isin(X[:, 0], [1, 3]), 1.0, 0.0) + X[:, 1]
+    serializer = Trees()
+    tree = (
+        DecisionTreeRegressor(categorical_features=[0], max_depth=4, random_state=0)
+        .fit(X, y)
+        .tree_
+    )
+    saved = serializer.convert_to_serializable(tree)
+    json.dumps(saved)  # no ndarray left
+    assert saved["n_categories"] == [5, -1, -1]
+    assert ["left_cat_bitset", "<u4", [8]] in saved["nodes_dtype"]
+    loaded = serializer.convert_from_serializable(
+        json.loads(json.dumps(saved)), serializer._get_nested_types(tree)
+    )
+    X32 = X.astype(np.float32)
+    assert np.array_equal(loaded.apply(X32), tree.apply(X32))
+    assert np.array_equal(loaded._n_categories, tree._n_categories)
+    assert np.array_equal(loaded._left_cat_bitset, tree._left_cat_bitset)

@@ -53,6 +53,7 @@ def _file_with(func_reference, func_type, kw_args=None):
     """A saved FunctionTransformer whose func the test replaces, as a crafted file would."""
     model = FunctionTransformer(func=np.log1p, kw_args=kw_args).fit(X)
     data = json.loads(_manager().serialize(model))
+    data["metadata"].pop("fingerprint")  # crafted: as an attacker would, drop it
     data["params"]["func"] = func_reference
     data["param_types"]["func"] = func_type
     return json.dumps(data)

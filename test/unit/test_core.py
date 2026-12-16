@@ -158,6 +158,7 @@ def test_unknown_estimator_class_passes_through():
     model, _ = get_fitted_model()
     manager = SerializationManager(SklearnSerializer())
     data = json.loads(manager.serialize(model))
+    data["metadata"].pop("fingerprint")  # crafted: as an attacker would, drop it
     data["estimator_class"] = "Nope"
     with pytest.raises(UnsupportedEstimatorError, match="Nope"):
         manager.deserialize(json.dumps(data))
@@ -168,6 +169,7 @@ def test_crafted_function_reference_is_not_double_wrapped():
     y = np.array([0, 1, 1])
     manager = SerializationManager(SklearnSerializer())
     data = json.loads(manager.serialize(SelectKBest(chi2, k=1).fit(X, y)))
+    data["metadata"].pop("fingerprint")  # crafted: as an attacker would, drop it
     data["params"]["score_func"] = {"module": "os", "name": "getcwd"}
     with pytest.raises(DeserializationError) as exc_info:
         manager.deserialize(json.dumps(data))

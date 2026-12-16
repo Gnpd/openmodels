@@ -11,6 +11,7 @@ child process, so a regression that crashes or hangs (at load or at `predict`) f
 instead of taking the pytest process down.
 """
 
+import json
 import re
 from pathlib import Path
 from typing import Any, Dict, Iterator, List
@@ -26,11 +27,18 @@ from sklearn.ensemble import (
     IsolationForest,
     RandomForestClassifier,
 )
-from sklearn.tree import DecisionTreeClassifier, DecisionTreeRegressor
+from sklearn.tree import (
+    DecisionTreeClassifier,
+    DecisionTreeRegressor,
+    ExtraTreeClassifier,
+)
 
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.format_registry import FormatRegistry
+from openmodels.serializers.sklearn._tree_validation import (
+    MAX_N_FEATURES_WITHOUT_CATEGORIES,
+)
 from test._crafted_subprocess import (
     SAFE_FORMATS,
     Crafted,
@@ -115,6 +123,61 @@ MODELS: Dict[str, tuple] = {
     ),
 }
 
+# scikit-learn 1.10+: trees and forests with categorical splits, by bitset (splitter="best",
+# binary classification only) and by hash (the random splitter of ExtraTree*).
+HAS_CATEGORICAL_TREES = "categorical_features" in DecisionTreeClassifier().get_params()
+# 300 categories in column 0 (above the 256 a bitset split holds), and a column 0 all missing.
+X_MANY_CATS = np.column_stack([np.arange(600) % 300, np.tile(X[:, 1], 4)])
+Y_MANY_CATS = (np.arange(600) % 300 % 2 == 0).astype(int)
+X_CAT_MISSING = X.copy()
+X_CAT_MISSING[:, 0] = np.nan
+if HAS_CATEGORICAL_TREES:
+    MODELS.update(
+        {
+            "dt_categorical": (
+                lambda: DecisionTreeClassifier(
+                    categorical_features=[0], random_state=0
+                ),
+                X_CAT,
+                Y_CAT,
+            ),
+            # No numerical column: the preprocessor's "numerical" output is empty.
+            "dt_categorical_only": (
+                lambda: DecisionTreeClassifier(
+                    categorical_features=[0], random_state=0
+                ),
+                X_CAT[:, :1],
+                Y_CAT,
+            ),
+            "et_categorical": (
+                lambda: ExtraTreeClassifier(categorical_features=[0], random_state=0),
+                X_CAT,
+                Y_CAT,
+            ),
+            # Hash splits aren't bound by the bitset: up to 2**24 categories.
+            "et_categorical_many_categories": (
+                lambda: ExtraTreeClassifier(categorical_features=[0], random_state=0),
+                X_MANY_CATS,
+                Y_MANY_CATS,
+            ),
+            # A categorical feature all missing in fit has 0 categories.
+            "dt_categorical_all_missing": (
+                lambda: DecisionTreeClassifier(
+                    categorical_features=[0], random_state=0
+                ),
+                X_CAT_MISSING,
+                y % 2,
+            ),
+            "rf_categorical": (
+                lambda: RandomForestClassifier(
+                    n_estimators=3, categorical_features=[0], random_state=0
+                ),
+                X_CAT,
+                Y_CAT,
+            ),
+        }
+    )
+
 # Models that can't be saved yet, name -> reason. Their tests are strict xfails, so they start
 # failing (as a reminder to drop the entry) once the serializer supports them.
 UNSAVEABLE: Dict[str, str] = {}
@@ -179,6 +242,20 @@ def _set_tree(d: dict, node: int, **fields: int) -> None:
     nodes[node] = list(nodes[node])  # serialized as tuples
     for name, value in fields.items():
         nodes[node][_tree_field(d, name)] = value
+
+
+def _widen_tree(d: dict) -> None:
+    """Say the tree has far more features than the estimator, and split on the last one. From
+    scikit-learn 1.10 a tree also has `n_categories`, one entry per feature (checked against
+    `n_features`), so there it's widened by one feature only: a file pays for its width.
+    """
+    tree = _tree(d)
+    width = 10**7
+    if "n_categories" in tree:
+        width = tree["n_features"] + 1
+        tree["n_categories"] = list(tree["n_categories"]) + [-1]
+    tree["n_features"] = width
+    _set_tree(d, 0, feature=width - 1)
 
 
 def _first_leaf(d: dict) -> int:
@@ -326,11 +403,8 @@ CASES: Dict[str, tuple] = {
     # --- Tree width vs the estimator's input ---
     "dt_tree_wider_than_estimator": (
         "dt",
-        lambda d: (
-            _tree(d).__setitem__("n_features", 10**7),
-            _set_tree(d, 0, feature=10**7 - 1),
-        ),
-        "has 4 input features, but its tree has 10000000",
+        _widen_tree,
+        "has 4 input features, but its tree has ",
     ),
     "dt_no_n_features_in": (
         "dt",
@@ -381,7 +455,7 @@ CASES: Dict[str, tuple] = {
         lambda d: _preprocessor_transformer(d, "numerical")["params"]["func"][
             "partial"
         ]["func"].update(module="sklearn.utils.validation", name="as_float_array"),
-        "isn't the ColumnTransformer HistGradientBoosting builds",
+        "isn't the ColumnTransformer scikit-learn builds",
     ),
     "hgb_cycle_back_to_root": (
         "hgb",
@@ -453,6 +527,149 @@ CASES: Dict[str, tuple] = {
     ),
 }
 
+# --- Categorical splits (scikit-learn 1.10+): consistency, not memory safety (see
+# `_validate_categorical_nodes`) ---
+
+
+def _categorical_node(d: dict, kind: int = 1) -> int:
+    """The first split of the first tree with this split_kind (1 bitset, 2 hash)."""
+    field = _tree_field(d, "split_kind")
+    left = _tree_field(d, "left_child")
+    return next(
+        i for i, n in enumerate(_tree_nodes(d)) if n[field] == kind and n[left] != -1
+    )
+
+
+def _set_categorical_node(d: dict, kind: int = 1, **fields: Any) -> None:
+    _set_tree(d, _categorical_node(d, kind), **fields)
+
+
+def _attributes(d: dict) -> dict:
+    return d["attributes"]
+
+
+def _preprocessor(d: dict) -> dict:
+    return d["attributes"]["_preprocessor"]
+
+
+def _fitted_encoder(d: dict) -> dict:
+    return _preprocessor(d)["attributes"]["transformers_"][0][1]
+
+
+if HAS_CATEGORICAL_TREES:
+    CASES.update(
+        {
+            "dt_categorical_split_marked_leaf": (
+                "dt_categorical",
+                lambda d: _set_categorical_node(d, split_kind=-1),
+                "must be 0, 1 or 2 on a split",
+            ),
+            "dt_categorical_unknown_split_kind": (
+                "dt_categorical",
+                lambda d: _set_categorical_node(d, split_kind=7),
+                "must be 0, 1 or 2 on a split",
+            ),
+            "dt_categorical_bitset_feature_above_256": (
+                "dt_categorical",
+                lambda d: _tree(d)["n_categories"].__setitem__(0, 300),
+                "by bitset, which holds 256 categories, but the feature has 300",
+            ),
+            "dt_categorical_bitset_feature_without_categories": (
+                "dt_categorical",
+                lambda d: _tree(d)["n_categories"].__setitem__(0, 0),
+                "above its 0 categories",
+            ),
+            "dt_categorical_count_above_random_cap": (
+                "dt_categorical",
+                lambda d: _tree(d)["n_categories"].__setitem__(1, 2**24 + 1),
+                "must be -1 (numerical) or 0 to 16777216",
+            ),
+            "dt_categorical_count_below_numerical": (
+                "dt_categorical",
+                lambda d: _tree(d)["n_categories"].__setitem__(1, -2),
+                "must be -1 (numerical) or 0 to 16777216",
+            ),
+            "dt_categorical_split_on_numerical_feature": (
+                "dt_categorical",
+                lambda d: _set_categorical_node(d, feature=1),
+                "by category, but the tree has it as numerical",
+            ),
+            "et_categorical_split_on_numerical_feature": (
+                "et_categorical",
+                lambda d: _set_categorical_node(d, kind=2, feature=1),
+                "by category, but the tree has it as numerical",
+            ),
+            "dt_categorical_bitset_above_categories": (
+                "dt_categorical",
+                lambda d: _set_categorical_node(d, left_cat_bitset=[0] * 7 + [1]),
+                "above its",
+            ),
+            "dt_categorical_counts_disagree_with_tree": (
+                "dt_categorical",
+                lambda d: _attributes(d)["_categorical_counts"].__setitem__(0, 3),
+                "whose n_categories don't match",
+            ),
+            "dt_categorical_mask_disagrees_with_counts": (
+                "dt_categorical",
+                lambda d: _attributes(d).__setitem__(
+                    "is_categorical_", [False, True, False, False]
+                ),
+                "doesn't give categories exactly to the features of is_categorical_",
+            ),
+            "dt_categorical_mask_dropped": (
+                "dt_categorical",
+                lambda d: _attributes(d).pop("is_categorical_"),
+                "whose n_categories don't match",
+            ),
+            "dt_categorical_split_by_threshold": (
+                "dt_categorical",
+                lambda d: _set_categorical_node(d, split_kind=0, threshold=2.5),
+                "by threshold, but the tree has it as categorical",
+            ),
+            "dt_categorical_output_indices_swapped": (
+                "dt_categorical",
+                lambda d: _preprocessor(d)["attributes"]["output_indices_"].update(
+                    categorical={"start": 3, "stop": 4, "step": None},
+                    numerical={"start": 0, "stop": 3, "step": None},
+                ),
+                "output_indices_ don't say where its categorical columns are",
+            ),
+            "rf_categorical_output_indices_missing": (
+                "rf_categorical",
+                lambda d: [
+                    _preprocessor(d)[key].pop("output_indices_", None)
+                    for key in ("attributes", "attribute_types")
+                ],
+                "output_indices_ don't say where its categorical columns are",
+            ),
+            "dt_categorical_numerical_columns_wrong": (
+                "dt_categorical",
+                # As many columns as before, but the categorical one instead of column 1.
+                lambda d: _preprocessor(d)["attributes"]["transformers_"][
+                    1
+                ].__setitem__(2, [True, False, True, True]),
+                "doesn't take the categorical or the numerical columns",
+            ),
+            "dt_categorical_unknown_value_is_a_category": (
+                "dt_categorical",
+                lambda d: _fitted_encoder(d)["params"].update(unknown_value=300),
+                "has an unknown_value that isn't NaN",
+            ),
+            "dt_categorical_missing_value_is_a_category": (
+                "dt_categorical",
+                lambda d: _fitted_encoder(d)["params"].update(encoded_missing_value=2),
+                "has an encoded_missing_value that isn't NaN",
+            ),
+            "rf_categorical_tree_counts_disagree": (
+                "rf_categorical",
+                # Above the real 8 (X_CAT's column 0 is 1-8), so the bitsets stay valid and
+                # only the counts differ.
+                lambda d: _tree(d)["n_categories"].__setitem__(0, 9),
+                "whose n_categories don't match",
+            ),
+        }
+    )
+
 
 def _load(d: dict, format_name: str) -> Any:
     manager = SerializationManager(SklearnSerializer())
@@ -503,3 +720,36 @@ def test_crafted_cases_do_not_crash_the_interpreter(tmp_path: Path):
         mutate(d)
         crafted.append(Crafted(case, d, _predict_method(name), MODELS[name][1]))
     assert_rejected_in_subprocess(tmp_path, crafted)
+
+
+@pytest.mark.skipif(
+    "categorical_features" not in DecisionTreeClassifier().get_params(),
+    reason="the cap applies on scikit-learn >= 1.10, which allocates per feature",
+)
+def test_old_tree_states_capped_width_on_categorical_versions():
+    """A tree saved before 1.10 has no `n_categories`, so on 1.10 it's built with one per
+    stated feature: a file stating 10**9 would take minutes and gigabytes before the width check
+    against the estimator runs. Refused above `MAX_N_FEATURES_WITHOUT_CATEGORIES`."""
+    path = Path(__file__).parents[1] / "unit" / "cross_version"
+    d = json.loads((path / "decision_tree-sklearn-1.9.json").read_text())["model"]
+    tree = _tree(d)
+    assert "n_categories" not in tree
+    tree["n_features"] = MAX_N_FEATURES_WITHOUT_CATEGORIES + 1
+    with pytest.raises(DeserializationError, match="only up to 16777216 features"):
+        SklearnSerializer().deserialize(d)
+
+
+@pytest.mark.skipif(not HAS_CATEGORICAL_TREES, reason="scikit-learn 1.10+")
+def test_categorical_controls_have_categorical_splits():
+    """Otherwise the categorical controls and crafted cases above test nothing."""
+    for name, kind in [
+        ("dt_categorical", 1),
+        ("et_categorical", 2),
+        ("rf_categorical", 1),
+        ("et_categorical_many_categories", 2),
+    ]:
+        d = SklearnSerializer().serialize(_fitted(name))
+        _categorical_node(d, kind)  # raises StopIteration if there's none
+    counts = _fitted("et_categorical_many_categories").tree_._n_categories
+    assert counts[0] > 256
+    assert _fitted("dt_categorical_all_missing").tree_._n_categories[0] == 0

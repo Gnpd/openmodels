@@ -26,6 +26,52 @@
    :show-inheritance:
 ```
 
+## Inspection
+
+```{eval-rst}
+.. automodule:: openmodels.inspection
+   :members:
+   :show-inheritance:
+```
+
+## Input contract
+
+```{eval-rst}
+.. automodule:: openmodels.contract
+   :members:
+   :show-inheritance:
+```
+
+## Self-verifying files
+
+```{eval-rst}
+.. automodule:: openmodels.verification
+   :members:
+   :show-inheritance:
+```
+
+## Estimator plugins
+
+```{eval-rst}
+.. automodule:: openmodels.plugins
+   :members: ENTRY_POINT_GROUP, available, describe, load, plugin_list
+```
+
+## Command line
+
+```{eval-rst}
+.. automodule:: openmodels.cli
+   :members: main, ENTRY_POINT_GROUP
+```
+
+## Fingerprint and canonical form
+
+```{eval-rst}
+.. automodule:: openmodels.integrity
+   :members:
+   :show-inheritance:
+```
+
 ## Format Registry
 
 ```{eval-rst}

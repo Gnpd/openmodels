@@ -18,8 +18,9 @@ A change that alters both save and load the same way still fails 1, since the st
 are in the old format. Any failure here during a refactor is a regression: fix the code,
 don't regenerate the snapshot.
 
-Checks 1 and 2 run on the scikit-learn minor version that wrote the snapshot (fitted
-attributes differ between versions) and are skipped on the others.
+Check 1 runs on the scikit-learn minor version that wrote the snapshot (fitted attributes
+differ between versions) and is skipped on the others. Check 2 runs on every version: a file
+must predict the same on any (test_cross_version.py has the cases known to need converting).
 
 To add a snapshot, add a case to CASES and run
 
@@ -272,10 +273,18 @@ def _environment():
 
 def _canonical(data):
     """The saved dict as sorted JSON, without what changes on every save or release: the
-    creation time and the version strings. Package names and the format version stay."""
+    creation time and the version strings. Package names stay. The format version is left
+    out too: test_format_version.py pins it, and a minor bump (4.1 -> 4.2 added only the
+    `fingerprint` metadata key, which the manager writes, not the serializer) mustn't
+    invalidate snapshots whose layout is unchanged."""
     data = json.loads(json.dumps(data))
     meta = data.get("metadata", {})
-    for key in ("created_at", "producer_version", "domain_version"):
+    for key in (
+        "created_at",
+        "producer_version",
+        "domain_version",
+        "openmodels_format_version",
+    ):
         meta.pop(key, None)
     meta.pop("dependency_versions", None)
     if isinstance(meta.get("packages"), dict):
@@ -409,7 +418,7 @@ def _without_timings(node):
 
 @pytest.mark.parametrize("name", list(CASES))
 def test_loaded_model_gives_stored_outputs(name):
-    stored = _load_snapshot(name)
+    stored = _snapshot(name)
     model = _load_model(stored)
     result = _output(model, stored["method"], _input_from_json(stored["input"]))
     np.testing.assert_allclose(

@@ -1,11 +1,14 @@
 [project]
 name = "openmodels"
-version = "0.3.1"
+version = "0.4.0"
 description = "Export scikit-learn model files to JSON for sharing or deploying predictive models with peace of mind."
 authors = [
     { name = "Alejandro Gutierrez", email = "a.gutierrez@g-npd.com" },
     { name = "Pau Cabaneros", email = "pau.cabaneros@gmail.com" },
     { name = "Raúl Marín", email = "hi@raulmarin.dev" },
+]
+maintainers = [
+    { name = "Alejandro Gutierrez", email = "a.gutierrez@g-npd.com" },
 ]
 license = "MIT"
 readme = "README.md"
@@ -31,16 +34,19 @@ dynamic = ["dependencies"]
 msgpack = ["msgpack (>=1.0,<2.0)"]
 yaml = ["PyYAML (>=6.0,<7.0)"]
 
+[project.scripts]
+openmodels = "openmodels.cli:main"
+
 [project.urls]
-Homepage = "https://gnpd.github.io/openmodels/"
-Repository = "https://github.com/Gnpd/openmodels"
-Documentation = "https://gnpd.github.io/openmodels/"
-Changelog = "https://github.com/Gnpd/openmodels/blob/main/CHANGELOG.md"
-Issues = "https://github.com/Gnpd/openmodels/issues"
+Homepage = "https://openmodels-dev.github.io/openmodels/"
+Repository = "https://github.com/openmodels-dev/openmodels"
+Documentation = "https://openmodels-dev.github.io/openmodels/"
+Changelog = "https://github.com/openmodels-dev/openmodels/blob/main/CHANGELOG.md"
+Issues = "https://github.com/openmodels-dev/openmodels/issues"
 
 [tool.poetry.dependencies]
 python = ">=3.11,<4.0"
-scikit-learn = ">=1.6.0,<1.10"
+scikit-learn = ">=1.6.0,<1.11"
 msgpack = {version = "^1.0", optional = true}
 PyYAML = {version = "^6.0", optional = true}
 
@@ -51,6 +57,7 @@ pytest = "^9.0.3"
 pre-commit = "^3.7.1"
 black = "^26.3.1"
 flake8 = "^7.1.1"
+flake8-print = "^5.0"
 pytest-cov = "^7.0.0"
 pytest-xdist = "^3.8"
 msgpack = "^1.0"

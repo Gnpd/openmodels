@@ -10,11 +10,18 @@ supported with security fixes.
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Instead, report it privately via
-[GitHub Security Advisories](https://github.com/Gnpd/openmodels/security/advisories/new),
+[GitHub Security Advisories](https://github.com/openmodels-dev/openmodels/security/advisories/new),
 or by emailing a.gutierrez@g-npd.com. Include as much detail as you can (affected version,
 reproduction steps, impact) so we can assess and respond quickly.
 
 ## Deserialization Safety
+
+Before loading a file from someone else, `openmodels.inspect(path)` reports which classes and
+functions it references and whether they'd be accepted, without importing anything the file
+names or building any object (pickle excepted: it can't be read without running it).
+
+A file saved with `verify=rows` (self-verifying files) contains those rows in plain form. Treat it
+like the data it was given: use synthetic or anonymized rows for a model you share.
 
 OpenModels ships four output formats with very different trust requirements:
 
