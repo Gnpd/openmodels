@@ -112,7 +112,7 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `make_column_selector` | `{"pattern", "dtype_include", "dtype_exclude"}` | `make_column_selector` |
 | a kernel name, e.g. `"RBF"` | `{"kernel_type", "params"}` | Gaussian-process kernel |
 | a loss name, e.g. `"HalfSquaredError"` | `{"params"}` | the loss |
-| `Tree` | `{"n_features", "n_outputs", "n_classes", "state", "nodes_dtype"}` | a tree's `tree_` |
+| `Tree` | `{"n_features", "n_outputs", "n_classes", "state", "nodes_dtype"}`, plus `"n_categories"` in files saved with scikit-learn 1.10 or later: one integer per feature, -1 for a numerical one, else its number of categories. `"nodes_dtype"` lists the node fields as `[name, format]`, or `[name, format, shape]` for an array field, e.g. `["left_cat_bitset", "<u4", [8]]` (1.10 or later), whose value in each node is a list | a tree's `tree_`; it loads on versions before and after 1.10, except a tree with categorical splits, which needs 1.10 or later |
 | `KDTree`, `BallTree` | `{"data", "data_dtype", "sample_weight"}` | the search tree |
 | `TreePredictor`, `_BisectingTree`, `_CFNode`, `_CalibratedClassifier`, `_CurveScorer`, `BSpline`, `interp1d` | the object's fields | the internal object |
 
@@ -297,7 +297,7 @@ appear. A reader warns on any version newer than its own.
 | Version | Written by openmodels | Differences |
 |---|---|---|
 | 4.2 | 0.4.0 | Current. |
-| 4.1 | 0.3.0 | As 4.2, without `metadata.fingerprint`, `metadata.inputs` and `metadata.verification`. |
+| 4.1 | 0.3.0, , 0.3.1 | As 4.2, without `metadata.fingerprint`, `metadata.inputs` and `metadata.verification`. |
 | 4 | 0.2.3, 0.2.4 | As 4.1, without the `partial`, `cv_splitter`, `_Scorer`, `Generator`, `SGDOptimizer`/`AdamOptimizer` and `set`/`frozenset` tags and the sparse `format`/`container`/`blocksize` keys: sparse values are always CSR matrices. Empty arrays such as `(0, 5)` are written as `[]` and load as `(0,)`; 0.2.x readers don't know the 4.1 `{"shape", "dtype"}` form, so they still mis-read these arrays. |
 | 3 | 0.2.2 | As 4, plus: no `estimator_package` (classes resolved by name); dict values untyped (`"dict"` only), non-string keys in an `__openmodels_dict__` envelope; no per-element dtypes for lists of arrays; `np.bool_` tagged `bool`. |
 | 2 | 0.2.0, 0.2.1 | As 3, plus: `producer_version` is the scikit-learn version; `producers` instead of `packages`; no `domain_version`. |

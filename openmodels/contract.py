@@ -96,13 +96,38 @@ def _steps(node: Dict[str, Any]) -> Optional[List[Dict[str, Any]]]:
     return found
 
 
+def _dictionary_width(node: Dict[str, Any]) -> Optional[int]:
+    """A fitted ``SparseCoder``'s input width, from its ``dictionary`` param (n_components,
+    n_features): before scikit-learn 1.8 its ``n_features_in_`` is a property over it, so
+    files from those versions don't store it."""
+    if node.get("estimator_class") != "SparseCoder":
+        return None
+    if node.get("estimator_package", "sklearn") != "sklearn":
+        return None
+    if not isinstance(node.get("attributes"), dict):
+        return None
+    params = node.get("params")
+    dictionary = params.get("dictionary") if isinstance(params, dict) else None
+    if (
+        isinstance(dictionary, list)
+        and dictionary
+        and all(isinstance(row, list) for row in dictionary)
+        and len({len(row) for row in dictionary}) == 1
+    ):
+        return len(dictionary[0])
+    return None
+
+
 def _input_node(node: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     """The node recording the model's input: the node itself when it stores
-    ``n_features_in_``; a pipeline's first step; else, for a model whose ``n_features_in_``
-    is a property (``FeatureUnion``, a search's ``best_estimator_``), the first estimator
-    inside it that stores one."""
+    ``n_features_in_`` (or is a ``SparseCoder`` from before scikit-learn 1.8, see
+    `_dictionary_width`); a pipeline's first step; else, for a model whose
+    ``n_features_in_`` is a property (``FeatureUnion``, a search's ``best_estimator_``), the
+    first estimator inside it that stores one."""
     attributes = node.get("attributes")
     if isinstance(attributes, dict) and "n_features_in_" in attributes:
+        return node
+    if _dictionary_width(node) is not None:
         return node
     steps = _steps(node)
     if steps is not None:
@@ -144,7 +169,7 @@ def _inputs(doc: Dict[str, Any]) -> Dict[str, Any]:
     source = _input_node(doc)
     if source is not None:
         attributes = source["attributes"]
-        n_features = attributes.get("n_features_in_")
+        n_features = attributes.get("n_features_in_", _dictionary_width(source))
         if isinstance(n_features, int) and not isinstance(n_features, bool):
             inputs["n_features"] = n_features
         names = attributes.get("feature_names_in_")
@@ -194,6 +219,12 @@ def _outputs(doc: Dict[str, Any], serializer: Any) -> Dict[str, Any]:
         outputs["task"] = task
     for node in chain:
         attributes = node.get("attributes")
+        if isinstance(attributes, dict) and "classes_" not in attributes:
+            # RidgeClassifier before scikit-learn 1.8: a property over its label binarizer's.
+            binarizer = attributes.get("_label_binarizer")
+            attributes = (
+                binarizer.get("attributes") if isinstance(binarizer, dict) else None
+            )
         if isinstance(attributes, dict) and "classes_" in attributes:
             labels = _labels(attributes["classes_"])
             if labels is not None:

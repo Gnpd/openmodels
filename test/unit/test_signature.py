@@ -436,3 +436,30 @@ def test_input_mismatch_error_is_a_value_error():
     assert issubclass(InputMismatchError, ValueError)
     error = InputMismatchError(["one", "two"])
     assert error.problems == ["one", "two"] and "one; two" in str(error)
+
+
+def _without_n_features_in(data):
+    """A document as scikit-learn < 1.8 writes a SparseCoder: no stored n_features_in_ (a
+    property over the dictionary there)."""
+    if isinstance(data, dict):
+        if data.get("estimator_class") == "SparseCoder":
+            data.get("attributes", {}).pop("n_features_in_", None)
+            data.get("attributes", {}).pop("n_components_", None)
+        for value in data.values():
+            _without_n_features_in(value)
+    elif isinstance(data, list):
+        for value in data:
+            _without_n_features_in(value)
+    return data
+
+
+@pytest.mark.parametrize("in_pipeline", [False, True], ids=["alone", "first_step"])
+def test_a_sparse_coder_from_before_1_8_takes_its_dictionary_width(in_pipeline):
+    from sklearn.decomposition import SparseCoder
+
+    coder = SparseCoder(dictionary=rng.rand(2, 3))
+    model = make_pipeline(coder, StandardScaler()) if in_pipeline else coder
+    doc = _without_n_features_in(_doc(model.fit(X)))
+    signature = openmodels.signature(doc)
+    assert signature["fitted"] is True
+    assert signature["inputs"]["n_features"] == 3

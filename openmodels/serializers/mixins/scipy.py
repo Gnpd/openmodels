@@ -216,14 +216,28 @@ class ScipySerializerMixin(SerializerMixin):
     def _deserialize_bspline(self, data: Dict[str, Any]) -> BSpline:
         """
         Deserialize a dictionary back into a scipy.interpolate.BSpline object.
+
+        SciPy's constructor refuses knots that are all the same value, which
+        `SplineTransformer` fits on a constant feature, with the unchecked `construct_fast`.
+        Such a spline is checked with increasing knots in their place (so its sizes, degree and
+        coefficients are), then built the same way.
         """
         require_fields(data, "BSpline", ("t", "c", "k", "extrapolate"))
         try:
-            return BSpline(
-                t=np.array(data["t"]),
+            t = np.array(data["t"])
+            same_knots = (
+                t.ndim == 1 and t.size > 0 and np.isfinite(t[0]) and np.all(t == t[0])
+            )
+            spline = BSpline(
+                t=np.arange(t.size) if same_knots else t,
                 c=np.array(data["c"]),
                 k=data["k"],
                 extrapolate=data["extrapolate"],
+            )
+            if not same_knots:
+                return spline
+            return BSpline.construct_fast(
+                t.astype(np.float64), spline.c, spline.k, extrapolate=spline.extrapolate
             )
         except (TypeError, ValueError) as e:
             raise DeserializationError(f"Invalid BSpline in the model file: {e}") from e

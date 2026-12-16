@@ -14,6 +14,7 @@ from sklearn.base import BaseEstimator
 from sklearn.calibration import _SigmoidCalibration
 from sklearn.ensemble._hist_gradient_boosting.binning import _BinMapper
 from sklearn.gaussian_process._gpc import _BinaryGaussianProcessClassifierLaplace
+from sklearn.impute._iterative import IterativeImputer
 from sklearn.multiclass import _ConstantPredictor
 from sklearn.utils.discovery import all_estimators
 
@@ -27,6 +28,9 @@ ALL_ESTIMATORS["_BinaryGaussianProcessClassifierLaplace"] = (
     _BinaryGaussianProcessClassifierLaplace
 )
 ALL_ESTIMATORS["_ConstantPredictor"] = _ConstantPredictor
+# Experimental before scikit-learn 1.10: all_estimators() lists it there only if
+# sklearn.experimental.enable_iterative_imputer was imported before openmodels.
+ALL_ESTIMATORS["IterativeImputer"] = IterativeImputer
 try:  # CalibratedClassifierCV(method="temperature"), scikit-learn >= 1.8
     from sklearn.calibration import _TemperatureScaling
 
@@ -34,7 +38,7 @@ try:  # CalibratedClassifierCV(method="temperature"), scikit-learn >= 1.8
 except ImportError:
     pass
 
-TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1"]
+TESTED_VERSIONS = ["1.6.1", "1.7.2", "1.8.0", "1.9.1", "1.10.0"]
 
 NOT_SUPPORTED_ESTIMATORS: list[str] = [
     # Regressors: all regressors work!! Hurray!

@@ -188,15 +188,26 @@ KNOWN_ROUNDTRIP_XFAILS.update(
 # variants pass cleanly on 1.7+). Kept out of KNOWN_ROUNDTRIP_XFAILS/strict=True: since this is
 # genuinely fixed upstream from 1.7 onward, an unconditional strict entry would XPASS on every
 # newer scikit-learn version this repo tests against - see KNOWN_ROUNDTRIP_VERSION_XFAILS below,
-# which only applies below the given scikit-learn version.
+# whose entries only apply from min_version (included) to max_version (excluded); None means no
+# limit on that side.
 KNOWN_ROUNDTRIP_VERSION_XFAILS: dict = {
     ("BayesianRidge", "check_sample_weight_equivalence_on_dense_data"): (
         _SAMPLE_WEIGHT_EQUIVALENCE_REASON,
+        None,
         (1, 7),
     ),
     ("KBinsDiscretizer", "check_sample_weight_equivalence_on_dense_data"): (
         _SAMPLE_WEIGHT_EQUIVALENCE_REASON,
+        None,
         (1, 7),
+    ),
+    # QuantileTransformer.fit takes sample_weight from 1.10, but only with dense data (verified
+    # directly: a bare, unpatched estimator fails this check the same way).
+    ("QuantileTransformer", "check_sample_weight_equivalence_on_sparse_data"): (
+        "scikit-learn limitation, unrelated to serialization: QuantileTransformer.fit raises "
+        "NotImplementedError for sample_weight with sparse input.",
+        (1, 10),
+        None,
     ),
 }
 
@@ -304,8 +315,10 @@ def test_estimator_conformance_roundtrip(estimator, check, request):
     if reason is None:
         version_entry = KNOWN_ROUNDTRIP_VERSION_XFAILS.get(key)
         if version_entry is not None:
-            version_reason, max_version = version_entry
-            if _SKLEARN_VERSION < max_version:
+            version_reason, min_version, max_version = version_entry
+            if (min_version is None or _SKLEARN_VERSION >= min_version) and (
+                max_version is None or _SKLEARN_VERSION < max_version
+            ):
                 reason = version_reason
     if reason is None:
         reason = _scipy_version_xfail(estimator, check)

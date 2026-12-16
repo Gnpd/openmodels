@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **scikit-learn 1.10 support**: tested on 1.6.1, 1.7.2, 1.8.0, 1.9.1 and 1.10.0. openmodels
+  now requires `scikit-learn>=1.6.0,<1.11` (was `<1.10` in 0.3.1): each new minor version is
+  allowed once it's tested. Trees with categorical splits (`categorical_features` on
+  decision trees, extra trees, random and extra-trees forests) save and load in every format,
+  with their encoder state; their categorical state is validated on load like the rest of a
+  tree. Files from before 1.10 load on 1.10, and numerical-only trees from 1.10 load on older
+  versions; a tree with categorical splits needs 1.10 or later. See `docs/format.md` for the
+  `Tree` fields and "Loading across scikit-learn versions" (`docs/supported_models.md`) for
+  what loads where
 - **`openmodels predict MODEL DATA`**: runs a model on a data file from the shell. Loads it as
   `verify` does (fingerprint checked, verification rows rerun; `--no-verify` skips the rows),
   checks the data against its signature first (`--no-check` skips it; columns only in another
@@ -17,8 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `decision_<a>_vs_<b>` for one-vs-one, ...). Reads `.csv`, `.tsv`, `.npy`, `.parquet` or CSV on
   stdin, writes CSV on stdout or `.csv`, `.tsv`, `.json`, `.npy`, `.parquet`; `--method`
   (repeatable; `inverse_transform` runs alone, on data in the transformed space),
-  `--id-column` (values kept as written), `--no-header`. Text is UTF-8 with `
-` line ends, on
+  `--id-column` (values kept as written), `--no-header`. Text is UTF-8 with `\n` line ends, on
   stdout too; files are written whole or not at all, and never over the model or the data.
   Option errors are reported before the model is read. pandas is optional (needed for text
   columns and Parquet). See `docs/cli.md`
@@ -40,7 +48,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `openmodels plugins [--load]` lists them. See `docs/plugins.md`
 - **`openmodels.cli` entry-point group**: other packages add commands to `openmodels`. A plugin
   that fails is skipped with a warning
-
 - **Content fingerprint.** Every saved file stores `metadata.fingerprint = {"algorithm":
   "sha256", "value": ...}`: the SHA-256 of the document's canonical JSON, leaving out
   `created_at`, `dependency_versions`, `producer_version` and the fingerprint itself. The same model
@@ -98,6 +105,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`load`/`deserialize` rerun a file's verification rows by default** when it has them (only
   files saved with `verify=` do), raising `VerificationError` on a difference. `verify=False`
   skips it
+- Loading a file saved with a newer scikit-learn than the running one warns when it drops a
+  param the running version doesn't take (e.g. scikit-learn 1.10's `LogisticRegression(alpha=...)`
+  on 1.9): the model may predict as saved, but `get_params()` doesn't show the param and
+  fitting again can fail or differ. Loading on an older scikit-learn is best effort; unset params
+  (None, `"deprecated"`, `"warn"`) and private helper classes don't warn
 - A file edited by hand after it was saved (its metadata included) no longer loads: remove
   `metadata.fingerprint`, or load the original and save it again with the change. Computing the
   fingerprint costs about one more JSON encoding of the document on save and on load
@@ -108,6 +120,83 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - User `metadata` can't set `inputs`, `verification` or `fingerprint`, which openmodels writes
   and reads itself: they raise `SerializationError` naming the argument to use (`input_example`
   / `feature_names`, `verify`). A non-dict `metadata` raises it too
+- Two kinds of model that another scikit-learn version silently gives other probabilities now
+  raise `DeserializationError` on load, saying which version to use:
+  - a `CalibratedClassifierCV` from the other side of scikit-learn 1.10, which changed what its
+    calibrators read, unless its classifier and method give the same result either way
+    (classifiers without `predict_proba`, and others). Where only extreme scores can differ, it
+    loads with a warning;
+  - a `LogisticRegression` or `LogisticRegressionCV` from before scikit-learn 1.8, which removed
+    `multi_class`, fitted one-vs-rest on more than 2 classes (`multi_class="ovr"`, or
+    `solver="liblinear"`), or with `multi_class="multinomial"` on 2.
+
+### Fixed
+
+- `IterativeImputer` works after loading, on every supported scikit-learn version: `transform`
+  failed with `AttributeError`. Its empty-feature mask and value limits are now saved, and its
+  imputation sequence is restored. In files saved by older openmodels versions the mask and
+  limits are rebuilt; with `keep_empty_features=True` or `initial_strategy="constant"` they
+  sometimes can't be, and loading warns to fit again. Below scikit-learn 1.10, where it's
+  experimental, its files load whether or not `enable_iterative_imputer` was imported first.
+- `SplineTransformer` works after loading on scikit-learn 1.10, files saved with older versions
+  included: the `_unique_knot_mask` its `transform` reads is rebuilt from the knots.
+- `LogisticRegressionCV` files load across scikit-learn 1.10, which made `C_` and `Cs_` read-only
+  properties: a file saved before it failed to load there (`property 'C_' ... has no setter`).
+  `alpha_` and `alphas_` are derived from them, and back for a 1.10 file loaded on an older
+  version. `C_` and `Cs_` also survive saving and loading on 1.10, and the `l1_ratios=None`
+  default of scikit-learn 1.7 and earlier, with which 1.10 can't predict, is converted.
+- `LogisticRegression` and `LogisticRegressionCV` files from before scikit-learn 1.10 fit again on
+  1.10 as they did: 1.10 removed `penalty`, so a model with `penalty="l1"` silently became an L2
+  one, one with `penalty=None` gained a penalty, and scikit-learn 1.7's `l1_ratio=None` default
+  was refused. Unfitted ones (e.g. inside a `GridSearchCV`) are converted too.
+- `RidgeClassifier` and `RidgeClassifierCV` files load and predict across scikit-learn 1.8, which
+  made `classes_` a plain attribute: older files failed on `predict` from 1.8 on, and newer ones
+  failed to load before it, as `SparseCoder` files did. `openmodels.signature` also reports the
+  classes of files saved before 1.8.
+- `openmodels.signature` reports the input width (`n_features`) of a `SparseCoder` file saved
+  before scikit-learn 1.8, alone or as a pipeline's first step: it's read from the `dictionary`
+  param, since `n_features_in_` was a property then and isn't stored.
+- More files load and predict on a scikit-learn version other than the one that saved them:
+  - `SimpleImputer` and `IterativeImputer` from before 1.8 failed on `transform` from 1.8 on, and
+    ones with a constant fill value from 1.8 on failed before it. An `IterativeImputer` with
+    `initial_strategy="constant"` and an empty feature also failed across 1.8;
+  - `SVC`, `NuSVC`, `SVR`, `NuSVR` and `OneClassSVM` fitted on sparse data failed to predict across
+    1.9;
+  - `ClassifierChain` and `RegressorChain` failed to load between 1.6 and 1.9 or later, which
+    renamed `base_estimator` to `estimator`;
+  - `SelectFromModel` over a `LogisticRegression` or `LogisticRegressionCV` from before 1.8 failed
+    from 1.8 on. One from 1.8 or later with an L1 penalty could select other features before it;
+  - `SparseCoder` from before 1.8 failed on `get_feature_names_out` from 1.8 on;
+  - `LogisticRegressionCV.score` failed before 1.9 for a file from 1.9 or later.
+- A `SplineTransformer` fitted on data with a constant feature can be loaded. It failed with
+  `Invalid BSpline in the model file: Need at least two internal knots`.
+
+## [0.3.1] - 2026-12-10
+
+### Added
+
+- `openmodels.utils.estimator_checks.make_check_data(estimator)`: the data the checks fit an
+  estimator on (30 samples, 3 features, adjusted to its tags), to fit a model the estimator takes
+  as a param on data of the same shape.
+
+### Changed
+
+- The estimator checks keep fitted the estimators an estimator holds as params, at any depth,
+  instead of unfitting them as scikit-learn's `clone` does. An estimator that takes an already
+  fitted model (an outlier detector wrapping a fitted PCA, `SelectFromModel(..., prefit=True)`)
+  can now be checked: `fit` used to fail with `NotFittedError`. The fitted model is copied, never
+  changed; everything else is cloned as before.
+- When `check_estimators_openmodels` fails, the attributes it lists as not saved include those of
+  the estimators the estimator holds, by their path (e.g. `model._scale`), not only its own.
+
+### Fixed
+
+- `docs/estimator_checks.md` said the check data has 2 features; it has 3.
+- openmodels now requires scikit-learn below 1.10 (`>=1.6.0,<1.10`), which it doesn't support
+  yet. With scikit-learn 1.10, tree models (decision trees, forests, gradient boosting, AdaBoost,
+  bagging, `IsolationForest`, `RandomTreesEmbedding`) can't be saved or loaded, as their trees
+  gained categorical splits, and `IterativeImputer` and `SplineTransformer` load without new
+  private state they need (`_is_empty_feature`, `_unique_knot_mask`).
 
 ## [0.3.0] - 2026-12-06
 
@@ -809,11 +898,3 @@ stability commitment.
 
 - Implemented safe alternatives to pickle serialization
 
-## [Unreleased]
-
-### Planned
-
-- Support for TensorFlow models
-- YAML serialization format
-- Enhanced documentation with more examples and use cases
-- Support for more scikit-learn models including ensemble methods and neural networks

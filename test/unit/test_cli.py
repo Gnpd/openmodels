@@ -355,7 +355,11 @@ def test_predict_numeric_names_written_differently(capsys, tmp_path):
     assert code == 0, err
     assert "renamed to the model's" in err and "'4000' for '4000.0'" in err
     expected = fitted.predict(pd.DataFrame(SPECTRA[:3, :3], columns=names))
-    np.testing.assert_array_equal([float(r[0]) for r in _rows(out)[1:]], expected)
+    # Equal up to rounding: the model gets the CSV's rows as a row-major array, which older
+    # NumPy (1.23) sums in another order than the DataFrame (last-bit differences).
+    np.testing.assert_allclose(
+        [float(r[0]) for r in _rows(out)[1:]], expected, rtol=1e-12
+    )
     shifted = _csv(tmp_path / "s.csv", SPECTRA[:3, :3], ["3900", "3899", "3898"])
     code, _, err = _run(capsys, "predict", model, shifted)
     assert code == 1 and "the axis is shifted by -100" in err

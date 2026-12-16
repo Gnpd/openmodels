@@ -51,7 +51,7 @@ def _doc(model, serializer=None, **kwargs):
 
 
 PIPE = make_pipeline(
-    FunctionTransformer(np.log1p), StandardScaler(), LogisticRegression()
+    FunctionTransformer(np.log1p), StandardScaler(), LogisticRegression(max_iter=200)
 ).fit(X, Y)
 
 
@@ -252,7 +252,7 @@ def test_tree_has_pipeline_steps_by_name():
     ]
     assert report.tree["children"][2]["path"] == "$.params.steps[2][1]"
     assert report.tree["children"][2]["fitted"] is True
-    assert report.tree["children"][2]["params"]["C"] == 1.0
+    assert report.tree["children"][2]["params"]["max_iter"] == 200
 
 
 def test_printed_tree_collapses_repeated_children():

@@ -1,0 +1,62 @@
+name: Newest scikit-learn
+
+# pyproject.toml caps scikit-learn below the next untested minor version, so the regular CI
+# never sees a new release. This job installs the newest one anyway, past the cap, to find out
+# early whether openmodels works with it. A failure here means: support the new version (or
+# keep the cap), not that a PR broke something. It doesn't block PRs.
+# Scheduled runs use the default branch's copy of this file.
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sklearn-latest-${{ github.ref }}
+  cancel-in-progress: true
+
+on:
+  schedule:
+    - cron: '0 6 1 * *'  # 06:00 UTC on the 1st of each month
+  workflow_dispatch:
+    inputs:
+      pre:
+        description: 'Include pre-releases (release candidates)'
+        type: boolean
+        default: false
+
+jobs:
+  sklearn-latest:
+    name: newest scikit-learn${{ inputs.pre && ' (pre-releases included)' || '' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install poetry
+          poetry install
+
+      # pip reports the conflict with openmodels' own cap and installs it anyway, which is
+      # the point of this job.
+      - name: Install the newest scikit-learn, past the cap
+        env:
+          PRE: ${{ inputs.pre && '--pre' || '' }}
+        run: poetry run pip install --upgrade $PRE scikit-learn
+
+      - name: Print environment
+        run: |
+          python --version
+          poetry run python -c "import sklearn, numpy, scipy, pandas; print('sklearn', sklearn.__version__, 'numpy', numpy.__version__, 'scipy', scipy.__version__, 'pandas', pandas.__version__)"
+
+      - name: Run tests
+        run: poetry run pytest -n auto test
+
+      # Opt-in (deselected by default): every estimator option through save/load.
+      - name: Run options sweep
+        if: ${{ !cancelled() }}
+        run: poetry run pytest -n auto -m sweep test/roundtrip/test_options_sweep.py test/roundtrip/test_resume_training.py
