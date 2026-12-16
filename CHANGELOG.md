@@ -5,7 +5,7 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-16
 
 ### Added
 
@@ -84,15 +84,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   listing every mismatch: feature count, 1-D input, missing/extra/reordered columns, text where
   numbers are expected. Numeric names (a spectral axis) are compared as numbers, so `4000` and
   `"4000.0"` match, and a mismatch is described as a shifted, reversed or different axis. Warns
-  for an unfitted model. `inspect` shows the signature, and warns
-  for an unfitted model
+  for an unfitted model. `inspect` shows the signature
 - **Self-verifying files**: `save`/`serialize(..., verify=rows)` stores up to 20 rows and the
   model's outputs on them (`predict`, `predict_proba`, `decision_function`, `transform`,
   `score_samples`, `inverse_transform`; or `verify_methods=`) in `metadata.verification`, and
   loading reruns them: `VerificationError` (a `DeserializationError`) if an output differs
   beyond `verify_rtol` (default 1e-7; labels exactly), or if the rows can't be rerun.
-  `verify="warn"` warns instead, `verify=False` skips; any other value is a `ValueError`. `openmodels.verify(path)` returns a `VerificationReport` without raising; `inspect`
-  shows whether a file has rows. Opt-in only: the rows are stored in the file. See
+  `verify="warn"` warns instead, `verify=False` skips; any other value is a `ValueError`.
+  `openmodels.verify(path)` returns a `VerificationReport` without raising; `inspect` shows
+  whether a file has rows. Opt-in only: the rows are stored in the file. See
   "Self-verifying files" (`docs/verification.md`)
 - **Type hints for users**: the package ships a `py.typed` marker (PEP 561), so mypy, Pyright
   and IDEs check code that calls openmodels against its annotations instead of treating it as
