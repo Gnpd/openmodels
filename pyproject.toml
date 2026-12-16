@@ -7,6 +7,9 @@ authors = [
     { name = "Pau Cabaneros", email = "pau.cabaneros@gmail.com" },
     { name = "Raúl Marín", email = "hi@raulmarin.dev" },
 ]
+maintainers = [
+    { name = "Alejandro Gutierrez", email = "a.gutierrez@g-npd.com" },
+]
 license = "MIT"
 readme = "README.md"
 requires-python = ">=3.11,<4.0"
@@ -35,11 +38,11 @@ yaml = ["PyYAML (>=6.0,<7.0)"]
 openmodels = "openmodels.cli:main"
 
 [project.urls]
-Homepage = "https://gnpd.github.io/openmodels/"
-Repository = "https://github.com/Gnpd/openmodels"
-Documentation = "https://gnpd.github.io/openmodels/"
-Changelog = "https://github.com/Gnpd/openmodels/blob/main/CHANGELOG.md"
-Issues = "https://github.com/Gnpd/openmodels/issues"
+Homepage = "https://openmodels-dev.github.io/openmodels/"
+Repository = "https://github.com/openmodels-dev/openmodels"
+Documentation = "https://openmodels-dev.github.io/openmodels/"
+Changelog = "https://github.com/openmodels-dev/openmodels/blob/main/CHANGELOG.md"
+Issues = "https://github.com/openmodels-dev/openmodels/issues"
 
 [tool.poetry.dependencies]
 python = ">=3.11,<4.0"

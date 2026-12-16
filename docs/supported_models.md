@@ -136,7 +136,7 @@ A few kinds of objects can't be saved; saving one raises `SerializationError`:
 | A scorer class of your own, or a scorer with a metadata request (`set_score_request`) | A scorer from `make_scorer(...)` or `get_scorer(name)`, which saves; request the metadata again after loading |
 | A cross-validation splitter class of your own | A `sklearn.model_selection` splitter, or `cv=` a list of `(train, test)` index arrays |
 | A function from a module that isn't trusted | See "Functions" in [the format reference](format.md) |
-| A function that reads or writes files, downloads or runs code (`np.save`, `np.load`, `scipy.io.savemat`, `sklearn.datasets.dump_svmlight_file`, ...) | A function that doesn't: these are never loaded from a model file, so they aren't saved (see [SECURITY.md](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md)) |
+| A function that reads or writes files, downloads or runs code (`np.save`, `np.load`, `scipy.io.savemat`, `sklearn.datasets.dump_svmlight_file`, ...) | A function that doesn't: these are never loaded from a model file, so they aren't saved (see [SECURITY.md](https://github.com/openmodels-dev/openmodels/blob/main/SECURITY.md)) |
 | A `functools.partial` with positional arguments, e.g. `partial(np.round, 2)` | Keyword arguments: `partial(np.round, decimals=2)` |
 
 ## Custom & Third-Party Estimators
@@ -175,7 +175,7 @@ SerializationError: Can't serialize MyRegressor.solver_ (mypackage._solvers.Solv
 
 If the type is a general NumPy, SciPy or scikit-learn type that OpenModels doesn't support yet
 (say, a SciPy object a custom estimator keeps as fitted state), please
-[open an issue](https://github.com/Gnpd/openmodels/issues): support for it can be added to
+[open an issue](https://github.com/openmodels-dev/openmodels/issues): support for it can be added to
 OpenModels, and every estimator gets it. OpenModels doesn't add handlers for a third-party
 package's own types or private state, though. If an estimator you maintain needs those, the fix
 belongs in the estimator: the changes are scikit-learn conventions, and they also help
@@ -225,7 +225,7 @@ manager = SerializationManager(
 
 If you maintain a scikit-learn compatible package and something doesn't round-trip, check it
 against "What a third-party estimator needs" above, or
-[open an issue](https://github.com/Gnpd/openmodels/issues) and we'll help find what to change.
+[open an issue](https://github.com/openmodels-dev/openmodels/issues) and we'll help find what to change.
 
 ## Serialization Formats
 
@@ -239,6 +239,6 @@ dict ({doc}`format`); only the encoding differs.
 | YAML | `"yaml"` | `YAMLConverter` | Yes | Yes (`yaml.safe_load` only) | `pip install openmodels[yaml]` |
 | Pickle | `"pickle"` | `PickleConverter` | No (binary) | **No**: only load files you trust | included |
 
-See [SECURITY.md](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md) for what
+See [SECURITY.md](https://github.com/openmodels-dev/openmodels/blob/main/SECURITY.md) for what
 "safe" covers. Custom formats can be added by implementing the `FormatConverter` protocol
 and registering with `FormatRegistry`; see {ref}`adding-a-format`.

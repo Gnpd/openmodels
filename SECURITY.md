@@ -10,7 +10,7 @@ supported with security fixes.
 Please **do not** open a public GitHub issue for security vulnerabilities.
 
 Instead, report it privately via
-[GitHub Security Advisories](https://github.com/Gnpd/openmodels/security/advisories/new),
+[GitHub Security Advisories](https://github.com/openmodels-dev/openmodels/security/advisories/new),
 or by emailing a.gutierrez@g-npd.com. Include as much detail as you can (affected version,
 reproduction steps, impact) so we can assess and respond quickly.
 

@@ -1,6 +1,6 @@
 # Contributing to OpenModels
 
-We appreciate your interest in contributing to OpenModels and welcome contributions from everyone. Whether you have bug reports, ideas for new features, or want to improve the code, your contributions are valuable. Check the [open issues](https://github.com/Gnpd/openmodels/issues) to see what we're working on.
+We appreciate your interest in contributing to OpenModels and welcome contributions from everyone. Whether you have bug reports, ideas for new features, or want to improve the code, your contributions are valuable. Check the [open issues](https://github.com/openmodels-dev/openmodels/issues) to see what we're working on.
 
 OpenModels is a project designed for production code, focusing on maintaining high-quality standards. Please adhere to the following guidelines when contributing:
 
@@ -157,4 +157,4 @@ Update OpenModels documentation if your changes affect the API or functionality.
 
 ## License
 
-By contributing to OpenModels, you agree that your contributions will be licensed under its [MIT license](https://github.com/Gnpd/openmodels/blob/main/LICENSE).
+By contributing to OpenModels, you agree that your contributions will be licensed under its [MIT license](https://github.com/openmodels-dev/openmodels/blob/main/LICENSE).

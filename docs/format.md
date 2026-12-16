@@ -2,7 +2,7 @@
 
 `serialize()` turns a scikit-learn model into a plain `dict`, the same for every encoding
 (`"json"`, `"pickle"`, `"msgpack"`, `"yaml"`). Format version: **4.2**. For what each encoding
-requires you to trust, see [Security](https://github.com/Gnpd/openmodels/blob/main/SECURITY.md).
+requires you to trust, see [Security](https://github.com/openmodels-dev/openmodels/blob/main/SECURITY.md).
 
 ## Example
 
