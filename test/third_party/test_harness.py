@@ -1,8 +1,22 @@
 """The harness's own logic, independent of any package."""
 
-from test.third_party._harness import classify
+from types import SimpleNamespace
 
-_STATE = "X needs state beyond its params and public fitted attributes ending in '_': ..."
+import pytest
+from sklearn.base import BaseEstimator
+
+from test.third_party._harness import (
+    Gap,
+    PackageSpec,
+    _report_stale,
+    _skip_if_fixed_upstream,
+    classify,
+    unknown_gap_keys,
+)
+
+_STATE = (
+    "X needs state beyond its params and public fitted attributes ending in '_': ..."
+)
 
 
 def test_classify_convention_break_is_upstream():
@@ -41,3 +55,53 @@ def test_classify_unknown_method_is_nobodys_gap():
     assert classify({"check_inference_methods_known": "..."}) == {
         "check_inference_methods_known": None
     }
+
+
+# ==== known gaps across the package's versions ====
+
+UPSTREAM = Gap("fixed in the package's development version", owner="upstream")
+OURS = Gap("a value type openmodels lacks", owner="openmodels")
+
+
+def test_an_openmodels_gap_that_passes_fails():
+    with pytest.raises(AssertionError, match="now pass, remove them"):
+        _report_stale("Est", [("roundtrip", OURS)])
+
+
+def test_an_upstream_gap_that_passes_skips_naming_it():
+    _report_stale("Est", [("roundtrip", UPSTREAM)])  # not a failure
+    with pytest.raises(pytest.skip.Exception, match="fixed upstream.*roundtrip"):
+        _skip_if_fixed_upstream("Est", [("roundtrip", UPSTREAM)])
+    _skip_if_fixed_upstream("Est", [("roundtrip", OURS)])  # nothing to skip for
+
+
+class Est(BaseEstimator):
+    pass
+
+
+def _spec(**kwargs):
+    return PackageSpec(
+        name="pkg",
+        discover=lambda: [("Est", Est)],
+        data=lambda e: SimpleNamespace(),
+        **kwargs,
+    )
+
+
+def test_gap_keys_must_name_a_case_and_a_check():
+    spec = _spec(
+        known_gaps={
+            ("Est", "roundtrip"): UPSTREAM,
+            ("Est", "no_such_check"): UPSTREAM,
+            ("Typo", "roundtrip"): UPSTREAM,
+        }
+    )
+    assert unknown_gap_keys(spec) == [("Est", "no_such_check"), ("Typo", "roundtrip")]
+
+
+def test_a_newer_estimator_may_be_missing():
+    spec = _spec(
+        known_gaps={("Newer", "roundtrip"): UPSTREAM, ("Newer-v", "params"): UPSTREAM},
+        newer_estimators={"Newer": "after 1.0"},
+    )
+    assert unknown_gap_keys(spec) == []

@@ -26,7 +26,6 @@ from sklearn.cross_decomposition import PLSRegression
 from sklearn.decomposition import PCA
 
 from test.third_party._harness import (
-    CHECKS,
     CONVENTION_CHECKS,
     FORMATS,
     Gap,
@@ -37,6 +36,7 @@ from test.third_party._harness import (
     estimator_cases,
     required_params,
     unclassified_methods,
+    unknown_gap_keys,
 )
 
 pytestmark = pytest.mark.filterwarnings("ignore")
@@ -249,6 +249,8 @@ CHEMOTOOLS = PackageSpec(
     extra_not_inference=EXTRA_NOT_INFERENCE,
     call_overrides=CALL_OVERRIDES,
     known_gaps=KNOWN_GAPS,
+    # On chemotools' main branch, not in 0.5.0 (the latest release): drop once released.
+    newer_estimators={"PLSDA": "after 0.5.0 (chemotools #298)"},
     check_data=_check_data,
     # inspector/plotting need matplotlib (chemotools[viz]) and hold displays, not estimators.
     skipped_warning=r"Skipping '(?!chemotools\.(?:inspector|plotting)')[^']*' during discovery",
@@ -288,9 +290,7 @@ def test_every_public_method_is_classified():
 
 
 def test_known_gaps_are_real_cases():
-    ids = {case.id for case in CASES}
-    checks = set(CHECKS) | set(CONVENTION_CHECKS) | set(CHEMOTOOLS.calls)
-    bad = [key for key in KNOWN_GAPS if key[0] not in ids or key[1] not in checks]
+    bad = unknown_gap_keys(CHEMOTOOLS)
     assert not bad, f"KNOWN_GAPS entries that match no case/check: {bad}"
     assert all(isinstance(gap, Gap) for gap in KNOWN_GAPS.values())
 
