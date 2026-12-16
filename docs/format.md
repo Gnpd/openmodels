@@ -99,7 +99,7 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `slice` | `{"start", "stop", "step"}` | `slice` |
 | `type` | `{"type_name": "float32"}` | a builtin or NumPy scalar type |
 | `dtype` | the dtype's text | `np.dtype` |
-| `function`, `ufunc`, `builtin_function_or_method`, `method` | `{"module", "name"}` | the function, if allowed (see below) |
+| `function`, `ufunc`, `builtin_function_or_method`, `method`, `_lru_cache_wrapper`, `cython_function_or_method`, `_Function` (SciPy's uarray functions, e.g. `scipy.fft.fft`), `MultiUFunc` | `{"module", "name"}` | the function, if allowed (see below). The last four were written but not read before openmodels 0.4.0, which loaded their `{"module", "name"}` dict as is |
 | `partial` | `{"partial": {"func", "args", "keywords"}, "types", "dtypes"}`: a typed dict | `functools.partial`; its `func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules; `args` is always `[]` (a partial with positional arguments is refused at save and at load) |
 | `cv_splitter` | `{"cv_splitter": {"class", "params"}, "types", "dtypes"}`: a typed dict, like `partial` | a cross-validation splitter (`KFold`, `ShuffleSplit`, `RepeatedKFold`, ...); `class` must be a public splitter class of `sklearn.model_selection`, and params its constructor doesn't accept are dropped |
 | `_Scorer` | `{"scorer": {"score_func", "sign", "kwargs", "response_method"}, "types", "dtypes"}`: a typed dict, like `partial` | a scorer from `make_scorer(...)` or `get_scorer(name)`, rebuilt by `make_scorer`; `score_func` must be one of the function tags above or `_ArrayFunctionDispatcher`, and is loaded under the same rules; `sign` is 1 or -1 |
@@ -108,6 +108,10 @@ structure: a list of tags for a list, a typed entry for a dict.
 | `rv_continuous_frozen`, `rv_discrete_frozen` | `{"dist_name", "args", "kwargs"}` | frozen `scipy.stats` distribution |
 | `csr_matrix` | `{"data", "indptr", "indices", "shape", "dtype"}` as CSR, plus `"format"` (`"csr"`, `"csc"`, `"coo"`, `"lil"`, `"bsr"`, `"dia"`, `"dok"`), `"container"` (`"matrix"` or `"array"`) and, for BSR, `"blocksize"` | any 2-D SciPy sparse matrix or array, as the same class; `csr_matrix` when `"format"`/`"container"` are absent (files before 4.1) |
 | `RandomState` | `get_state()` as a list: `["MT19937", key, pos, has_gauss, cached_gaussian]` | `np.random.RandomState`; every field is checked (624 32-bit keys, `pos` 0-624) |
+
+A value with no tag (or `"none"`) loads as its plain JSON value. Since openmodels 0.4.0, a tag
+the reader has no loader for (a newer version's, or a crafted one), or `NoneType` with a value
+other than `null`, fails with `DeserializationError`; earlier versions returned the raw value.
 | `Generator` | `{"bit_generator", "state"}`: NumPy's state dict without its `bit_generator` key; integers too wide for 64 bits (PCG64's `state` and `inc`) as decimal text | `np.random.Generator`; `bit_generator` must be `MT19937`, `PCG64`, `PCG64DXSM`, `Philox` or `SFC64`, and every field is checked |
 | `make_column_selector` | `{"pattern", "dtype_include", "dtype_exclude"}` | `make_column_selector` |
 | a kernel name, e.g. `"RBF"` | `{"kernel_type", "params"}` | Gaussian-process kernel |
@@ -137,9 +141,9 @@ Typed dict, and a dict with non-string keys:
 
 | Rule | |
 |---|---|
-| Saved | module and name; a bound method only if its module exposes it by name (`np.random.rand`) |
+| Saved | module and name; a bound method only if its module exposes it by name (`np.random.rand`); a callable whose type has no function tag (see Type tags) is refused (`SerializationError`) |
 | Loaded from | already-imported modules of `numpy`, `scipy`, `sklearn`, registered estimators' packages (custom, or from a plugin the file uses), or `trusted_function_modules` |
-| Refused | private names, `__main__`, anything that isn't a function, builtin, ufunc or bound method, and functions that read or write files, download or run code (NumPy's `save`, `load`, ..., `scipy.io`, `sklearn.datasets`; see `SECURITY.md`), even from a trusted module (`DeserializationError`; `SerializationError` at save) |
+| Refused | private names, `__main__`, anything that isn't a function, builtin, ufunc, bound method, `lru_cache` wrapper, Cython function or SciPy uarray / multi-ufunc function, and functions that read or write files, download or run code (NumPy's `save`, `load`, ..., `scipy.io`, `sklearn.datasets`; see `SECURITY.md`), even from a trusted module (`DeserializationError`; `SerializationError` at save) |
 
 ## Metadata
 

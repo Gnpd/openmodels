@@ -10,6 +10,7 @@ import json
 
 import numpy as np
 import pytest
+import scipy.fft
 import scipy.special
 from sklearn.cluster import FeatureAgglomeration
 from sklearn.compose import TransformedTargetRegressor
@@ -307,4 +308,90 @@ def test_partial_of_a_disallowed_function_in_a_file_refused():
     }
     data["params"]["func"]["types"]["dict"]["func"] = "function"
     with pytest.raises(DeserializationError, match="defined in 'os'"):
+        manager.deserialize(json.dumps(data))
+
+
+# ==== other callable types: uarray, multi-ufuncs, lru_cache wrappers, Cython ====
+# They used to save under their class name, which no loader read: the loaded model's func
+# was the reference dict, and the first transform raised TypeError.
+
+
+def _first_of_type(module, type_name):
+    for name in dir(module):
+        value = getattr(module, name, None)
+        if not name.startswith("_") and type(value).__name__ == type_name:
+            return value
+    return None
+
+
+_OTHER_CALLABLES = {
+    "_Function": scipy.fft.fft,  # uarray: scipy.fft.fft's own type
+    "_lru_cache_wrapper": scipy.fft.next_fast_len,
+    "MultiUFunc": _first_of_type(scipy.special, "MultiUFunc"),  # newer SciPy only
+    "cython_function_or_method": _first_of_type(
+        scipy.special, "cython_function_or_method"
+    ),
+}
+
+
+@pytest.mark.parametrize("tag", sorted(_OTHER_CALLABLES))
+def test_other_callable_types_load_as_the_same_function(tag):
+    func = _OTHER_CALLABLES[tag]
+    if func is None:
+        pytest.skip(f"this SciPy has no {tag}")
+    manager = SerializationManager(SklearnSerializer())
+    text = manager.serialize(FunctionTransformer(func=func))
+    assert json.loads(text)["param_types"]["func"] == tag  # as 0.3 wrote them
+    assert manager.deserialize(text).func is func
+
+
+def test_fft_transformer_works_after_loading():
+    model = FunctionTransformer(func=scipy.fft.fft).fit(X)
+    loaded = _roundtrip(model)
+    assert loaded.func is scipy.fft.fft
+    np.testing.assert_array_equal(loaded.transform(X), model.transform(X))
+
+
+@pytest.mark.parametrize("tag", ["_Function", "_lru_cache_wrapper"])
+def test_other_callable_tags_keep_the_denylist(tag):
+    manager = SerializationManager(SklearnSerializer())
+    data = json.loads(manager.serialize(FunctionTransformer(func=scipy.fft.fft)))
+    data["metadata"].pop("fingerprint")  # crafted: as an attacker would, drop it
+    data["params"]["func"] = {"module": "scipy.io", "name": "loadmat"}
+    data["param_types"]["func"] = tag
+    with pytest.raises(DeserializationError, match="loadmat"):
+        manager.deserialize(json.dumps(data))
+
+
+class _CallableObject:
+    """A callable that names a real function but isn't one of the function types."""
+
+    __module__ = "scipy.fft"
+    __name__ = "fft"
+
+    def __call__(self, X):
+        return X
+
+
+def test_callable_of_an_unloadable_type_fails_at_save():
+    with pytest.raises(SerializationError, match="can't be loaded back as functions"):
+        SklearnSerializer().serialize(FunctionTransformer(func=_CallableObject()))
+
+
+@pytest.mark.parametrize(
+    "tag, value",
+    [
+        ("_SomeNewType", {"module": "scipy.fft", "name": "fft"}),
+        ("NoneType", {"module": "scipy.fft", "name": "fft"}),
+    ],
+    ids=["unknown_tag", "NoneType_with_a_value"],
+)
+def test_a_value_no_loader_reads_is_refused(tag, value):
+    """It used to come back as its raw data (here a dict where a function belongs)."""
+    manager = SerializationManager(SklearnSerializer())
+    data = json.loads(manager.serialize(FunctionTransformer(func=np.log1p)))
+    data["metadata"].pop("fingerprint")
+    data["params"]["func"] = value
+    data["param_types"]["func"] = tag
+    with pytest.raises(DeserializationError, match=repr(tag)):
         manager.deserialize(json.dumps(data))

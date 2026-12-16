@@ -13,6 +13,16 @@ from scipy.stats._distn_infrastructure import rv_frozen  # type: ignore
 from openmodels.exceptions import DeserializationError, SerializationError
 from openmodels.serializers.base import SerializerMixin, require_fields
 
+try:  # SciPy's uarray-dispatched functions (scipy.fft.fft, dct, ...)
+    from scipy._lib._uarray import _Function as _UarrayFunction  # type: ignore
+except ImportError:  # pragma: no cover
+    _UarrayFunction = None
+try:  # scipy.special functions with several ufunc loops (newer SciPy)
+    from scipy.special._multiufuncs import MultiUFunc  # type: ignore
+except ImportError:  # pragma: no cover
+    MultiUFunc = None
+_SCIPY_FUNCTION_TYPES = tuple(t for t in (_UarrayFunction, MultiUFunc) if t is not None)
+
 # SciPy sparse formats, each with a *_matrix and a *_array class.
 _SPARSE_FORMATS = ("csr", "csc", "coo", "lil", "bsr", "dia", "dok")
 _SPARSE_MATRIX_TYPES = tuple(getattr(sp, f"{f}_matrix") for f in _SPARSE_FORMATS)
@@ -42,6 +52,14 @@ class ScipySerializerMixin(SerializerMixin):
     def _function_module_candidates(self) -> Tuple[str, ...]:
         # SciPy's ufuncs have no __module__ of their own.
         return ("scipy.special",) + super()._function_module_candidates()
+
+    def _function_tags(self) -> Set[str]:
+        return super()._function_tags() | {"_Function", "MultiUFunc"}
+
+    def _is_function_object(self, obj: Any) -> bool:
+        return isinstance(obj, _SCIPY_FUNCTION_TYPES) or super()._is_function_object(
+            obj
+        )
 
     def _denied_function_modules(self) -> Tuple[str, ...]:
         # File readers and writers (savemat, loadmat, wavfile, mmwrite, ...), dataset
@@ -261,4 +279,8 @@ class ScipySerializerMixin(SerializerMixin):
             ("interp1d", self._deserialize_interp1d),
             ("rv_continuous_frozen", self._deserialize_scipy_dist),
             ("rv_discrete_frozen", self._deserialize_scipy_dist),
+            # scipy.fft's uarray functions and scipy.special's multi-ufuncs: saved by name
+            # since 0.1, loaded as functions since 0.4 (they loaded as their reference dict).
+            ("_Function", self._deserialize_function),
+            ("MultiUFunc", self._deserialize_function),
         ] + super()._get_deserializer_handlers()

@@ -132,6 +132,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Functions of other callable types load as functions: SciPy's uarray functions
+  (`scipy.fft.fft`, `dct`, ...), `scipy.special`'s multi-ufuncs and Cython functions, and
+  `functools.lru_cache` wrappers (`scipy.fft.next_fast_len`). They saved without an error, but
+  the loaded model held their `{"module", "name"}` dict, so e.g.
+  `FunctionTransformer(func=scipy.fft.fft)` raised `TypeError` on its first `transform`. Files
+  saved earlier load correctly now, under the same function allowlist and denylist. A callable
+  of any other type that couldn't be loaded back as a function is refused at save
+- A value whose type tag openmodels has no loader for (a crafted file, or one from a newer
+  version) fails to load with `DeserializationError`; it used to load as its raw data, which the
+  model then used in its place
 - `IterativeImputer` works after loading, on every supported scikit-learn version: `transform`
   failed with `AttributeError`. Its empty-feature mask and value limits are now saved, and its
   imputation sequence is restored. In files saved by older openmodels versions the mask and
