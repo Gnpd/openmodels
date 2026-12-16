@@ -94,6 +94,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `verify="warn"` warns instead, `verify=False` skips; any other value is a `ValueError`. `openmodels.verify(path)` returns a `VerificationReport` without raising; `inspect`
   shows whether a file has rows. Opt-in only: the rows are stored in the file. See
   "Self-verifying files" (`docs/verification.md`)
+- **Type hints for users**: the package ships a `py.typed` marker (PEP 561), so mypy, Pyright
+  and IDEs check code that calls openmodels against its annotations instead of treating it as
+  untyped (`import-untyped`)
 
 ### Changed
 
