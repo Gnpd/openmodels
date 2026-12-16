@@ -10,6 +10,7 @@ fingerprint, and the size of each param and attribute.
 
 import builtins
 import importlib
+import importlib.metadata
 import json
 import sys
 
@@ -93,12 +94,18 @@ def import_calls(monkeypatch):
 def test_inspecting_a_document_imports_nothing(import_calls):
     doc = _evil_doc()
     serializer = SklearnSerializer(trusted_function_modules=[EVIL])
+    # The plugin lookup's own first-use imports (Python 3.15 loads zipfile lazily for it),
+    # done before the snapshot so they don't count as inspect's.
+    importlib.metadata.entry_points(group="openmodels.estimators")
     before = set(sys.modules)
     import_calls.clear()  # building the doc and the serializer above may import
     report = openmodels.inspect(doc, serializer=serializer)
-    # Looking up estimator plugins reads package metadata: the standard library's
-    # entry_points() runs `from importlib.metadata import ...` (already imported) internally.
-    assert [name for name in import_calls if name != "importlib.metadata"] == []
+    # Looking up estimator plugins reads package metadata, and the standard library's
+    # entry_points() imports inside functions (`importlib.metadata`; `zipfile` on Python
+    # 3.15). Importing an already imported module is a lookup that runs no code, so only a
+    # call naming anything else counts: e.g. an attempt at the package the file names, which
+    # doesn't exist, so it wouldn't show up in sys.modules either.
+    assert [name for name in import_calls if name not in before] == []
     assert set(sys.modules) == before
     assert not report.ok
 
