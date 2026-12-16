@@ -96,6 +96,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`load`/`deserialize` rerun a file's verification rows by default** when it has them (only
   files saved with `verify=` do), raising `VerificationError` on a difference. `verify=False`
   skips it
+- Loading a file saved with a newer scikit-learn than the running one warns when it drops a
+  param the running version doesn't take (e.g. scikit-learn 1.10's `LogisticRegression(alpha=...)`
+  on 1.9): the model may predict as saved, but `get_params()` doesn't show the param and
+  fitting again can fail or differ. Loading on an older scikit-learn is best effort; unset params
+  (None, `"deprecated"`, `"warn"`) and private helper classes don't warn
 - A file edited by hand after it was saved (its metadata included) no longer loads: remove
   `metadata.fingerprint`, or load the original and save it again with the change. Computing the
   fingerprint costs about one more JSON encoding of the document on save and on load

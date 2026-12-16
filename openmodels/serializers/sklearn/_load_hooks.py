@@ -141,6 +141,53 @@ def migrate_params(cls: type, stored: Dict[str, Any], params: Dict[str, Any]) ->
             params[name] = meaning
 
 
+def warn_dropped_params(
+    cls: type, file_version: Optional[str], dropped: Dict[str, Any]
+) -> None:
+    """
+    Warn that a file's params the running class doesn't take were dropped, when the file comes
+    from a newer scikit-learn: loading on an older version is best effort, and a param it
+    doesn't know (1.10's `alpha` on `LogisticRegression`) changes what `get_params` says and
+    what fitting again does. Unset ones (None, or a placeholder default like "deprecated") are
+    left out, and so are private classes (`_BinMapper`), whose params aren't the user's. Files
+    from older versions drop params scikit-learn removed after deprecating
+    them; those that changed a model's meaning are migrated or refused (`migrate_params`,
+    `refuse_removed_multi_class`), so they don't warn.
+    """
+    match = re.match(r"(\d+)\.(\d+)", file_version or "")
+    running = re.match(r"(\d+)\.(\d+)", sklearn.__version__)
+    if match is None or running is None or cls.__name__.startswith("_"):
+        return
+    if (int(match[1]), int(match[2])) <= (int(running[1]), int(running[2])):
+        return
+    names = sorted(
+        name
+        for name, value in dropped.items()
+        if value is not None
+        and not (isinstance(value, str) and value in _PLACEHOLDER_VALUES)
+    )
+    if names:
+        listed = ", ".join(map(repr, names))
+        what = (
+            f"param {listed}: it was"
+            if len(names) == 1
+            else f"params {listed}: they were"
+        )
+        warnings.warn(
+            f"This {cls.__name__} was saved with scikit-learn {file_version}, newer than the "
+            f"running {sklearn.__version__}, which doesn't take its {what} dropped. It may "
+            "predict as saved, but get_params() doesn't show it, and fitting it again can "
+            "fail or give another model. Load it with scikit-learn "
+            f"{match[1]}.{match[2]} or later to keep it.",
+            UserWarning,
+            stacklevel=2,
+        )
+
+
+# Values scikit-learn sets as a default only to announce a deprecation or a change.
+_PLACEHOLDER_VALUES = frozenset({"deprecated", "warn"})
+
+
 # Defaults that only announce a deprecation: (classes, param, default, what it meant). A version
 # without the deprecation would take them literally ("deprecated" is a true `probability`).
 _PLACEHOLDER_DEFAULTS: Tuple[Tuple[Tuple[type, ...], str, str, Any], ...] = (
