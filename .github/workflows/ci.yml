@@ -8,8 +8,10 @@ concurrency:
   cancel-in-progress: true
 
 on:
+  # A release branch is tested through its pull request, not on push too (that ran CI twice
+  # per commit). A release branch without a PR can be tested with "Run workflow".
   push:
-    branches: [main, "release/**"]
+    branches: [main]
   pull_request:
     branches: [main, "release/**"]
   workflow_dispatch:
