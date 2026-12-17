@@ -318,6 +318,18 @@ Third-party estimators are registered with `--estimators MODULE:ATTR` (e.g.
 `chemotools.utils.discovery:all_estimators`). Exit codes: 0 ok, 1 a check failed, 2 usage error.
 See the [command line docs](https://openmodels-dev.github.io/openmodels/cli.html).
 
+With the `hub` extra (`pip install "openmodels[hub]"`), the
+[openmodels-hub](https://github.com/openmodels-dev/openmodels-hub) client adds commands for
+model stores on GitHub, with no account needed:
+
+```bash
+openmodels store add gh:acme/spectra-models --name acme
+openmodels search soil
+openmodels pull gh:acme/spectra-models/soil-oc@1.2.0   # fingerprint checked before use
+```
+
+See the [openmodels-hub docs](https://openmodels-dev.github.io/openmodels-hub/).
+
 ## Security
 
 Loading a JSON, MessagePack or YAML file doesn't execute code from it, and the model's fitted
