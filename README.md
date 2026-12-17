@@ -27,6 +27,13 @@ pip install openmodels[msgpack]  # format_name="msgpack"
 pip install openmodels[yaml]     # format_name="yaml"
 ```
 
+The `store`, `search` and `pull` commands, which get models from model stores on GitHub, come with
+the [openmodels-hub](https://github.com/openmodels-dev/openmodels-hub) client:
+
+```bash
+pip install "openmodels[hub]"
+```
+
 ## Quick Start
 
 ```python

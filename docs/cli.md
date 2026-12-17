@@ -181,5 +181,9 @@ def register(subparsers):
     p.set_defaults(func=lambda args: print("hello") or 0)
 ```
 
+The [openmodels-hub](https://github.com/openmodels-dev/openmodels-hub) client
+(`pip install "openmodels[hub]"`) adds `store`, `search` and `pull` this way; without it, those
+commands say how to install it.
+
 A plugin that fails to load or register is skipped with a warning; the other commands keep
 working.
