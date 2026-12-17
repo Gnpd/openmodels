@@ -9,6 +9,7 @@ built. `canonical=True` makes the saved bytes themselves reproducible. See docs/
 """
 
 import json
+import pickle
 import subprocess
 import sys
 import textwrap
@@ -24,6 +25,7 @@ from openmodels.exceptions import (
     DeserializationError,
     FingerprintError,
     SerializationError,
+    UnsupportedFormatError,
 )
 from openmodels.format_registry import FormatRegistry
 from openmodels.integrity import (
@@ -374,6 +376,23 @@ def test_fingerprint_of_a_document_text_bytes_and_path(tmp_path):
     assert openmodels.fingerprint(text) == expected
     assert openmodels.fingerprint(packed, format_name="msgpack") == expected
     assert openmodels.fingerprint(Path(path), format_name="msgpack") == expected
+
+
+def test_fingerprint_refuses_pickle(tmp_path):
+    """Unpickling runs code, so pickle is refused however it's chosen; nothing is unpickled."""
+    data = _manager().serialize(MODEL, "pickle")
+    path = tmp_path / "model.pkl"
+    path.write_bytes(data)
+    for args in ((data,), (data, "pickle"), (path,), (str(path),)):
+        with pytest.raises(
+            UnsupportedFormatError, match="can't be read without running it"
+        ):
+            openmodels.fingerprint(*args)
+
+
+def test_fingerprint_of_a_trusted_pickle_unpickled_first():
+    data = _manager().serialize(MODEL, "pickle")
+    assert openmodels.fingerprint(pickle.loads(data)) == openmodels.fingerprint(MODEL)
 
 
 def test_fingerprint_of_a_model_with_a_given_serializer():

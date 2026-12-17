@@ -290,7 +290,8 @@ a file can also recompute or remove it.
 same bytes for the same model, in any process: `created_at` is left out and keys are sorted. JSON
 is then exactly the canonical JSON above (with the fingerprint included); YAML and msgpack sort
 their keys. Pickle has no canonical output. `openmodels.fingerprint(...)` computes the value for
-a model, a document, serialized data or a file.
+a model, a document, serialized data or a file; it refuses pickle data and files, since reading
+them runs code (unpickle a trusted one yourself and pass the document).
 
 ## Format versions
 

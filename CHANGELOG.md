@@ -19,6 +19,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Hub command typed without the client installed (`openmodels pull ...`) now suggests
   `pip install "openmodels[hub]"` (was `pip install openmodels-hub`)
 
+### Security
+
+- **`openmodels.fingerprint()` no longer unpickles its input.** In 0.4.0 it read pickle data
+  (bytes starting with `0x80`, a `.pkl`/`.pickle` file, or `format_name="pickle"`) with
+  `pickle.loads`, so fingerprinting an untrusted file could run code from it. It now refuses
+  pickle with `UnsupportedFormatError`, as `inspect`, `verify`, `signature` and the command line
+  already did. For a pickle you trust, pass the unpickled document:
+  `fingerprint(pickle.loads(data))`
+
 ## [0.4.0] - 2026-12-16
 
 ### Added

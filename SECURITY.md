@@ -51,7 +51,9 @@ OpenModels ships four output formats with very different trust requirements:
   `joblib`, or any other pickle-based tool. Never call
   `SerializationManager.load(..., format_name="pickle")` /
   `SerializationManager.deserialize(..., format_name="pickle")` on a file received from an
-  untrusted or unauthenticated source.
+  untrusted or unauthenticated source. The functions meant for checking a file before you
+  trust it - `openmodels.inspect()`, `verify()`, `signature()`, `fingerprint()` and the
+  `openmodels` command line - refuse pickle instead of unpickling it.
 
   Note that this isn't `pickle.dumps()`/`joblib.dump()` on the fitted estimator itself -
   OpenModels always converts the model to the same plain dict documented in
