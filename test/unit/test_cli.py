@@ -111,7 +111,7 @@ def test_missing_file(capsys, tmp_path):
 @pytest.mark.parametrize("command", ["push", "pull", "store", "login", "deploy"])
 def test_hub_commands_point_to_the_hub_package(capsys, command):
     code, _, err = _run(capsys, command, "x")
-    assert code == 2 and "pip install openmodels-hub" in err
+    assert code == 2 and 'pip install "openmodels[hub]"' in err
 
 
 def test_python_dash_m(model_file):

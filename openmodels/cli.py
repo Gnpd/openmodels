@@ -657,7 +657,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     if args_list and args_list[0] in HUB_COMMANDS and args_list[0] not in sub.choices:
         print(
             f"openmodels: '{args_list[0]}' comes with the openmodels-hub package: "
-            "pip install openmodels-hub",
+            'pip install "openmodels[hub]"',
             file=sys.stderr,
         )
         return USAGE_ERROR
