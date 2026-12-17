@@ -19,6 +19,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A Hub command typed without the client installed (`openmodels pull ...`) now suggests
   `pip install "openmodels[hub]"` (was `pip install openmodels-hub`)
 
+### Fixed
+
+- A `ClassifierChain` or `RegressorChain` saved on scikit-learn 1.7 or 1.8 with
+  `base_estimator=` lost its estimator when loaded on 1.9 or later: the file's unset
+  `estimator` (None) replaced it, with no warning, so `get_params()` showed `estimator=None`
+  and `clone()` or refitting failed. The unset one is now dropped
+
 ### Security
 
 - **`openmodels.fingerprint()` no longer unpickles its input.** In 0.4.0 it read pickle data
