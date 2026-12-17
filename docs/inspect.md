@@ -62,7 +62,7 @@ if not report.ok:
 
 | Attribute | Content |
 |---|---|
-| `ok`, `problems` | Whether anything found would stop the file from loading, and why: a class the serializer doesn't know (`"mypkg.MyModel is not registered; ..."`), a function it refuses, a fingerprint mismatch. |
+| `ok`, `problems` | Whether anything found would stop the file from loading, and why: a class the serializer doesn't know (`"mypkg.MyModel is not registered; ..."`), a function it refuses, a fingerprint mismatch or a malformed fingerprint (which loading refuses too). |
 | `warnings` | What loads but deserves a look: a class name more than one registered package provides in a file that doesn't record the package (format 3 and older), a newer format, package versions that differ from the installed ones, a function that can't be checked without importing its module (a trusted module, or a plugin's package, not imported yet: `status` `"unchecked"`). |
 | `unresolvable` | The refused classes and functions (like skops' `get_untrusted_types`). |
 | `tree` | The estimator tree. Every node has its `path` in the document, class, recorded and resolved package, `role` (the param or attribute holding it), `name` (a pipeline step's name), whether it's `fitted`, and its scalar `params`. |
@@ -70,7 +70,7 @@ if not report.ok:
 | `functions` | Every function referenced, with `status` `"allowed"`, `"refused"` or `"unchecked"` and the reason. |
 | `signature` | What the model takes and returns, as `openmodels.signature` derives it (see "Declared inputs and the signature" in the format documentation); printed as `Input:` and `Output:` lines. |
 | `metadata`, `versions`, `format` | The metadata block; each recorded package version next to the installed one; the format version and whether it's newer than this openmodels. |
-| `fingerprint` | The stored and computed fingerprints, and whether they match. |
+| `fingerprint` | The stored and computed fingerprints, and whether they match (`None` when none is stored, or when it uses an algorithm this openmodels can't compute: then a warning says its content isn't checked). |
 | `sizes`, `total_bytes` | Each param and attribute holding data, with its type, dtype, element count and canonical JSON size, largest first; the document's size. |
 
 `report.to_dict()` returns all of it as plain data, ready for `json.dumps`.

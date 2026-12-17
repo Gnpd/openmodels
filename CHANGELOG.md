@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `base_estimator=` lost its estimator when loaded on 1.9 or later: the file's unset
   `estimator` (None) replaced it, with no warning, so `get_params()` showed `estimator=None`
   and `clone()` or refitting failed. The unset one is now dropped
+- `openmodels.inspect()` and `openmodels inspect` reported a file with a malformed
+  `metadata.fingerprint` (not `{"algorithm": str, "value": str}`) as fine, though loading,
+  `verify` and `predict` refuse it. It's now a problem, so the command exits 1. A fingerprint
+  in an algorithm this openmodels can't compute, which loading only warns about, is now a
+  warning too instead of showing as "not stored"
 
 ### Security
 
