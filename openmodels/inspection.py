@@ -15,7 +15,13 @@ from ._documents import is_data_array as _is_data_array
 from ._documents import is_node as _is_node
 from ._documents import read_document
 from .contract import _from_document as _signature_from_document
-from .integrity import FINGERPRINT_ALGORITHM, canonical_json, content_bytes
+from .exceptions import DeserializationError
+from .integrity import (
+    FINGERPRINT_ALGORITHM,
+    _stored_fingerprint,
+    canonical_json,
+    content_bytes,
+)
 from .serializers import SklearnSerializer
 from .serializers._metadata import (
     OPENMODELS_FORMAT_VERSION,
@@ -85,8 +91,9 @@ class InspectReport:
         What the model takes and returns, as `openmodels.signature` derives it; None if the
         document isn't a model.
     fingerprint : dict
-        ``stored`` and ``computed`` values and whether they ``match`` (None without a stored
-        one, or with an unknown algorithm).
+        ``stored`` and ``computed`` values and whether they ``match``: None without a stored
+        one, or with one in an algorithm this openmodels can't compute (then a warning says
+        so); False, with ``stored`` None, for a malformed one.
     versions : list of dict
         One per package the file records: ``package``, ``recorded``, ``installed``
         (``"unknown"`` if not found) and ``matches``.
@@ -114,7 +121,7 @@ class InspectReport:
         fingerprint hashes).
     problems : list of str
         Why loading would fail: unresolvable classes, refused functions, a fingerprint
-        mismatch, or a document that isn't a model. Empty if none is known.
+        mismatch or a malformed fingerprint, or a document that isn't a model. Empty if none is known.
     warnings : list of str
         What loads but deserves a look: a class name more than one registered package
         provides in a file that doesn't record the package (format 3 or older), a format
@@ -161,8 +168,13 @@ class InspectReport:
         if fmt["newer"]:
             head += f", newer than this openmodels ({fmt['supported']})"
         if fp["computed"]:
-            state = {True: "matches", False: "DOESN'T MATCH", None: "not stored"}
-            head += f"; fingerprint {fp['computed'][:12]} ({state[fp['matches']]})"
+            if fp["matches"] is None:
+                state = "not checked" if fp["stored"] is not None else "not stored"
+            elif fp["matches"]:
+                state = "matches"
+            else:
+                state = "DOESN'T MATCH" if fp["stored"] is not None else "malformed"
+            head += f"; fingerprint {fp['computed'][:12]} ({state})"
         lines.append(head)
         if d["tree"]:
             lines.extend(_tree_lines(d["tree"], "", True, True))
@@ -524,24 +536,48 @@ def _versions(metadata: Dict[str, Any]) -> List[Dict[str, Any]]:
     return rows
 
 
-def _fingerprint(doc: Dict[str, Any], metadata: Dict[str, Any]) -> Dict[str, Any]:
-    stored: Any = metadata.get("fingerprint")
-    stored_value: Optional[str] = None
-    if (
-        isinstance(stored, dict)
-        and stored.get("algorithm") == FINGERPRINT_ALGORITHM
-        and isinstance(stored.get("value"), str)
-    ):
-        stored_value = stored["value"]
+def _fingerprint(
+    doc: Dict[str, Any],
+) -> Tuple[Dict[str, Any], Optional[str], Optional[str]]:
+    """The report's fingerprint entry, plus a problem and a warning about the stored one.
+
+    The stored fingerprint is read as loading reads it (`_stored_fingerprint`), so a malformed
+    one is a problem here exactly when it stops the file from loading, and one in an
+    algorithm this openmodels can't compute is a warning, as on load.
+    """
     content = content_bytes(doc)
     computed = hashlib.sha256(content).hexdigest()
-    return {
+    entry: Dict[str, Any] = {
         "bytes": len(content),
         "algorithm": FINGERPRINT_ALGORITHM,
-        "stored": stored_value,
+        "stored": None,
         "computed": computed,
-        "matches": (stored_value == computed) if stored_value is not None else None,
+        "matches": None,
     }
+    try:
+        stored = _stored_fingerprint(doc)
+    except DeserializationError as e:
+        entry["matches"] = False
+        return entry, str(e), None
+    if stored is None:
+        return entry, None, None
+    entry["stored"] = stored["value"]
+    if stored["algorithm"] != FINGERPRINT_ALGORITHM:
+        return (
+            entry,
+            None,
+            f"The fingerprint uses algorithm {stored['algorithm']!r}, which this "
+            f"openmodels doesn't know ({FINGERPRINT_ALGORITHM!r} only); its content isn't "
+            "checked on load",
+        )
+    entry["matches"] = stored["value"] == computed
+    problem = None
+    if entry["matches"] is False:
+        problem = (
+            "The content doesn't match its stored fingerprint: the file was changed after "
+            "it was saved, or damaged"
+        )
+    return entry, problem, None
 
 
 def _class_rows(nodes: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
@@ -666,12 +702,9 @@ def inspect(
     problems.extend(row["problem"] for row in class_rows if row["problem"])
     problems.extend(f["reason"] for f in walker.functions if f["status"] == "refused")
     ours = openmodels_metadata(doc)  # before 4.2, these keys are user metadata
-    fingerprint = _fingerprint(doc, ours)
-    if fingerprint["matches"] is False:
-        problems.append(
-            "The content doesn't match its stored fingerprint: the file was changed after "
-            "it was saved, or damaged"
-        )
+    fingerprint, fingerprint_problem, fingerprint_warning = _fingerprint(doc)
+    if fingerprint_problem:
+        problems.append(fingerprint_problem)
     versions = _versions(metadata)
     signature = _signature_from_document(doc, serializer) if tree else None
 
@@ -701,7 +734,8 @@ def inspect(
                 versions,
                 walker.functions,
                 signature,
-            ),
+            )
+            + ([fingerprint_warning] if fingerprint_warning else []),
         }
     )
 

@@ -25,6 +25,7 @@ from sklearn.preprocessing import FunctionTransformer, StandardScaler
 import openmodels
 from openmodels import SerializationManager, SklearnSerializer
 from openmodels.exceptions import DeserializationError, UnsupportedFormatError
+from openmodels.integrity import fingerprint_problem
 from openmodels.serializers._metadata import OPENMODELS_FORMAT_VERSION
 
 X = np.random.RandomState(0).rand(30, 3)
@@ -376,12 +377,50 @@ def test_fingerprint_is_checked():
     assert any("stored fingerprint" in p for p in report.problems)
 
 
+@pytest.mark.parametrize(
+    "stored",
+    ["abc", {"algorithm": "sha256"}, {"algorithm": "sha256", "value": 5}, ["x"]],
+)
+def test_malformed_fingerprint_is_a_problem(stored):
+    """Loading refuses a malformed fingerprint, so inspect mustn't call the file fine."""
+    doc = _doc(PIPE)
+    doc["metadata"]["fingerprint"] = stored
+    report = openmodels.inspect(doc)
+    assert not report.ok
+    assert any("Malformed metadata.fingerprint" in p for p in report.problems)
+    assert report.fingerprint["matches"] is False
+    assert report.fingerprint["stored"] is None
+    assert "(malformed)" in str(report)
+    assert "Malformed metadata.fingerprint" in fingerprint_problem(doc)
+
+
+def test_fingerprint_key_before_4_2_is_user_metadata():
+    doc = _doc(PIPE)
+    doc["metadata"]["openmodels_format_version"] = 4.1
+    doc["metadata"]["fingerprint"] = "abc"
+    report = openmodels.inspect(doc)
+    assert report.ok, report.problems
+    assert report.fingerprint["matches"] is None
+
+
+def test_unknown_fingerprint_algorithm_is_a_warning():
+    doc = _doc(PIPE)
+    doc["metadata"]["fingerprint"] = {"algorithm": "sha512", "value": "00ff"}
+    report = openmodels.inspect(doc)
+    assert report.ok, report.problems
+    assert report.fingerprint["matches"] is None
+    assert report.fingerprint["stored"] == "00ff"
+    assert any("'sha512'" in w for w in report.warnings)
+    assert "(not checked)" in str(report)
+
+
 def test_file_without_a_fingerprint():
     doc = _doc(PIPE)
     del doc["metadata"]["fingerprint"]
     report = openmodels.inspect(doc)
     assert report.fingerprint["matches"] is None and report.ok
     assert report.fingerprint["computed"] == openmodels.fingerprint(PIPE)
+    assert "(not stored)" in str(report)
 
 
 # --- Sizes --------------------------------------------------------------------------------

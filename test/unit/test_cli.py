@@ -98,6 +98,14 @@ def test_no_command_is_a_usage_error(capsys):
     assert code == 2 and "usage:" in out
 
 
+def test_inspect_fails_on_a_malformed_fingerprint(capsys, model_file):
+    doc = json.loads(model_file.read_text())
+    doc["metadata"]["fingerprint"] = "abc"
+    model_file.write_text(json.dumps(doc))
+    code, out, _ = _run(capsys, "inspect", model_file)
+    assert code == cli.CHECK_FAILED and "Malformed metadata.fingerprint" in out
+
+
 def test_unknown_option_is_a_usage_error(capsys):
     code, _, err = _run(capsys, "inspect", "--nope", "x.json")
     assert code == 2 and "unrecognized arguments" in err

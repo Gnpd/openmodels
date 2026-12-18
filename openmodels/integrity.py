@@ -201,7 +201,9 @@ def fingerprint(
         - anything else is taken as a fitted model and serialized with `serializer`.
     format_name : str, optional
         Format of the data or file. Default: from the file's suffix, else detected from the
-        data. Reading pickle data runs pickle: only use it on trusted input.
+        data. Pickle is refused, as `inspect` and `verify` refuse it: reading it runs code. For
+        a pickle you trust, unpickle it yourself and pass the document,
+        ``fingerprint(pickle.loads(data))``.
     serializer : ModelSerializer, optional
         Serializer for a model. Default ``SklearnSerializer()``; pass one with your
         ``custom_estimators`` for third-party estimators.
@@ -215,6 +217,11 @@ def fingerprint(
         fingerprint is that of a file saved without ``metadata``, ``input_example`` or
         ``feature_names``, which are part of the content.
 
+    Raises
+    ------
+    UnsupportedFormatError
+        For pickle data or a pickle file, or an unknown format.
+
     Examples
     --------
     >>> openmodels.fingerprint(model)
@@ -224,7 +231,7 @@ def fingerprint(
     from ._documents import is_path, read_document
 
     if isinstance(obj, (dict, str, bytes, bytearray)) or is_path(obj):
-        doc, _ = read_document(obj, format_name)
+        doc, _ = read_document(obj, format_name, allow_pickle=False)
     else:
         if serializer is None:
             from .serializers import SklearnSerializer

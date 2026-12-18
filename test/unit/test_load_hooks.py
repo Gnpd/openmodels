@@ -10,9 +10,14 @@ import warnings
 import numpy as np
 import pytest
 from scipy.sparse import csr_matrix
+from sklearn.base import clone
 from sklearn.ensemble import GradientBoostingRegressor
-from sklearn.linear_model import LinearRegression, LogisticRegressionCV
-from sklearn.multioutput import RegressorChain
+from sklearn.linear_model import (
+    LinearRegression,
+    LogisticRegression,
+    LogisticRegressionCV,
+)
+from sklearn.multioutput import ClassifierChain, RegressorChain
 from sklearn.svm import SVC, SVR
 
 from openmodels.serializers.sklearn import _load_hooks
@@ -127,6 +132,26 @@ def test_placeholder_default_of_a_newer_version(cls, name, placeholder, meaning)
             ["base_estimator"],
             "base_estimator",
         ),
+        # A 1.7/1.8 file set base_estimator: its unset estimator is dropped on 1.9+, so it
+        # doesn't overwrite the one that is set.
+        (
+            {"base_estimator": {}, "estimator": None},
+            "estimator",
+            ["estimator"],
+            "base_estimator",
+        ),
+        (
+            {"estimator": "deprecated", "base_estimator": {}},
+            "estimator",
+            ["estimator"],
+            "base_estimator",
+        ),
+        (
+            {"estimator": {}, "base_estimator": {}},
+            "estimator",
+            ["estimator"],
+            "estimator",
+        ),
         ({"alpha": 1.0}, "alpha", ["estimator"], "alpha"),
     ],
 )
@@ -146,6 +171,31 @@ def test_older_regressor_chain_loads():
                 saved["base_estimator"] = saved.pop("estimator")
     loaded = SklearnSerializer().deserialize(data)
     np.testing.assert_allclose(loaded.predict(np.eye(3)), model.predict(np.eye(3)))
+
+
+@pytest.mark.skipif(
+    "base_estimator" in inspect.signature(ClassifierChain.__init__).parameters,
+    reason="up to 1.8 the class takes base_estimator itself",
+)
+def test_chain_saved_with_base_estimator_on_1_8_loads():
+    """1.7 and 1.8 save both names; with base_estimator= set, estimator is None and comes after
+    it (get_params is sorted). Loaded on 1.9+, the None mustn't replace the estimator.
+    """
+    X = np.random.RandomState(0).rand(20, 3)
+    Y = (X[:, :2] > 0.5).astype(int)
+    model = ClassifierChain(LogisticRegression()).fit(X, Y)
+    data = SklearnSerializer().serialize(model)
+    for part in ("params", "param_types", "param_dtypes"):
+        saved = data.get(part, {})
+        if "estimator" in saved:
+            moved = {"base_estimator": saved.pop("estimator")}
+            if part == "params":
+                moved["estimator"] = None
+            data[part] = {**moved, **saved}
+    loaded = SklearnSerializer().deserialize(data)
+    assert isinstance(loaded.get_params()["estimator"], LogisticRegression)
+    clone(loaded)
+    np.testing.assert_array_equal(loaded.predict(X), model.predict(X))
 
 
 @pytest.mark.parametrize("probability", [True, False])

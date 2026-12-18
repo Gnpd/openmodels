@@ -113,14 +113,26 @@ def running_param_name(
     `valid_names`.
 
     `ClassifierChain`'s and `RegressorChain`'s `base_estimator` (up to 1.8) is `estimator` (from
-    1.7). 1.7 and 1.8 have both, one of them unset: then only the one that's set moves.
+    1.7). 1.7 and 1.8 have both, one of them unset: then only the one that's set fills the
+    running name, and the unset one gets a name the running class doesn't take, so it's
+    dropped rather than overwriting it.
     """
     other = {"base_estimator": "estimator", "estimator": "base_estimator"}.get(name)
-    if other is None or name in valid_names or other not in valid_names:
+    if other is None or (name in valid_names) == (other in valid_names):
         return name
-    if stored[name] is None or stored[name] == "deprecated":
+    if name in valid_names:
+        # A 1.7/1.8 file's unset `estimator` beside a set `base_estimator`, loaded on 1.9+.
+        if _is_unset(stored[name]) and not _is_unset(stored.get(other)):
+            return other
+        return name
+    if _is_unset(stored[name]):
         return name
     return other
+
+
+def _is_unset(value: Any) -> bool:
+    """A chain's estimator param left at its default (None, or 1.7/1.8's "deprecated")."""
+    return value is None or (isinstance(value, str) and value == "deprecated")
 
 
 def migrate_params(cls: type, stored: Dict[str, Any], params: Dict[str, Any]) -> None:

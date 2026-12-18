@@ -59,6 +59,13 @@ html_theme = "pydata_sphinx_theme"
 html_static_path = ["_static"]
 
 html_theme_options = {
+    # Light and dark versions: the logos are black, so dark mode gets a white copy.
+    "logo": {
+        "image_light": "_static/logoOpenmodels_library.svg",
+        "image_dark": "_static/logoOpenmodels_library_dark.svg",
+        "text": "OpenModels",
+        "alt_text": "OpenModels",
+    },
     "icon_links": [
         {
             "name": "GitHub",

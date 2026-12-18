@@ -5,6 +5,34 @@ All notable changes to the OpenModels project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.2] - 2026-12-18
+
+### Changed
+
+- The README's Command line section shows the `store`, `search` and `pull` commands the
+  `hub` extra adds
+
+### Fixed
+
+- A `ClassifierChain` or `RegressorChain` saved on scikit-learn 1.7 or 1.8 with
+  `base_estimator=` lost its estimator when loaded on 1.9 or later: the file's unset
+  `estimator` (None) replaced it, with no warning, so `get_params()` showed `estimator=None`
+  and `clone()` or refitting failed. The unset one is now dropped
+- `openmodels.inspect()` and `openmodels inspect` reported a file with a malformed
+  `metadata.fingerprint` (not `{"algorithm": str, "value": str}`) as fine, though loading,
+  `verify` and `predict` refuse it. It's now a problem, so the command exits 1. A fingerprint
+  in an algorithm this openmodels can't compute, which loading only warns about, is now a
+  warning too instead of showing as "not stored"
+
+### Security
+
+- **`openmodels.fingerprint()` no longer unpickles its input.** In 0.4.0 it read pickle data
+  (bytes starting with `0x80`, a `.pkl`/`.pickle` file, or `format_name="pickle"`) with
+  `pickle.loads`, so fingerprinting an untrusted file could run code from it. It now refuses
+  pickle with `UnsupportedFormatError`, as `inspect`, `verify`, `signature` and the command line
+  already did. For a pickle you trust, pass the unpickled document:
+  `fingerprint(pickle.loads(data))`
+
 ## [0.4.1] - 2026-12-17
 
 ### Added

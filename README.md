@@ -1,4 +1,4 @@
-# OpenModels
+# <img src="docs/_static/logoOpenmodels_library.svg" alt="" width="96" align="top" />&nbsp;&nbsp;&nbsp;OpenModels
 
 [![PyPI version](https://img.shields.io/pypi/v/openmodels)](https://pypi.org/project/openmodels)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
@@ -317,6 +317,18 @@ openmodels convert model.joblib model.json --trust-input   # import a joblib/pic
 Third-party estimators are registered with `--estimators MODULE:ATTR` (e.g.
 `chemotools.utils.discovery:all_estimators`). Exit codes: 0 ok, 1 a check failed, 2 usage error.
 See the [command line docs](https://openmodels-dev.github.io/openmodels/cli.html).
+
+With the `hub` extra (`pip install "openmodels[hub]"`), the
+[openmodels-hub](https://github.com/openmodels-dev/openmodels-hub) client adds commands for
+model stores on GitHub, with no account needed:
+
+```bash
+openmodels store add gh:acme/spectra-models --name acme
+openmodels search soil
+openmodels pull gh:acme/spectra-models/soil-oc@1.2.0   # fingerprint checked before use
+```
+
+See the [openmodels-hub docs](https://openmodels-dev.github.io/openmodels-hub/).
 
 ## Security
 
